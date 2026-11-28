@@ -440,12 +440,7 @@ fn test_concurrent_search_and_resolve_non_blocking() {
 
     // Install mock bridge functions with a synchronization barrier in Python
     Python::attach(|py| -> PyResult<()> {
-        let sys = PyModule::import(py, "sys")?;
-        let path = sys.getattr("path")?.cast_into::<pyo3::types::PyList>()?;
-        let backend_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("backend");
-        path.insert(0, backend_path.to_string_lossy().as_ref())?;
-
-        let bridge = PyModule::import(py, "bridge")?;
+        let bridge = ansimuz::music::initialize_backend(py)?;
         let locals = PyDict::new(py);
         locals.set_item("bridge", bridge)?;
         let code = CString::new(

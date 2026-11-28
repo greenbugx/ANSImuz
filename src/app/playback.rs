@@ -481,7 +481,9 @@ pub fn play_track_with_direct(
             }
         }
         app.set_status(format!("RESOLVING: {} — {}…", track.title, track.artist));
-        crate::music::spawn_resolve(track, source, generation, resolve_tx);
+        if !player.is_mock() {
+            crate::music::spawn_resolve(track, source, generation, resolve_tx);
+        }
         return true;
     }
 
