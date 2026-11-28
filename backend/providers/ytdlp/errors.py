@@ -43,7 +43,7 @@ def _classify_message(msg: str, expected: bool) -> ProviderError:
     ):
         if "no supported javascript runtime" in low:
             return JsRuntimeError("Missing JavaScript runtime for YouTube extraction.")
-        return ResolverOutdatedError("YouTube challenge solver failed. Update yt-dlp with :update-ytdlp.")
+        return ResolverOutdatedError("YouTube changed, run :update-ytdlp")
 
     if any(
         tok in low

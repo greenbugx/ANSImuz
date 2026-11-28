@@ -8,6 +8,10 @@ pub use cache::{
     stream_cache_len,
 };
 pub use python::{
-    PyResolver, resolve_stream, resolve_with, run_self_test, spawn_warmup, status, warmup,
+    PyResolver, check_for_update, install_update, resolve_stream, resolve_with, run_self_test,
+    spawn_install_update, spawn_update_check, spawn_warmup, status, warmup,
 };
-pub use types::{ResolvedStream, ResolverStatus, SelfTestReport, StreamResolver};
+pub use types::{
+    ResolvedStream, ResolverStatus, SelfTestReport, StreamResolver, UpdateCheckResult, UpdateEvent,
+    UpdateInstallResult,
+};

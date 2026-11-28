@@ -365,3 +365,120 @@ class TestYtdlpResolverWithFakeYdl(unittest.TestCase):
         self.assertFalse(report["ytdlp_binary_needed"])
         self.assertTrue(report["ytdlp_version"])
         self.assertTrue(report["ejs_version"])
+
+
+class TestYtdlpUpdaterAndBundleAge(unittest.TestCase):
+    @staticmethod
+    def _build_fake_wheel(version: str, extra_files: dict[str, bytes] | None = None) -> tuple[bytes, str]:
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("yt_dlp/__init__.py", b"from . import version\n")
+            zf.writestr("yt_dlp/version.py", f'__version__ = "{version}"\n'.encode("utf-8"))
+            for rel, content in (extra_files or {}).items():
+                zf.writestr(rel, content)
+        raw = buf.getvalue()
+        return raw, hashlib.sha256(raw).hexdigest()
+
+    def test_updater_verifies_hash_stages_selftest_and_keeps_rollback(self):
+        from providers.ytdlp import updater
+
+        with tempfile.TemporaryDirectory() as tmp:
+            overlay_dir = Path(tmp) / "ytdlp-overlay"
+            wheel_1, sha_1 = self._build_fake_wheel("2026.12.01")
+            meta_1 = {
+                "info": {"version": "2026.12.01"},
+                "releases": {
+                    "2026.12.01": [
+                        {
+                            "packagetype": "bdist_wheel",
+                            "filename": "yt_dlp-2026.12.01-py3-none-any.whl",
+                            "url": "https://pypi.invalid/yt_dlp-2026.12.01-py3-none-any.whl",
+                            "digests": {"sha256": sha_1},
+                        }
+                    ]
+                },
+            }
+
+            # Hash mismatch must be rejected without touching current pointer
+            with self.assertRaises(ValueError):
+                updater.install_overlay_update(
+                    overlay_dir,
+                    "2026.11.23",
+                    fetcher=lambda _u: meta_1,
+                    downloader=lambda _u: b"tampered-wheel",
+                    verify_fn=lambda _p: None,
+                )
+            self.assertFalse((overlay_dir / "current").exists())
+
+            # Failed self-test must refuse update without switching pointer
+            with self.assertRaises(RuntimeError):
+                updater.install_overlay_update(
+                    overlay_dir,
+                    "2026.11.23",
+                    fetcher=lambda _u: meta_1,
+                    downloader=lambda _u: wheel_1,
+                    verify_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("bad wheel")),
+                )
+            self.assertFalse((overlay_dir / "current").exists())
+
+            # Valid update switches pointer cleanly and sets pending marker
+            res_1 = updater.install_overlay_update(
+                overlay_dir,
+                "2026.11.23",
+                fetcher=lambda _u: meta_1,
+                downloader=lambda _u: wheel_1,
+                verify_fn=lambda p: self.assertTrue((p / "yt_dlp" / "version.py").is_file()),
+            )
+            self.assertTrue(res_1["updated"])
+            self.assertTrue(res_1["restart_required"])
+            self.assertEqual((overlay_dir / "current").read_text(encoding="utf-8"), "2026.12.01")
+            self.assertEqual((overlay_dir / "previous").read_text(encoding="utf-8"), "__bundled__")
+            self.assertTrue((overlay_dir / "pending").is_file())
+
+            # Second update preserves 2026.12.01 as last-known-good previous
+            wheel_2, sha_2 = self._build_fake_wheel("2026.12.15")
+            meta_2 = {
+                "info": {"version": "2026.12.15"},
+                "releases": {
+                    "2026.12.15": [
+                        {
+                            "packagetype": "bdist_wheel",
+                            "filename": "yt_dlp-2026.12.15-py3-none-any.whl",
+                            "url": "https://pypi.invalid/yt_dlp-2026.12.15-py3-none-any.whl",
+                            "digests": {"sha256": sha_2},
+                        }
+                    ]
+                },
+            }
+            updater.install_overlay_update(
+                overlay_dir,
+                "2026.12.01",
+                fetcher=lambda _u: meta_2,
+                downloader=lambda _u: wheel_2,
+                verify_fn=lambda _p: None,
+            )
+            self.assertEqual((overlay_dir / "current").read_text(encoding="utf-8"), "2026.12.15")
+            self.assertEqual((overlay_dir / "previous").read_text(encoding="utf-8"), "2026.12.01")
+
+            # Startup verification failure automatically rolls back 2026.12.15 -> 2026.12.01
+            startup = updater.verify_active_overlay_on_startup(
+                overlay_dir,
+                verify_fn=lambda _p: (_ for _ in ()).throw(RuntimeError("startup check failed")),
+            )
+            self.assertTrue(startup["rolled_back"])
+            self.assertEqual(startup["restored"], "2026.12.01")
+            self.assertEqual((overlay_dir / "current").read_text(encoding="utf-8"), "2026.12.01")
+
+            # Check throttling enforces <= once per 24h unless forced
+            throttled = updater.check_for_update("2026.12.01", overlay_dir, force=False)
+            self.assertFalse(throttled["checked"])
+
+    @unittest.skipUnless(HAS_YTDLP, "yt_dlp not importable")
+    def test_ytdlp_status_reports_bundle_age(self):
+        import bridge
+
+        st = bridge.ytdlp_status()
+        self.assertTrue(st["version"])
+        self.assertIsNotNone(st["bundle_age"])

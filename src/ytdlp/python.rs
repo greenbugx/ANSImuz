@@ -1,13 +1,103 @@
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use super::{
     cache::{cache_stream, get_cached_stream},
-    types::{ResolvedStream, ResolverStatus, SelfTestReport, StreamResolver},
+    types::{
+        ResolvedStream, ResolverStatus, SelfTestReport, StreamResolver, UpdateCheckResult,
+        UpdateEvent, UpdateInstallResult,
+    },
 };
 use crate::music::search::with_backend;
+
+const CIRCUIT_FAILURE_THRESHOLD: u32 = 3;
+const CIRCUIT_FAILURE_WINDOW: Duration = Duration::from_secs(120);
+const CIRCUIT_COOLDOWN: Duration = Duration::from_secs(60);
+
+struct CircuitState {
+    consecutive_failures: u32,
+    last_failure_at: Option<Instant>,
+    open_until: Option<Instant>,
+}
+
+pub struct ResolverCircuitBreaker {
+    state: Mutex<CircuitState>,
+    threshold: u32,
+    window: Duration,
+    cooldown: Duration,
+}
+
+impl ResolverCircuitBreaker {
+    pub const fn new(threshold: u32, window: Duration, cooldown: Duration) -> Self {
+        Self {
+            state: Mutex::new(CircuitState {
+                consecutive_failures: 0,
+                last_failure_at: None,
+                open_until: None,
+            }),
+            threshold,
+            window,
+            cooldown,
+        }
+    }
+
+    pub fn check_allowed(&self, now: Instant) -> Result<(), String> {
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(until) = guard.open_until {
+            if now < until {
+                let remaining = until.saturating_duration_since(now).as_secs().max(1);
+                return Err(format!(
+                    "YouTube resolution paused for {remaining}s cooldown after repeated failures. Run :update-ytdlp if needed."
+                ));
+            }
+            guard.open_until = None;
+            guard.consecutive_failures = 0;
+        }
+        Ok(())
+    }
+
+    pub fn record_success(&self) {
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        guard.consecutive_failures = 0;
+        guard.last_failure_at = None;
+        guard.open_until = None;
+    }
+
+    pub fn record_failure(&self, now: Instant) {
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let within_window = guard
+            .last_failure_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) <= self.window);
+        if within_window {
+            guard.consecutive_failures = guard.consecutive_failures.saturating_add(1);
+        } else {
+            guard.consecutive_failures = 1;
+        }
+        guard.last_failure_at = Some(now);
+        if guard.consecutive_failures >= self.threshold {
+            guard.open_until = Some(now + self.cooldown);
+        }
+    }
+
+    pub fn reset(&self) {
+        self.record_success();
+    }
+}
+
+static CIRCUIT_BREAKER: LazyLock<ResolverCircuitBreaker> = LazyLock::new(|| {
+    ResolverCircuitBreaker::new(
+        CIRCUIT_FAILURE_THRESHOLD,
+        CIRCUIT_FAILURE_WINDOW,
+        CIRCUIT_COOLDOWN,
+    )
+});
+
+pub fn reset_circuit_breaker() {
+    CIRCUIT_BREAKER.reset();
+}
 
 pub struct PyResolver;
 
@@ -129,8 +219,78 @@ pub fn run_self_test() -> Result<SelfTestReport, String> {
     })
 }
 
-pub fn resolve_with(
+pub fn check_for_update(force: bool) -> Result<UpdateCheckResult, String> {
+    with_backend(|_py, bridge| {
+        let overlay = crate::paths::overlay_base_dir();
+        let obj = bridge
+            .getattr("check_ytdlp_update")?
+            .call1((overlay.to_string_lossy().as_ref(), force))?;
+        let dict = obj.cast_into::<PyDict>()?;
+        Ok(UpdateCheckResult {
+            checked: dict
+                .get_item("checked")?
+                .and_then(|v| v.extract().ok())
+                .unwrap_or(false),
+            update_available: dict
+                .get_item("update_available")?
+                .and_then(|v| v.extract().ok())
+                .unwrap_or(false),
+            current_version: dict
+                .get_item("current_version")?
+                .and_then(|v| v.extract().ok())
+                .unwrap_or_default(),
+            latest_version: dict
+                .get_item("latest_version")?
+                .and_then(|v| v.extract().ok()),
+        })
+    })
+}
+
+pub fn install_update() -> Result<UpdateInstallResult, String> {
+    with_backend(|_py, bridge| {
+        let overlay = crate::paths::overlay_base_dir();
+        let data = crate::paths::data_dir();
+        let obj = bridge.getattr("update_ytdlp")?.call1((
+            overlay.to_string_lossy().as_ref(),
+            data.to_string_lossy().as_ref(),
+        ))?;
+        let dict = obj.cast_into::<PyDict>()?;
+        Ok(UpdateInstallResult {
+            updated: dict
+                .get_item("updated")?
+                .and_then(|v| v.extract().ok())
+                .unwrap_or(false),
+            version: dict
+                .get_item("version")?
+                .and_then(|v| v.extract().ok())
+                .unwrap_or_default(),
+            restart_required: dict
+                .get_item("restart_required")?
+                .and_then(|v| v.extract().ok())
+                .unwrap_or(false),
+            message: dict
+                .get_item("message")?
+                .and_then(|v| v.extract().ok())
+                .unwrap_or_default(),
+        })
+    })
+}
+
+pub fn spawn_update_check(tx: std::sync::mpsc::Sender<UpdateEvent>) {
+    std::thread::spawn(move || {
+        let _ = tx.send(UpdateEvent::Check(check_for_update(false)));
+    });
+}
+
+pub fn spawn_install_update(tx: std::sync::mpsc::Sender<UpdateEvent>) {
+    std::thread::spawn(move || {
+        let _ = tx.send(UpdateEvent::Install(install_update()));
+    });
+}
+
+pub fn resolve_with_breaker(
     resolver: &dyn StreamResolver,
+    breaker: &ResolverCircuitBreaker,
     watch_url: &str,
     background: bool,
 ) -> Result<ResolvedStream, String> {
@@ -138,9 +298,27 @@ pub fn resolve_with(
         return Ok(cached);
     }
 
-    let resolved = resolver.resolve(watch_url, background)?;
-    cache_stream(watch_url, &resolved);
-    Ok(resolved)
+    breaker.check_allowed(Instant::now())?;
+
+    match resolver.resolve(watch_url, background) {
+        Ok(resolved) => {
+            breaker.record_success();
+            cache_stream(watch_url, &resolved);
+            Ok(resolved)
+        }
+        Err(err) => {
+            breaker.record_failure(Instant::now());
+            Err(err)
+        }
+    }
+}
+
+pub fn resolve_with(
+    resolver: &dyn StreamResolver,
+    watch_url: &str,
+    background: bool,
+) -> Result<ResolvedStream, String> {
+    resolve_with_breaker(resolver, &CIRCUIT_BREAKER, watch_url, background)
 }
 
 pub fn resolve_stream(watch_url: &str, background: bool) -> Result<ResolvedStream, String> {
@@ -214,5 +392,52 @@ mod tests {
         assert!(resolve_with(&mock, watch, false).is_err());
         assert!(resolve_with(&mock, watch, false).is_err());
         assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+        reset_circuit_breaker();
+    }
+
+    #[test]
+    fn test_circuit_breaker_opens_blocks_during_cooldown_and_resets() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        clear_stream_cache();
+
+        let breaker =
+            ResolverCircuitBreaker::new(3, Duration::from_secs(60), Duration::from_millis(50));
+        let failing = MockResolver {
+            calls: AtomicUsize::new(0),
+            result: Err("extraction failed".into()),
+        };
+
+        let watch = "https://www.youtube.com/watch?v=breaker_vid";
+        for _ in 0..3 {
+            assert!(resolve_with_breaker(&failing, &breaker, watch, false).is_err());
+        }
+        assert_eq!(failing.calls.load(Ordering::SeqCst), 3);
+
+        // 4th attempt should short-circuit before calling resolver
+        let blocked = resolve_with_breaker(&failing, &breaker, watch, false).unwrap_err();
+        assert!(blocked.contains("cooldown"), "unexpected error: {blocked}");
+        assert_eq!(failing.calls.load(Ordering::SeqCst), 3);
+
+        std::thread::sleep(Duration::from_millis(65));
+        let ok_stream = ResolvedStream {
+            url: "https://rr1.googlevideo.com/videoplayback?id=ok".into(),
+            headers: vec![],
+            expires_at: None,
+            ext: Some("webm".into()),
+            acodec: Some("opus".into()),
+            abr: Some(128.0),
+            duration_s: Some(180.0),
+            video_id: Some("breaker_vid".into()),
+            title: Some("Track".into()),
+            ytdlp_version: "2026.11.23".into(),
+            js_runtime: "bundled-quickjs".into(),
+        };
+        let succeeding = MockResolver {
+            calls: AtomicUsize::new(0),
+            result: Ok(ok_stream),
+        };
+        assert!(resolve_with_breaker(&succeeding, &breaker, watch, false).is_ok());
+        assert!(breaker.check_allowed(Instant::now()).is_ok());
+        clear_stream_cache();
     }
 }

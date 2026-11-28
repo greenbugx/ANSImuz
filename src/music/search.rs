@@ -159,6 +159,35 @@ static LAST_YTDLP_CONFIG: LazyLock<
     Mutex<Option<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)>>,
 > = LazyLock::new(|| Mutex::new(None));
 
+static STARTUP_OVERLAY_VERIFIED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn verify_pending_overlay_once() {
+    if cfg!(test) || std::env::var_os("ANSIMUZ_OVERLAY_TEST_DIR").is_some() {
+        return;
+    }
+    STARTUP_OVERLAY_VERIFIED.get_or_init(|| {
+        let pending = crate::paths::overlay_base_dir().join("pending");
+        if !pending.is_file() || crate::paths::active_overlay_dir().is_none() {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let ok = std::process::Command::new(exe)
+            .arg("--self-test")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            let _ = std::fs::remove_file(pending);
+        } else {
+            let _ = crate::paths::rollback_overlay_dir();
+        }
+    });
+}
+
 fn prepend_unique_dir(path: &Bound<'_, PyList>, dir: &std::path::Path) -> PyResult<()> {
     if !dir.is_dir() {
         return Ok(());
@@ -211,6 +240,8 @@ pub fn initialize_backend<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyModule>
         };
         prepend_unique_dir(&path, &venv_site)?;
     }
+
+    verify_pending_overlay_once();
 
     // Order from index 0: active overlay -> vendor -> Lib/site-packages -> backend -> venv -> system
     prepend_unique_dir(&path, &backend_dir)?;
@@ -306,7 +337,7 @@ pub fn format_py_error(py: Python<'_>, err: PyErr) -> String {
         }
         "ResolverOutdatedError" => {
             if message.is_empty() {
-                "YouTube extraction needs an updated resolver (:update-ytdlp).".to_string()
+                "YouTube changed, run :update-ytdlp".to_string()
             } else {
                 message
             }
@@ -673,7 +704,7 @@ mod tests {
                 (
                     "ResolverOutdatedError",
                     "",
-                    "YouTube extraction needs an updated resolver (:update-ytdlp).",
+                    "YouTube changed, run :update-ytdlp",
                 ),
                 (
                     "JsRuntimeError",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -123,13 +124,28 @@ def resolve_stream(url: str, *, background: bool = False) -> dict[str, Any]:
             return _extract_with_tier(url, kind, "fallback")
 
 
+def _format_bundle_age(module_file: str | None) -> str | None:
+    if not module_file:
+        return None
+    try:
+        age_secs = max(0.0, time.time() - Path(module_file).stat().st_mtime)
+    except OSError:
+        return None
+    days = int(age_secs // 86400)
+    if days < 1:
+        return "<1d"
+    if days < 60:
+        return f"{days}d"
+    return f"{days // 30}mo"
+
+
 def ytdlp_status() -> dict[str, Any]:
     import yt_dlp
 
     rt = runtime.runtime_status(_data_dir)
     return {
         "version": yt_dlp.version.__version__,
-        "bundle_age": None,
+        "bundle_age": _format_bundle_age(getattr(yt_dlp, "__file__", None)),
         "js_runtime": rt["mode"],
         "js_runtime_path": rt["path"],
     }

@@ -30,6 +30,7 @@ __all__ = [
     "ResolverOutdatedError",
     "StreamUnavailableError",
     "TrackNotFoundError",
+    "check_ytdlp_update",
     "configure_ytdlp",
     "fetch_lyrics",
     "get_lyrics",
@@ -37,6 +38,8 @@ __all__ = [
     "resolve_stream",
     "search_music",
     "self_test",
+    "update_ytdlp",
+    "verify_ytdlp_overlay",
     "ytdlp_status",
     "ytdlp_warmup",
 ]
@@ -119,3 +122,20 @@ def ytdlp_warmup() -> dict[str, Any]:
 def self_test(data_dir: str | None = None) -> dict[str, Any]:
     """Runs offline deterministic self-checks for embedded yt-dlp and JS runtime."""
     return ytdlp.run_self_test(data_dir=data_dir)
+
+
+def check_ytdlp_update(overlay_dir: str, force: bool = False) -> dict[str, Any]:
+    """Checks PyPI metadata for a newer yt-dlp wheel (throttled unless forced)."""
+    status = ytdlp.ytdlp_status()
+    return ytdlp.check_for_update(status["version"], overlay_dir, force=force)
+
+
+def update_ytdlp(overlay_dir: str, data_dir: str | None = None) -> dict[str, Any]:
+    """Downloads, SHA-256 verifies, tests, and installs a yt-dlp overlay wheel."""
+    status = ytdlp.ytdlp_status()
+    return ytdlp.install_overlay_update(overlay_dir, status["version"], data_dir=data_dir)
+
+
+def verify_ytdlp_overlay(overlay_dir: str, data_dir: str | None = None) -> dict[str, Any]:
+    """Verifies the active overlay on startup and rolls back if it fails."""
+    return ytdlp.verify_active_overlay_on_startup(overlay_dir, data_dir=data_dir)

@@ -39,6 +39,11 @@ pub fn run(
         Receiver<PrefetchResolveResponse>,
     ) = mpsc::channel();
     app.prefetch_tx = Some(prefetch_tx);
+    let (update_tx, update_rx): (
+        Sender<crate::ytdlp::UpdateEvent>,
+        Receiver<crate::ytdlp::UpdateEvent>,
+    ) = mpsc::channel();
+    app.ytdlp_update_tx = Some(update_tx.clone());
     let (lyrics_worker, lyrics_rx) = crate::lyrics::LyricsWorker::spawn();
     app.lyrics_worker = Some(lyrics_worker);
 
@@ -54,8 +59,15 @@ pub fn run(
         {
             if let Ok(status) = res {
                 app.apply_resolver_status(&status);
+                if app.settings.auto_update_ytdlp != crate::config::AutoUpdateMode::Off {
+                    crate::ytdlp::spawn_update_check(update_tx.clone());
+                }
             }
             warmup_rx = None;
+        }
+
+        while let Ok(update_event) = update_rx.try_recv() {
+            app.handle_update_event(update_event, Some(&update_tx));
         }
 
         let _ = player.poll_events();

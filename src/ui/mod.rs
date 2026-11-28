@@ -53,7 +53,7 @@ pub fn render(app: &App, frame: &mut Frame, playback: Option<(f64, Option<f64>)>
     if app.quit_dialog_open {
         render_quit_dialog(frame, area, app.quit_dialog_choice, &theme);
     } else if app.about_open {
-        render_about(frame, area, &theme);
+        render_about(frame, area, app.resolver_status.as_ref(), &theme);
     } else if app.command_palette_open {
         render_command_palette(
             frame,

@@ -667,6 +667,7 @@ pub fn handle_resolve_response(
 
     match response.result {
         Ok(resolved) => {
+            app.consecutive_resolve_failures = 0;
             crate::music::cache_resolved_track(&resolved);
             let direct_url = response.direct.map(|d| d.url);
 
@@ -758,7 +759,16 @@ pub fn handle_resolve_response(
             }
         }
         Err(error) => {
-            app.set_status(format!("RESOLVE ERROR: {}", error));
+            app.consecutive_resolve_failures = app.consecutive_resolve_failures.saturating_add(1);
+            let display_error = if error.contains("YouTube changed")
+                || error.contains(":update-ytdlp")
+                || (app.consecutive_resolve_failures >= 3 && !error.contains("cooldown"))
+            {
+                "YouTube changed, run :update-ytdlp".to_string()
+            } else {
+                format!("RESOLVE ERROR: {error}")
+            };
+            app.set_status(display_error);
             app.cancel_pending_resolution();
 
             if let PlaybackSource::Queue { entry_id } = response.source {
@@ -1360,5 +1370,44 @@ mod tests {
         assert!(app.playback_state.is_stopped());
         assert!(app.status.contains("PLAYER ERROR"));
         assert!(!app.active_direct_retried);
+    }
+
+    #[test]
+    fn test_repeated_or_outdated_resolve_error_shows_update_hint() {
+        let mut h = TestHarness::new_with_active_and_resolving().0;
+        let send_err = |h: &mut TestHarness, msg: &str| {
+            h.app.resolve_generation += 1;
+            let generation = h.app.resolve_generation;
+            handle_resolve_response(
+                &mut h.app,
+                &mut h.player,
+                &h.player_tx,
+                &h.resolve_tx,
+                ResolveResponse {
+                    generation,
+                    source: PlaybackSource::SearchResult { index: 1 },
+                    spotify_id: None,
+                    title: "Song B".into(),
+                    artist: "Artist B".into(),
+                    result: Err(msg.into()),
+                    direct: None,
+                },
+            );
+        };
+
+        send_err(&mut h, "temporary failure 1");
+        assert_eq!(h.app.consecutive_resolve_failures, 1);
+        assert_eq!(h.app.status, "RESOLVE ERROR: temporary failure 1");
+
+        send_err(&mut h, "temporary failure 2");
+        assert_eq!(h.app.consecutive_resolve_failures, 2);
+
+        send_err(&mut h, "temporary failure 3");
+        assert_eq!(h.app.consecutive_resolve_failures, 3);
+        assert_eq!(h.app.status, "YouTube changed, run :update-ytdlp");
+
+        h.app.consecutive_resolve_failures = 0;
+        send_err(&mut h, "YouTube changed, run :update-ytdlp");
+        assert_eq!(h.app.status, "YouTube changed, run :update-ytdlp");
     }
 }

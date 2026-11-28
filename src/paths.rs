@@ -103,6 +103,12 @@ pub fn overlay_base_dir() -> PathBuf {
 }
 
 pub fn active_overlay_dir() -> Option<PathBuf> {
+    if let Ok(test_dir) = env::var("ANSIMUZ_OVERLAY_TEST_DIR") {
+        let candidate = PathBuf::from(test_dir);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
     let pointer = overlay_base_dir().join("current");
     let raw = std::fs::read_to_string(pointer).ok()?;
     let trimmed = raw.trim();
@@ -116,6 +122,28 @@ pub fn active_overlay_dir() -> Option<PathBuf> {
         overlay_base_dir().join(candidate)
     };
     resolved.is_dir().then_some(resolved)
+}
+
+pub fn rollback_overlay_dir() -> Option<String> {
+    let base = overlay_base_dir();
+    let current = base.join("current");
+    let pending = base.join("pending");
+    let _ = std::fs::remove_file(pending);
+
+    let prev_raw = std::fs::read_to_string(base.join("previous")).ok();
+    if let Some(prev) = prev_raw.as_deref().map(str::trim)
+        && !prev.is_empty()
+        && prev != "__bundled__"
+        && base.join(prev).is_dir()
+    {
+        let tmp = base.join(".current.tmp");
+        if std::fs::write(&tmp, prev).is_ok() && std::fs::rename(&tmp, &current).is_ok() {
+            return Some(prev.to_string());
+        }
+    }
+
+    let _ = std::fs::remove_file(current);
+    Some("bundled".to_string())
 }
 
 pub fn bundled_python_home_for(dir: &Path) -> Option<PathBuf> {
