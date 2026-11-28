@@ -161,8 +161,24 @@ static LAST_YTDLP_CONFIG: LazyLock<
 
 static STARTUP_OVERLAY_VERIFIED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
+fn should_skip_pending_overlay_check() -> bool {
+    cfg!(test)
+        || std::env::var_os("ANSIMUZ_OVERLAY_TEST_DIR").is_some()
+        || std::env::var_os("ANSIMUZ_SKIP_OVERLAY_CHECK").is_some()
+        || std::env::args().nth(1).as_deref() == Some("--self-test")
+}
+
+fn build_pending_overlay_check_cmd(exe: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--self-test")
+        .env("ANSIMUZ_SKIP_OVERLAY_CHECK", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd
+}
+
 fn verify_pending_overlay_once() {
-    if cfg!(test) || std::env::var_os("ANSIMUZ_OVERLAY_TEST_DIR").is_some() {
+    if should_skip_pending_overlay_check() {
         return;
     }
     STARTUP_OVERLAY_VERIFIED.get_or_init(|| {
@@ -173,10 +189,7 @@ fn verify_pending_overlay_once() {
         let Ok(exe) = std::env::current_exe() else {
             return;
         };
-        let ok = std::process::Command::new(exe)
-            .arg("--self-test")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+        let ok = build_pending_overlay_check_cmd(&exe)
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
@@ -732,5 +745,18 @@ mod tests {
                 assert_eq!(format_py_error(py, py_err), expected);
             }
         });
+    }
+
+    #[test]
+    fn test_pending_overlay_check_cmd_sets_recursion_guard() {
+        let cmd = build_pending_overlay_check_cmd(std::path::Path::new("ansimuz.exe"));
+        let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
+        assert_eq!(args, vec![std::ffi::OsStr::new("--self-test")]);
+
+        let envs: Vec<(&std::ffi::OsStr, Option<&std::ffi::OsStr>)> = cmd.get_envs().collect();
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("ANSIMUZ_SKIP_OVERLAY_CHECK"),
+            Some(std::ffi::OsStr::new("1")),
+        )));
     }
 }

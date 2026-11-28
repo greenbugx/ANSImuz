@@ -261,17 +261,7 @@ impl CliPlayer {
         #[cfg(not(feature = "legacy-ytdl"))]
         cmd.arg("--ytdl=no");
 
-        let mut extra_headers = Vec::new();
-        for (k, v) in headers {
-            if k.eq_ignore_ascii_case("user-agent") {
-                cmd.arg(format!("--user-agent={v}"));
-            } else if !v.contains(',') {
-                extra_headers.push(format!("{k}: {v}"));
-            }
-        }
-        if !extra_headers.is_empty() {
-            cmd.arg(format!("--http-header-fields={}", extra_headers.join(",")));
-        }
+        apply_mpv_http_header_args(&mut cmd, headers);
 
         cmd.arg(url)
             .stdin(Stdio::null())
@@ -822,24 +812,27 @@ pub fn start_dump_cancellable(
         return PrefetchResult::Cancelled;
     }
 
-    let media = if crate::ytdlp::is_youtube_watch_url(url) {
-        match resolve_stream(url) {
-            Ok(m) => m,
+    let (media, headers) = if crate::ytdlp::is_youtube_watch_url(url) {
+        match crate::ytdlp::resolve_stream(url, true) {
+            Ok(resolved) => (resolved.url, resolved.headers),
             Err(err) => return PrefetchResult::Failed(err),
         }
     } else {
-        url.to_string()
+        (url.to_string(), Vec::new())
     };
 
     if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
         return PrefetchResult::Cancelled;
     }
-    let dump = Command::new("mpv")
+    let mut dump_cmd = Command::new("mpv");
+    dump_cmd
         .arg("--no-video")
         .arg("--no-audio")
         .arg("--really-quiet")
         .arg("--ytdl=no")
-        .arg(format!("--stream-dump={}", part.display()))
+        .arg(format!("--stream-dump={}", part.display()));
+    apply_mpv_http_header_args(&mut dump_cmd, &headers);
+    let dump = dump_cmd
         .arg(&media)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -975,6 +968,32 @@ pub fn start_dump_cancellable(
     part_guard.success = true;
     let _ = crate::config::prune_cache_dir(&audio_cache_dir(), crate::config::MAX_CACHE_DIR_BYTES);
     PrefetchResult::Cached(final_path)
+}
+
+pub(crate) fn format_mpv_http_headers(
+    headers: &[(String, String)],
+) -> (Option<String>, Option<String>) {
+    let mut user_agent = None;
+    let mut extra_fields = Vec::new();
+    for (key, value) in headers {
+        if key.eq_ignore_ascii_case("user-agent") {
+            user_agent = Some(value.clone());
+        } else if !value.contains(',') {
+            extra_fields.push(format!("{key}: {value}"));
+        }
+    }
+    let header_fields = (!extra_fields.is_empty()).then(|| extra_fields.join(","));
+    (user_agent, header_fields)
+}
+
+fn apply_mpv_http_header_args(cmd: &mut Command, headers: &[(String, String)]) {
+    let (user_agent, header_fields) = format_mpv_http_headers(headers);
+    if let Some(ua) = user_agent {
+        cmd.arg(format!("--user-agent={ua}"));
+    }
+    if let Some(fields) = header_fields {
+        cmd.arg(format!("--http-header-fields={fields}"));
+    }
 }
 
 pub fn resolve_stream(url: &str) -> Result<String, String> {
@@ -1413,5 +1432,36 @@ mod tests {
         server_handle.join().expect("join server");
         obs_handle.join().expect("join observer");
         endpoint.cleanup();
+    }
+
+    #[test]
+    fn test_format_mpv_http_headers_and_cmd_args() {
+        let headers = vec![
+            ("User-Agent".into(), "ANSImuz/1.0".into()),
+            ("Accept".into(), "text/html,application/xml".into()),
+            ("Sec-Fetch-Mode".into(), "navigate".into()),
+            ("Origin".into(), "https://music.youtube.com".into()),
+        ];
+
+        let (ua, fields) = format_mpv_http_headers(&headers);
+        assert_eq!(ua.as_deref(), Some("ANSImuz/1.0"));
+        assert_eq!(
+            fields.as_deref(),
+            Some("Sec-Fetch-Mode: navigate,Origin: https://music.youtube.com")
+        );
+
+        let mut cmd = Command::new("mpv");
+        apply_mpv_http_header_args(&mut cmd, &headers);
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "--user-agent=ANSImuz/1.0",
+                "--http-header-fields=Sec-Fetch-Mode: navigate,Origin: https://music.youtube.com",
+            ]
+        );
     }
 }

@@ -413,3 +413,31 @@ fn native_loadfile_direct_plays_file_url_with_ytdl_no() {
         "expected FileLoaded/PlaybackRestart for file:// direct load"
     );
 }
+
+#[test]
+fn native_dump_stream_with_headers_dumps_file() {
+    if new_player().is_none() {
+        return;
+    }
+
+    let dir = std::env::temp_dir().join("ansimuz-native-smoke-dump-headers");
+    let _ = fs::create_dir_all(&dir);
+    let wav_src = dir.join("src.wav");
+    let wav_dst = dir.join("dst.audio");
+    let _ = fs::remove_file(&wav_dst);
+    write_silence_wav(&wav_src, 1);
+
+    let url = format!("file:///{}", wav_src.to_string_lossy().replace('\\', "/"));
+    let headers = vec![
+        ("User-Agent".into(), "ANSImuz-DumpTest/1.0".into()),
+        ("Origin".into(), "https://music.youtube.com".into()),
+    ];
+    let res = NativeMpv::dump_stream_with_headers(&url, &headers, &wav_dst, None);
+    assert!(res.is_ok(), "dump_stream_with_headers failed: {res:?}");
+    let dumped_len = fs::metadata(&wav_dst).map(|m| m.len()).unwrap_or(0);
+    assert!(dumped_len > 0, "expected non-empty dumped audio file");
+
+    let _ = fs::remove_file(&wav_src);
+    let _ = fs::remove_file(&wav_dst);
+    let _ = fs::remove_dir(&dir);
+}

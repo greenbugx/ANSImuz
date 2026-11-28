@@ -1035,8 +1035,10 @@ static int get_file_size(const char *path, uint64_t *out_size) {
  * Returns 0 on success, ANSIMUZ_MPV_DUMP_* on cancel or limit exceeded,
  * or a negative mpv error code
  */
-int ansimuz_mpv_dump_stream(
+int ansimuz_mpv_dump_stream_with_headers(
     const char *url,
+    const char *user_agent,
+    const char *header_fields,
     const char *output_path,
     uint64_t max_bytes,
     uint32_t timeout_secs,
@@ -1076,6 +1078,12 @@ int ansimuz_mpv_dump_stream(
     mpv_set_option_string(handle, "input-default-bindings", "no");
     mpv_set_option_string(handle, "input-vo-keyboard", "no");
     mpv_set_option_string(handle, "network-timeout", "30");
+    if (user_agent && user_agent[0] != '\0') {
+        mpv_set_option_string(handle, "user-agent", user_agent);
+    }
+    if (header_fields && header_fields[0] != '\0') {
+        mpv_set_option_string(handle, "http-header-fields", header_fields);
+    }
 #ifdef ANSIMUZ_LEGACY_YTDL
     int status = configure_ytdl(handle, is_youtube_url(url), NULL, 0);
 #else
@@ -1171,4 +1179,24 @@ int ansimuz_mpv_dump_stream(
 
     mpv_terminate_destroy(handle);
     return result;
+}
+
+int ansimuz_mpv_dump_stream(
+    const char *url,
+    const char *output_path,
+    uint64_t max_bytes,
+    uint32_t timeout_secs,
+    ansimuz_mpv_cancel_fn is_cancelled,
+    const void *cancel_ctx
+) {
+    return ansimuz_mpv_dump_stream_with_headers(
+        url,
+        NULL,
+        NULL,
+        output_path,
+        max_bytes,
+        timeout_secs,
+        is_cancelled,
+        cancel_ctx
+    );
 }

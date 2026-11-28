@@ -301,6 +301,20 @@ int ansimuz_mpv_dump_stream(
     const void *cancel_ctx
 );
 
+/*
+ * Dumps an audio stream to disk with optional User-Agent and HTTP header fields
+ */
+int ansimuz_mpv_dump_stream_with_headers(
+    const char *url,
+    const char *user_agent,
+    const char *header_fields,
+    const char *output_path,
+    uint64_t max_bytes,
+    uint32_t timeout_secs,
+    ansimuz_mpv_cancel_fn is_cancelled,
+    const void *cancel_ctx
+);
+
 #ifdef __cplusplus
 }
 #endif

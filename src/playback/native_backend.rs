@@ -92,13 +92,13 @@ pub(crate) fn dump_stream_native(
         return PrefetchResult::Cancelled;
     }
 
-    let media_url = if crate::ytdlp::is_youtube_watch_url(url) {
+    let (media_url, headers) = if crate::ytdlp::is_youtube_watch_url(url) {
         match crate::ytdlp::resolve_stream(url, true) {
-            Ok(resolved) => resolved.url,
+            Ok(resolved) => (resolved.url, resolved.headers),
             Err(err) => return PrefetchResult::Failed(err),
         }
     } else {
-        url.to_string()
+        (url.to_string(), Vec::new())
     };
 
     if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -106,7 +106,7 @@ pub(crate) fn dump_stream_native(
     }
 
     let cancel_ref = cancel.as_deref();
-    let dump_res = NativeMpv::dump_stream(&media_url, &part, cancel_ref);
+    let dump_res = NativeMpv::dump_stream_with_headers(&media_url, &headers, &part, cancel_ref);
 
     match dump_res {
         Ok(()) => {

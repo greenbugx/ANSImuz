@@ -48,7 +48,8 @@ jobs:
             echo "Found unconditional ytdl=yes flag in src/ or native/"
             exit 1
           fi
-          grep -q 'configure_ytdl(handle, 0)' native/mpv/src/mpv_bridge.c
+          grep -q 'player->handle, 0,' native/mpv/src/mpv_bridge.c
+          grep -q 'configure_ytdl(handle, 0,' native/mpv/src/mpv_bridge.c
 
   hermetic-linux:
     name: Hermetic Linux Resolver Tests
