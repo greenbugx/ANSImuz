@@ -113,6 +113,26 @@ jobs:
             exit 1
           fi
 
+          if [[ ! -f requirements.lock ]]; then
+            echo "::error::requirements.lock is missing."
+            exit 1
+          fi
+
+          if ! grep -Eq '^yt-dlp==[0-9]{4}\.[0-9]+\.[0-9]+' requirements.lock; then
+            echo "::error::requirements.lock must pin yt-dlp version."
+            exit 1
+          fi
+
+          if ! grep -Eq '^yt-dlp-ejs==[0-9]+\.[0-9]+' requirements.lock; then
+            echo "::error::requirements.lock must pin yt-dlp-ejs version."
+            exit 1
+          fi
+
+          if [[ ! -f runtime/QUICKJS ]]; then
+            echo "::error::runtime/QUICKJS manifest is missing."
+            exit 1
+          fi
+
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
           echo "Validated ANSImuz $TAG ($TAG_COMMIT)."
@@ -170,6 +190,11 @@ jobs:
               # Build tools are installed above; --nodeps avoids requiring AUR
               # runtime packages (including python-spotifyscraper) in CI.
               makepkg --noconfirm --cleanbuild --nodeps
+
+              mkdir -p "$GITHUB_WORKSPACE/dist/arch/verify"
+              tar --zstd -xf ./*.pkg.tar.zst -C "$GITHUB_WORKSPACE/dist/arch/verify"
+              python3 -c "import sys; sys.path[:0] = [\"$GITHUB_WORKSPACE/dist/arch/verify/usr/share/ansimuz/vendor\", \"$GITHUB_WORKSPACE/dist/arch/verify/usr/share/ansimuz/backend\"]; from providers.ytdlp.self_test import run_self_test; print(run_self_test(\"$GITHUB_WORKSPACE/dist/arch/verify/usr/share/ansimuz\"))"
+              rm -rf "$GITHUB_WORKSPACE/dist/arch/verify"
 
               mkdir -p "$GITHUB_WORKSPACE/dist/arch"
               shopt -s nullglob

@@ -6,6 +6,7 @@
 !/scripts/setup_mpv_windows.ps1
 !/scripts/setup_qjs_linux.sh
 !/scripts/setup_qjs_windows.ps1
+!/scripts/windows_sandbox_smoke.ps1
 /runtime/*
 !/runtime/QUICKJS
 venv/

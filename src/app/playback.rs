@@ -444,8 +444,12 @@ pub fn play_track_with_direct(
         }
     }
 
+    let use_system_legacy = cfg!(feature = "legacy-ytdl")
+        && app.settings.resolver == crate::config::ResolverMode::System;
+
     let mut resolved_direct = direct_url;
-    let needs_youtube_resolve = if resolved_direct.is_none()
+    let needs_youtube_resolve = if !use_system_legacy
+        && resolved_direct.is_none()
         && let Some(watch_url) = track.stream_url.as_deref()
         && crate::ytdlp::is_youtube_watch_url(watch_url)
         && AudioPlayer::cached_audio(watch_url).is_none()
@@ -541,7 +545,16 @@ pub fn start_playback_with_direct(
         app.active_direct_retried = false;
     }
 
-    match player.play_direct(&audio_source, &headers, app.volume, events) {
+    let play_res = if cfg!(feature = "legacy-ytdl")
+        && app.settings.resolver == crate::config::ResolverMode::System
+        && crate::ytdlp::is_youtube_watch_url(&audio_source)
+    {
+        player.play(&audio_source, app.volume, events)
+    } else {
+        player.play_direct(&audio_source, &headers, app.volume, events)
+    };
+
+    match play_res {
         Ok(()) => {
             if let Some(old) = app.current_track().cloned()
                 && !old.same_identity(&track)

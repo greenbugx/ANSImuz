@@ -30,6 +30,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  grep-gate:
+    name: Source Hygiene Gate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Reject external yt-dlp commands and unconditional ytdl=yes
+        run: |
+          if grep -rnE 'Command::new\("yt-dlp(\.exe)?"\)' src/ native/; then
+            echo "Found forbidden Command::new(\"yt-dlp\") in default codebase"
+            exit 1
+          fi
+          if grep -rnE '(--)?ytdl=yes' src/ native/; then
+            echo "Found unconditional ytdl=yes flag in src/ or native/"
+            exit 1
+          fi
+          grep -q 'configure_ytdl(handle, 0)' native/mpv/src/mpv_bridge.c
+
+  hermetic-linux:
+    name: Hermetic Linux Resolver Tests
+    runs-on: ubuntu-latest
+
+    container:
+      image: python:3.12-slim
+
+    steps:
+      - name: Install minimal fetch tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates git
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify hermetic container has no yt-dlp or system JS runtimes
+        run: |
+          for bin in yt-dlp deno node nodejs bun; do
+            if command -v "$bin" >/dev/null 2>&1; then
+              echo "Unexpected binary present in hermetic job: $bin"
+              exit 1
+            fi
+          done
+
+      - name: Install hash-locked Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock
+
+      - name: Set up pinned QuickJS runtime
+        run: |
+          bash ./scripts/setup_qjs_linux.sh
+          ./runtime/qjs --version
+
+      - name: Run Python tests and offline self-test cleanly
+        run: |
+          python -m unittest discover -s backend/tests -p "test_*.py" -v
+          python -c "import sys; sys.path.insert(0, 'backend'); import bridge; rep = bridge.self_test('.'); print(rep); assert rep['js_runtime'] == 'bundled-quickjs'"
+
   python:
     name: Python Matrix (${{ matrix.python-version }})
     runs-on: ubuntu-latest
