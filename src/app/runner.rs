@@ -57,10 +57,15 @@ pub fn run(
         if let Some(rx) = warmup_rx.as_ref()
             && let Ok(res) = rx.try_recv()
         {
-            if let Ok(status) = res {
-                app.apply_resolver_status(&status);
-                if app.settings.auto_update_ytdlp != crate::config::AutoUpdateMode::Off {
-                    crate::ytdlp::spawn_update_check(update_tx.clone());
+            match res {
+                Ok(status) => {
+                    app.apply_resolver_status(&status);
+                    if app.settings.auto_update_ytdlp != crate::config::AutoUpdateMode::Off {
+                        crate::ytdlp::spawn_update_check(update_tx.clone());
+                    }
+                }
+                Err(err) => {
+                    app.apply_resolver_warmup_error(&err);
                 }
             }
             warmup_rx = None;

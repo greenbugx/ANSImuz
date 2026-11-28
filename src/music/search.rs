@@ -204,6 +204,27 @@ fn prepend_unique_dir(path: &Bound<'_, PyList>, dir: &std::path::Path) -> PyResu
     Ok(())
 }
 
+fn venv_site_packages(
+    sys: &Bound<'_, PyModule>,
+    venv_path: &std::path::Path,
+) -> PyResult<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        let _ = sys;
+        Ok(venv_path.join("Lib").join("site-packages"))
+    }
+    #[cfg(not(windows))]
+    {
+        let ver = sys.getattr("version_info")?;
+        let major: u32 = ver.getattr("major")?.extract()?;
+        let minor: u32 = ver.getattr("minor")?.extract()?;
+        Ok(venv_path
+            .join("lib")
+            .join(format!("python{major}.{minor}"))
+            .join("site-packages"))
+    }
+}
+
 pub fn initialize_backend<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyModule>> {
     let backend_dir = crate::paths::backend_dir();
     if !backend_dir.is_dir() {
@@ -225,20 +246,14 @@ pub fn initialize_backend<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyModule>
     let path = sys.getattr("path")?.cast_into::<PyList>()?;
 
     if let Ok(venv) = std::env::var("VIRTUAL_ENV") {
-        let venv_path = std::path::PathBuf::from(venv);
-        #[cfg(windows)]
-        let venv_site = venv_path.join("Lib").join("site-packages");
-        #[cfg(not(windows))]
-        let venv_site = {
-            let ver = sys.getattr("version_info")?;
-            let major: u32 = ver.getattr("major")?.extract()?;
-            let minor: u32 = ver.getattr("minor")?.extract()?;
-            venv_path
-                .join("lib")
-                .join(format!("python{major}.{minor}"))
-                .join("site-packages")
-        };
+        let venv_site = venv_site_packages(&sys, std::path::Path::new(&venv))?;
         prepend_unique_dir(&path, &venv_site)?;
+    } else {
+        let repo_venv = crate::paths::data_dir().join(".venv");
+        if repo_venv.is_dir() {
+            let venv_site = venv_site_packages(&sys, &repo_venv)?;
+            prepend_unique_dir(&path, &venv_site)?;
+        }
     }
 
     verify_pending_overlay_once();

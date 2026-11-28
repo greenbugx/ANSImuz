@@ -531,6 +531,15 @@ impl App {
         self.resolver_status = Some(status.clone());
     }
 
+    pub fn apply_resolver_warmup_error(&mut self, error: &str) {
+        self.resolver_status = Some(crate::ytdlp::ResolverStatus {
+            version: format!("unavailable ({error})"),
+            bundle_age: None,
+            js_runtime: "error".into(),
+            js_runtime_path: None,
+        });
+    }
+
     pub fn handle_update_event(
         &mut self,
         event: crate::ytdlp::UpdateEvent,

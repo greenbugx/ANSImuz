@@ -772,10 +772,20 @@ pub fn handle_resolve_response(
             }
         }
         Err(error) => {
-            app.consecutive_resolve_failures = app.consecutive_resolve_failures.saturating_add(1);
-            let display_error = if error.contains("YouTube changed")
-                || error.contains(":update-ytdlp")
-                || (app.consecutive_resolve_failures >= 3 && !error.contains("cooldown"))
+            let is_local_setup_error = error.contains("No module named")
+                || error.contains("Backend directory does not exist")
+                || error.contains("Backend bridge script not found")
+                || error.contains("Missing JavaScript runtime");
+            if is_local_setup_error {
+                app.consecutive_resolve_failures = 0;
+            } else {
+                app.consecutive_resolve_failures =
+                    app.consecutive_resolve_failures.saturating_add(1);
+            }
+            let display_error = if !is_local_setup_error
+                && (error.contains("YouTube changed")
+                    || error.contains(":update-ytdlp")
+                    || (app.consecutive_resolve_failures >= 3 && !error.contains("cooldown")))
             {
                 "YouTube changed, run :update-ytdlp".to_string()
             } else {
@@ -1422,5 +1432,9 @@ mod tests {
         h.app.consecutive_resolve_failures = 0;
         send_err(&mut h, "YouTube changed, run :update-ytdlp");
         assert_eq!(h.app.status, "YouTube changed, run :update-ytdlp");
+
+        send_err(&mut h, "No module named 'yt_dlp'");
+        assert_eq!(h.app.consecutive_resolve_failures, 0);
+        assert_eq!(h.app.status, "RESOLVE ERROR: No module named 'yt_dlp'");
     }
 }
