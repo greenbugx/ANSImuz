@@ -20,9 +20,7 @@ pub(crate) const MIN_DUMP_BYTES: u64 = 100 * 1024;
 pub(crate) const MAX_DUMP_SECS: u32 = 600;
 pub const MAX_PREFETCH_RESULTS: usize = 50;
 
-/// Comprehensive fallback chain of YouTube player clients supported by yt-dlp.
-/// yt-dlp queries clients in order, collecting and falling back to working formats
-/// if any individual client triggers 429 rate limits, PO token requirements, or missing streams.
+#[cfg(feature = "legacy-ytdl")]
 pub const YTDL_PLAYER_CLIENTS: &str =
     "android,ios,mweb,web,web_music,android_vr,tv,tv_samsung,tv_simply,visionos,default";
 
@@ -100,6 +98,10 @@ impl CliPlayer {
         if fail {
             self.last_error = Some("Failed to launch mpv: process failed to start".into());
         }
+    }
+
+    pub fn is_mock(&self) -> bool {
+        self.is_mock
     }
 
     pub fn record_error(&mut self, error: String) {
@@ -205,6 +207,16 @@ impl CliPlayer {
         volume: u8,
         events: Sender<PlayerEvent>,
     ) -> Result<(), String> {
+        self.play_direct(url, &[], volume, events)
+    }
+
+    pub fn play_direct(
+        &mut self,
+        url: &str,
+        headers: &[(String, String)],
+        volume: u8,
+        events: Sender<PlayerEvent>,
+    ) -> Result<(), String> {
         if self.is_mock {
             self.stop();
             self.last_error = None;
@@ -235,14 +247,21 @@ impl CliPlayer {
             .arg("--force-window=no")
             .arg(format!("--input-ipc-server={}", self.endpoint.as_str()));
 
-        let is_direct_or_local = !url.contains("youtube.com") && !url.contains("youtu.be");
-        if is_direct_or_local {
-            cmd.arg("--ytdl=no");
-        } else {
-            cmd.arg(format!(
-                "--ytdl-raw-options-append=extractor-args=youtube:player_client={YTDL_PLAYER_CLIENTS}"
-            ));
+        #[cfg(feature = "legacy-ytdl")]
+        {
+            let is_direct_or_local = !url.contains("youtube.com") && !url.contains("youtu.be");
+            if is_direct_or_local {
+                cmd.arg("--ytdl=no");
+            } else {
+                cmd.arg(format!(
+                    "--ytdl-raw-options-append=extractor-args=youtube:player_client={YTDL_PLAYER_CLIENTS}"
+                ));
+            }
         }
+        #[cfg(not(feature = "legacy-ytdl"))]
+        cmd.arg("--ytdl=no");
+
+        apply_mpv_http_header_args(&mut cmd, headers);
 
         cmd.arg(url)
             .stdin(Stdio::null())
@@ -612,10 +631,8 @@ fn observe(
     }
 }
 
-pub fn extract_mpv_error(
-    lines: &[String],
-    exit_status: Option<std::process::ExitStatus>,
-) -> String {
+#[cfg(feature = "legacy-ytdl")]
+fn extract_legacy_ytdl_error(lines: &[String]) -> Option<String> {
     for line in lines.iter().rev() {
         if line.contains("[ytdl_hook] ERROR:") {
             let msg = line
@@ -624,9 +641,20 @@ pub fn extract_mpv_error(
                 .unwrap_or(line)
                 .trim();
             if !msg.is_empty() {
-                return msg.to_string();
+                return Some(msg.to_string());
             }
         }
+    }
+    None
+}
+
+pub fn extract_mpv_error(
+    lines: &[String],
+    exit_status: Option<std::process::ExitStatus>,
+) -> String {
+    #[cfg(feature = "legacy-ytdl")]
+    if let Some(err) = extract_legacy_ytdl_error(lines) {
+        return err;
     }
 
     for line in lines.iter().rev() {
@@ -784,20 +812,27 @@ pub fn start_dump_cancellable(
         return PrefetchResult::Cancelled;
     }
 
-    let media = match resolve_stream(url) {
-        Ok(m) => m,
-        Err(err) => return PrefetchResult::Failed(err),
+    let (media, headers) = if crate::ytdlp::is_youtube_watch_url(url) {
+        match crate::ytdlp::resolve_stream(url, true) {
+            Ok(resolved) => (resolved.url, resolved.headers),
+            Err(err) => return PrefetchResult::Failed(err),
+        }
+    } else {
+        (url.to_string(), Vec::new())
     };
 
     if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
         return PrefetchResult::Cancelled;
     }
-    let dump = Command::new("mpv")
+    let mut dump_cmd = Command::new("mpv");
+    dump_cmd
         .arg("--no-video")
         .arg("--no-audio")
         .arg("--really-quiet")
         .arg("--ytdl=no")
-        .arg(format!("--stream-dump={}", part.display()))
+        .arg(format!("--stream-dump={}", part.display()));
+    apply_mpv_http_header_args(&mut dump_cmd, &headers);
+    let dump = dump_cmd
         .arg(&media)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -935,53 +970,34 @@ pub fn start_dump_cancellable(
     PrefetchResult::Cached(final_path)
 }
 
-pub fn resolve_stream(url: &str) -> Result<String, String> {
-    // Try with comprehensive player client fallback chain
-    match resolve_stream_with_client(url, Some(YTDL_PLAYER_CLIENTS)) {
-        Ok(media) if !media.is_empty() => Ok(media),
-        Ok(_) | Err(_) => {
-            // Fallback to default yt-dlp extractor settings without player_client override
-            resolve_stream_with_client(url, None)
+pub(crate) fn format_mpv_http_headers(
+    headers: &[(String, String)],
+) -> (Option<String>, Option<String>) {
+    let mut user_agent = None;
+    let mut extra_fields = Vec::new();
+    for (key, value) in headers {
+        if key.eq_ignore_ascii_case("user-agent") {
+            user_agent = Some(value.clone());
+        } else if !value.contains(',') {
+            extra_fields.push(format!("{key}: {value}"));
         }
+    }
+    let header_fields = (!extra_fields.is_empty()).then(|| extra_fields.join(","));
+    (user_agent, header_fields)
+}
+
+fn apply_mpv_http_header_args(cmd: &mut Command, headers: &[(String, String)]) {
+    let (user_agent, header_fields) = format_mpv_http_headers(headers);
+    if let Some(ua) = user_agent {
+        cmd.arg(format!("--user-agent={ua}"));
+    }
+    if let Some(fields) = header_fields {
+        cmd.arg(format!("--http-header-fields={fields}"));
     }
 }
 
-fn resolve_stream_with_client(url: &str, client_arg: Option<&str>) -> Result<String, String> {
-    let mut cmd = Command::new("yt-dlp");
-    if let Some(clients) = client_arg {
-        cmd.arg("--extractor-args")
-            .arg(format!("youtube:player_client={clients}"));
-    }
-    let output = cmd
-        .arg("-f")
-        .arg("bestaudio/best")
-        .arg("--get-url")
-        .arg(url)
-        .output()
-        .map_err(|e| format!("Failed to execute yt-dlp: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let err_msg = if !stderr.is_empty() {
-            stderr
-        } else {
-            format!("yt-dlp exited with status {}", output.status)
-        };
-        return Err(format!("yt-dlp stream resolution failed: {err_msg}"));
-    }
-
-    let media = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-
-    if media.is_empty() {
-        return Err("yt-dlp returned empty media stream URL".into());
-    }
-
-    Ok(media)
+pub fn resolve_stream(url: &str) -> Result<String, String> {
+    crate::ytdlp::resolve_stream(url, true).map(|resolved| resolved.url)
 }
 
 #[cfg(test)]
@@ -1039,11 +1055,10 @@ mod tests {
         let lines = vec![
             "[ffmpeg] tcp: Failed to resolve hostname invalid.example.com: No address".into(),
             "Failed to open https://invalid.example.com/audio.mp3.".into(),
-            "[ytdl_hook] ERROR: [youtube] Video unavailable".into(),
             "Exiting... (Errors when loading file)".into(),
         ];
         let err = extract_mpv_error(&lines, None);
-        assert_eq!(err, "[youtube] Video unavailable");
+        assert_eq!(err, "Failed to open https://invalid.example.com/audio.mp3.");
 
         let lines_media = vec![
             "Failed to recognize file format.".into(),
@@ -1228,8 +1243,8 @@ mod tests {
         match res {
             PrefetchResult::Failed(err) => {
                 assert!(
-                    err.contains("resolution failed") || err.contains("yt-dlp"),
-                    "Expected resolution failure message, got: {err}"
+                    !err.is_empty(),
+                    "Expected failure message, got empty string"
                 );
             }
             other => panic!("Expected PrefetchResult::Failed, got {other:?}"),
@@ -1417,5 +1432,36 @@ mod tests {
         server_handle.join().expect("join server");
         obs_handle.join().expect("join observer");
         endpoint.cleanup();
+    }
+
+    #[test]
+    fn test_format_mpv_http_headers_and_cmd_args() {
+        let headers = vec![
+            ("User-Agent".into(), "ANSImuz/1.0".into()),
+            ("Accept".into(), "text/html,application/xml".into()),
+            ("Sec-Fetch-Mode".into(), "navigate".into()),
+            ("Origin".into(), "https://music.youtube.com".into()),
+        ];
+
+        let (ua, fields) = format_mpv_http_headers(&headers);
+        assert_eq!(ua.as_deref(), Some("ANSImuz/1.0"));
+        assert_eq!(
+            fields.as_deref(),
+            Some("Sec-Fetch-Mode: navigate,Origin: https://music.youtube.com")
+        );
+
+        let mut cmd = Command::new("mpv");
+        apply_mpv_http_header_args(&mut cmd, &headers);
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "--user-agent=ANSImuz/1.0",
+                "--http-header-fields=Sec-Fetch-Mode: navigate,Origin: https://music.youtube.com",
+            ]
+        );
     }
 }

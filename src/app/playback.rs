@@ -340,6 +340,14 @@ pub fn handle_playback_ended(
     false
 }
 
+fn is_expired_or_forbidden_error(message: &str) -> bool {
+    let low = message.to_ascii_lowercase();
+    low.contains("403")
+        || low.contains("410")
+        || low.contains("loading failed")
+        || low.contains("-13")
+}
+
 pub fn handle_playback_failed(
     app: &mut App,
     player: &mut AudioPlayer,
@@ -352,6 +360,28 @@ pub fn handle_playback_failed(
         retire_active_track_while_resolving(app);
         return true;
     }
+
+    if !app.active_direct_retried
+        && is_expired_or_forbidden_error(message)
+        && let Some(current) = app.current_track().cloned()
+        && let Some(watch_url) = current.stream_url.as_deref()
+        && crate::ytdlp::is_youtube_watch_url(watch_url)
+        && AudioPlayer::cached_audio(watch_url).is_none()
+    {
+        crate::ytdlp::evict_cached_stream(watch_url);
+        app.active_direct_retried = true;
+        return play_track_with_direct(
+            app,
+            player,
+            player_tx,
+            resolve_tx,
+            current,
+            PlaybackSource::Current,
+            None,
+        );
+    }
+
+    app.active_direct_retried = false;
     app.set_status(format!("PLAYER ERROR: {}", message));
     if let Some(current) = app.current_track().cloned() {
         app.push_history(current);
@@ -414,7 +444,27 @@ pub fn play_track_with_direct(
         }
     }
 
-    if !track.has_stream_url() {
+    let use_system_legacy = cfg!(feature = "legacy-ytdl")
+        && app.settings.resolver == crate::config::ResolverMode::System;
+
+    let mut resolved_direct = direct_url;
+    let needs_youtube_resolve = if !use_system_legacy
+        && resolved_direct.is_none()
+        && let Some(watch_url) = track.stream_url.as_deref()
+        && crate::ytdlp::is_youtube_watch_url(watch_url)
+        && AudioPlayer::cached_audio(watch_url).is_none()
+    {
+        if let Some(cached_stream) = crate::ytdlp::get_cached_stream(watch_url) {
+            resolved_direct = Some(cached_stream.url);
+            false
+        } else {
+            !player.is_mock()
+        }
+    } else {
+        false
+    };
+
+    if !track.has_stream_url() || needs_youtube_resolve {
         app.cancel_pending_resolution();
         let generation = app.resolve_generation;
         app.set_resolving(track.clone(), source);
@@ -431,12 +481,21 @@ pub fn play_track_with_direct(
             }
         }
         app.set_status(format!("RESOLVING: {} — {}…", track.title, track.artist));
-        crate::music::spawn_resolve(track, source, generation, resolve_tx);
+        if !player.is_mock() {
+            crate::music::spawn_resolve(track, source, generation, resolve_tx);
+        }
         return true;
     }
 
     app.cancel_pending_resolution();
-    match start_playback_with_direct(app, player, player_tx.clone(), track, source, direct_url) {
+    match start_playback_with_direct(
+        app,
+        player,
+        player_tx.clone(),
+        track,
+        source,
+        resolved_direct,
+    ) {
         Ok(()) => true,
         Err(error) => {
             if let PlaybackSource::Queue { .. } = source {
@@ -468,12 +527,36 @@ pub fn start_playback_with_direct(
     direct_url: Option<String>,
 ) -> Result<(), String> {
     let raw_stream = track.stream_url.as_deref().unwrap_or_default();
-    let audio_source = AudioPlayer::cached_audio(raw_stream)
+    let disk_cached = AudioPlayer::cached_audio(raw_stream);
+    let headers = if disk_cached.is_none() {
+        crate::ytdlp::get_cached_stream(raw_stream)
+            .map(|s| s.headers)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let audio_source = disk_cached
         .map(|path| path.to_string_lossy().into_owned())
         .or(direct_url)
         .unwrap_or_else(|| raw_stream.to_string());
 
-    match player.play(&audio_source, app.volume, events) {
+    if app
+        .current_track()
+        .is_none_or(|cur| !cur.same_identity(&track))
+    {
+        app.active_direct_retried = false;
+    }
+
+    let play_res = if cfg!(feature = "legacy-ytdl")
+        && app.settings.resolver == crate::config::ResolverMode::System
+        && crate::ytdlp::is_youtube_watch_url(&audio_source)
+    {
+        player.play(&audio_source, app.volume, events)
+    } else {
+        player.play_direct(&audio_source, &headers, app.volume, events)
+    };
+
+    match play_res {
         Ok(()) => {
             if let Some(old) = app.current_track().cloned()
                 && !old.same_identity(&track)
@@ -599,7 +682,9 @@ pub fn handle_resolve_response(
 
     match response.result {
         Ok(resolved) => {
+            app.consecutive_resolve_failures = 0;
             crate::music::cache_resolved_track(&resolved);
+            let direct_url = response.direct.map(|d| d.url);
 
             match response.source {
                 PlaybackSource::SearchResult { index } => {
@@ -631,12 +716,13 @@ pub fn handle_resolve_response(
 
                     *slot = resolved.clone();
 
-                    if let Err(error) = start_playback(
+                    if let Err(error) = start_playback_with_direct(
                         app,
                         player,
                         player_tx.clone(),
                         resolved,
                         PlaybackSource::SearchResult { index },
+                        direct_url,
                     ) {
                         app.set_status(format!("PLAYER ERROR: {error}"));
                         return false;
@@ -649,12 +735,13 @@ pub fn handle_resolve_response(
                         let entry = app.remove_queue_item(pos).expect("valid queue item");
                         let mut track = resolved;
                         track.spotify_id = entry.track.spotify_id;
-                        if let Err(error) = start_playback(
+                        if let Err(error) = start_playback_with_direct(
                             app,
                             player,
                             player_tx.clone(),
                             track,
                             PlaybackSource::Queue { entry_id },
+                            direct_url,
                         ) {
                             app.set_status(format!("PLAYER ERROR: {error}"));
                             return recover_queue_failure(
@@ -671,9 +758,14 @@ pub fn handle_resolve_response(
                     }
                 }
                 PlaybackSource::History | PlaybackSource::Current => {
-                    if let Err(error) =
-                        start_playback(app, player, player_tx.clone(), resolved, response.source)
-                    {
+                    if let Err(error) = start_playback_with_direct(
+                        app,
+                        player,
+                        player_tx.clone(),
+                        resolved,
+                        response.source,
+                        direct_url,
+                    ) {
                         app.set_status(format!("PLAYER ERROR: {error}"));
                         return false;
                     }
@@ -682,7 +774,26 @@ pub fn handle_resolve_response(
             }
         }
         Err(error) => {
-            app.set_status(format!("RESOLVE ERROR: {}", error));
+            let is_local_setup_error = error.contains("No module named")
+                || error.contains("Backend directory does not exist")
+                || error.contains("Backend bridge script not found")
+                || error.contains("Missing JavaScript runtime");
+            if is_local_setup_error {
+                app.consecutive_resolve_failures = 0;
+            } else {
+                app.consecutive_resolve_failures =
+                    app.consecutive_resolve_failures.saturating_add(1);
+            }
+            let display_error = if !is_local_setup_error
+                && (error.contains("YouTube changed")
+                    || error.contains(":update-ytdlp")
+                    || (app.consecutive_resolve_failures >= 3 && !error.contains("cooldown")))
+            {
+                "YouTube changed, run :update-ytdlp".to_string()
+            } else {
+                format!("RESOLVE ERROR: {error}")
+            };
+            app.set_status(display_error);
             app.cancel_pending_resolution();
 
             if let PlaybackSource::Queue { entry_id } = response.source {
@@ -807,6 +918,7 @@ mod tests {
             title: "Song B".into(),
             artist: "Artist B".into(),
             result: Err("resolve failed".into()),
+            direct: None,
         };
         assert!(!handle_resolve_response(
             &mut h.app,
@@ -916,6 +1028,7 @@ mod tests {
             title: "Song B".into(),
             artist: "Artist B".into(),
             result: Err("resolve failed".into()),
+            direct: None,
         };
         assert!(!handle_resolve_response(
             &mut h.app,
@@ -1216,5 +1329,114 @@ mod tests {
             app.current_track().and_then(|t| t.stream_url.as_deref()),
             Some("https://youtube.com/watch?v=123")
         );
+    }
+
+    #[test]
+    fn test_expired_direct_url_evicts_cache_and_retries_once() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        crate::ytdlp::clear_stream_cache();
+
+        let watch = "https://www.youtube.com/watch?v=retry123";
+        crate::ytdlp::cache_stream(
+            watch,
+            &crate::ytdlp::ResolvedStream {
+                url: "https://rr1.googlevideo.com/expired".into(),
+                headers: Vec::new(),
+                expires_at: None,
+                ext: Some("webm".into()),
+                acodec: Some("opus".into()),
+                abr: Some(128.0),
+                duration_s: Some(200.0),
+                video_id: Some("retry123".into()),
+                title: Some("Retry Song".into()),
+                ytdlp_version: "2026.11.23".into(),
+                js_runtime: "system-node".into(),
+            },
+        );
+        assert!(crate::ytdlp::get_cached_stream(watch).is_some());
+
+        let mut app = App::new();
+        let mut player = AudioPlayer::new();
+        let (player_tx, _player_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+
+        let track = Track::new("Retry Song", "Artist")
+            .with_provider("ytmusic")
+            .with_stream_url(watch);
+        app.set_playing(track);
+
+        let retrying = handle_playback_failed(
+            &mut app,
+            &mut player,
+            player_tx.clone(),
+            resolve_tx.clone(),
+            "loading failed",
+        );
+        assert!(retrying);
+        assert!(app.active_direct_retried);
+        assert!(app.is_resolving());
+        assert!(crate::ytdlp::get_cached_stream(watch).is_none());
+
+        app.cancel_pending_resolution();
+        let track_after = Track::new("Retry Song", "Artist")
+            .with_provider("ytmusic")
+            .with_stream_url(watch);
+        app.set_playing(track_after);
+
+        // Second failure after single retry must stop and surface error instead of looping
+        let retried_again = handle_playback_failed(
+            &mut app,
+            &mut player,
+            player_tx,
+            resolve_tx,
+            "loading failed",
+        );
+        assert!(!retried_again);
+        assert!(app.playback_state.is_stopped());
+        assert!(app.status.contains("PLAYER ERROR"));
+        assert!(!app.active_direct_retried);
+    }
+
+    #[test]
+    fn test_repeated_or_outdated_resolve_error_shows_update_hint() {
+        let mut h = TestHarness::new_with_active_and_resolving().0;
+        let send_err = |h: &mut TestHarness, msg: &str| {
+            h.app.resolve_generation += 1;
+            let generation = h.app.resolve_generation;
+            handle_resolve_response(
+                &mut h.app,
+                &mut h.player,
+                &h.player_tx,
+                &h.resolve_tx,
+                ResolveResponse {
+                    generation,
+                    source: PlaybackSource::SearchResult { index: 1 },
+                    spotify_id: None,
+                    title: "Song B".into(),
+                    artist: "Artist B".into(),
+                    result: Err(msg.into()),
+                    direct: None,
+                },
+            );
+        };
+
+        send_err(&mut h, "temporary failure 1");
+        assert_eq!(h.app.consecutive_resolve_failures, 1);
+        assert_eq!(h.app.status, "RESOLVE ERROR: temporary failure 1");
+
+        send_err(&mut h, "temporary failure 2");
+        assert_eq!(h.app.consecutive_resolve_failures, 2);
+
+        send_err(&mut h, "temporary failure 3");
+        assert_eq!(h.app.consecutive_resolve_failures, 3);
+        assert_eq!(h.app.status, "YouTube changed, run :update-ytdlp");
+
+        h.app.consecutive_resolve_failures = 0;
+        send_err(&mut h, "YouTube changed, run :update-ytdlp");
+        assert_eq!(h.app.status, "YouTube changed, run :update-ytdlp");
+
+        send_err(&mut h, "No module named 'yt_dlp'");
+        assert_eq!(h.app.consecutive_resolve_failures, 0);
+        assert_eq!(h.app.status, "RESOLVE ERROR: No module named 'yt_dlp'");
     }
 }

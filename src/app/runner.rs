@@ -23,6 +23,7 @@ pub fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new();
     app.init_discord();
+    let mut warmup_rx = Some(crate::ytdlp::spawn_warmup());
     let mut player = AudioPlayer::from_backend(app.settings.backend);
     if let Some(msg) = player.startup_message() {
         crate::playback::player::log_playback(msg);
@@ -38,6 +39,11 @@ pub fn run(
         Receiver<PrefetchResolveResponse>,
     ) = mpsc::channel();
     app.prefetch_tx = Some(prefetch_tx);
+    let (update_tx, update_rx): (
+        Sender<crate::ytdlp::UpdateEvent>,
+        Receiver<crate::ytdlp::UpdateEvent>,
+    ) = mpsc::channel();
+    app.ytdlp_update_tx = Some(update_tx.clone());
     let (lyrics_worker, lyrics_rx) = crate::lyrics::LyricsWorker::spawn();
     app.lyrics_worker = Some(lyrics_worker);
 
@@ -46,6 +52,27 @@ pub fn run(
     loop {
         while let Ok(response) = search_rx.try_recv() {
             handle_search_result(&mut app, response);
+        }
+
+        if let Some(rx) = warmup_rx.as_ref()
+            && let Ok(res) = rx.try_recv()
+        {
+            match res {
+                Ok(status) => {
+                    app.apply_resolver_status(&status);
+                    if app.settings.auto_update_ytdlp != crate::config::AutoUpdateMode::Off {
+                        crate::ytdlp::spawn_update_check(update_tx.clone());
+                    }
+                }
+                Err(err) => {
+                    app.apply_resolver_warmup_error(&err);
+                }
+            }
+            warmup_rx = None;
+        }
+
+        while let Ok(update_event) = update_rx.try_recv() {
+            app.handle_update_event(update_event, Some(&update_tx));
         }
 
         let _ = player.poll_events();

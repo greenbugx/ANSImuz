@@ -31,6 +31,7 @@ pub enum Action {
     RemoveQueueItem,
     MoveQueueUp,
     MoveQueueDown,
+    UpdateYtdlp,
 }
 
 pub struct CommandInfo {
@@ -130,6 +131,13 @@ pub const COMMANDS: &[CommandInfo] = &[
         id: Action::ToggleProvider,
         name: "Toggle Provider",
         description: "Switch music provider (YouTube Music / Spotify)",
+        shortcut: "",
+        category: "System",
+    },
+    CommandInfo {
+        id: Action::UpdateYtdlp,
+        name: "Update yt-dlp (:update-ytdlp)",
+        description: "Check PyPI and install verified yt-dlp overlay update",
         shortcut: "",
         category: "System",
     },
@@ -424,6 +432,14 @@ pub fn dispatch_action(
         Action::MoveQueueDown => {
             if app.list_focus == ListFocus::Queue {
                 app.move_selected_queue_item(1);
+            }
+        }
+        Action::UpdateYtdlp => {
+            if let Some(tx) = app.ytdlp_update_tx.clone() {
+                app.set_status("Checking PyPI for yt-dlp updates...");
+                crate::ytdlp::spawn_install_update(tx);
+            } else {
+                app.set_status("Updater worker is unavailable");
             }
         }
     }

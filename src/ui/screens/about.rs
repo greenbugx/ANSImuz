@@ -10,6 +10,7 @@ use ratatui::{
 
 use crate::artwork::render_static_image;
 use crate::ui::theme::Theme;
+use crate::ytdlp::ResolverStatus;
 
 static LOGO_IMAGE: LazyLock<Option<DynamicImage>> = LazyLock::new(|| {
     let path = crate::paths::assets_dir().join("logo_nobg.png");
@@ -17,7 +18,33 @@ static LOGO_IMAGE: LazyLock<Option<DynamicImage>> = LazyLock::new(|| {
     image::load_from_memory(&bytes).ok()
 });
 
-pub fn render_about(frame: &mut Frame, area: Rect, theme: &Theme) {
+fn format_ytdlp_summary(status: Option<&ResolverStatus>, compact: bool) -> String {
+    let Some(st) = status else {
+        return "loading...".to_string();
+    };
+    let runtime = if st.js_runtime.is_empty() {
+        "none"
+    } else {
+        st.js_runtime.as_str()
+    };
+    if compact {
+        return match st.bundle_age.as_deref() {
+            Some(age) if !age.is_empty() => format!("{} ({age})", st.version),
+            _ => st.version.clone(),
+        };
+    }
+    match st.bundle_age.as_deref() {
+        Some(age) if !age.is_empty() => format!("{} ({age}, {runtime})", st.version),
+        _ => format!("{} ({runtime})", st.version),
+    }
+}
+
+pub fn render_about(
+    frame: &mut Frame,
+    area: Rect,
+    resolver_status: Option<&ResolverStatus>,
+    theme: &Theme,
+) {
     let popup_width = 64.min(area.width.saturating_sub(4));
     let popup_height = 21.min(area.height.saturating_sub(2));
 
@@ -79,6 +106,13 @@ pub fn render_about(frame: &mut Frame, area: Rect, theme: &Theme) {
     lines.push(Line::from(vec![
         Span::styled("License: ", theme.dim),
         Span::styled("MIT", theme.bold_primary),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("yt-dlp:  ", theme.dim),
+        Span::styled(
+            format_ytdlp_summary(resolver_status, inner.width < 48),
+            theme.bold_primary,
+        ),
     ]));
 
     if inner.width >= 48 {
@@ -163,10 +197,16 @@ mod tests {
         let theme = Theme::new(None);
         let backend = TestBackend::new(80, 25);
         let mut terminal = Terminal::new(backend).unwrap();
+        let status = ResolverStatus {
+            version: "2026.11.23".into(),
+            bundle_age: Some("3d".into()),
+            js_runtime: "bundled-quickjs".into(),
+            js_runtime_path: None,
+        };
 
         terminal
             .draw(|frame| {
-                render_about(frame, frame.area(), &theme);
+                render_about(frame, frame.area(), Some(&status), &theme);
             })
             .unwrap();
 
@@ -190,6 +230,10 @@ mod tests {
         );
         assert!(content.contains("MIT"), "License must render");
         assert!(
+            content.contains("2026.11.23 (3d, bundled-quickjs)"),
+            "yt-dlp status must render: {content}"
+        );
+        assert!(
             content.contains("https://github.com/greenbugx/ANSImuz/"),
             "Source link must render"
         );
@@ -203,7 +247,7 @@ mod tests {
 
         terminal
             .draw(|frame| {
-                render_about(frame, frame.area(), &theme);
+                render_about(frame, frame.area(), None, &theme);
             })
             .unwrap();
 

@@ -140,6 +140,19 @@ unsafe extern "C" {
 
     fn ansimuz_mpv_loadfile(player: *mut c_void, path: *const c_char) -> c_int;
 
+    fn ansimuz_mpv_loadfile_direct(
+        player: *mut c_void,
+        url: *const c_char,
+        user_agent: *const c_char,
+        header_fields: *const c_char,
+    ) -> c_int;
+
+    fn ansimuz_mpv_get_ytdl(
+        player: *const c_void,
+        buffer: *mut c_char,
+        buffer_size: usize,
+    ) -> c_int;
+
     fn ansimuz_mpv_get_last_load_id(player: *const c_void) -> u64;
 
     fn ansimuz_mpv_set_pause(player: *mut c_void, paused: c_int) -> c_int;
@@ -164,14 +177,23 @@ unsafe extern "C" {
 
     fn ansimuz_mpv_poll_event(player: *mut c_void, out_event: *mut NativeEvent) -> c_int;
 
-    fn ansimuz_mpv_dump_stream(
+    fn ansimuz_mpv_dump_stream_with_headers(
         url: *const c_char,
+        user_agent: *const c_char,
+        header_fields: *const c_char,
         output_path: *const c_char,
         max_bytes: u64,
         timeout_secs: u32,
         is_cancelled: Option<unsafe extern "C" fn(*const c_void) -> c_int>,
         cancel_ctx: *const c_void,
     ) -> c_int;
+}
+
+fn headers_to_cstrings(headers: &[(String, String)]) -> (Option<CString>, Option<CString>) {
+    let (ua, fields) = super::mpv::format_mpv_http_headers(headers);
+    let ua_c = ua.and_then(|s| CString::new(s).ok());
+    let fields_c = fields.and_then(|s| CString::new(s).ok());
+    (ua_c, fields_c)
 }
 
 pub struct NativeMpv {
@@ -220,6 +242,38 @@ impl NativeMpv {
         self.check_status(status)?;
 
         Ok(unsafe { ansimuz_mpv_get_last_load_id(self.handle.as_ptr()) })
+    }
+
+    pub fn loadfile_direct(
+        &mut self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<u64, String> {
+        let c_url =
+            CString::new(url).map_err(|_| "Media URL contains an interior NUL byte".to_string())?;
+
+        let (user_agent, header_cstr) = headers_to_cstrings(headers);
+
+        let ua_ptr = user_agent.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        let hdr_ptr = header_cstr
+            .as_ref()
+            .map_or(std::ptr::null(), |c| c.as_ptr());
+
+        let status = unsafe {
+            ansimuz_mpv_loadfile_direct(self.handle.as_ptr(), c_url.as_ptr(), ua_ptr, hdr_ptr)
+        };
+
+        self.check_status(status)?;
+
+        Ok(unsafe { ansimuz_mpv_get_last_load_id(self.handle.as_ptr()) })
+    }
+
+    pub fn ytdl_property(&self) -> Result<String, String> {
+        let mut buf = [0 as c_char; 32];
+        let status =
+            unsafe { ansimuz_mpv_get_ytdl(self.handle.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+        self.check_status(status)?;
+        Ok(unsafe { CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned() })
     }
 
     pub fn set_pause(&mut self, paused: bool) -> Result<(), String> {
@@ -336,8 +390,18 @@ impl NativeMpv {
         output_path: &std::path::Path,
         cancel: Option<&AtomicBool>,
     ) -> Result<(), String> {
-        Self::dump_stream_with_limits(
+        Self::dump_stream_with_headers(url, &[], output_path, cancel)
+    }
+
+    pub fn dump_stream_with_headers(
+        url: &str,
+        headers: &[(String, String)],
+        output_path: &std::path::Path,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(), String> {
+        Self::dump_stream_with_headers_and_limits(
             url,
+            headers,
             output_path,
             super::mpv::MAX_DUMP_BYTES,
             super::mpv::MAX_DUMP_SECS,
@@ -352,12 +416,30 @@ impl NativeMpv {
         timeout_secs: u32,
         cancel: Option<&AtomicBool>,
     ) -> Result<(), String> {
+        Self::dump_stream_with_headers_and_limits(
+            url,
+            &[],
+            output_path,
+            max_bytes,
+            timeout_secs,
+            cancel,
+        )
+    }
+
+    pub fn dump_stream_with_headers_and_limits(
+        url: &str,
+        headers: &[(String, String)],
+        output_path: &std::path::Path,
+        max_bytes: u64,
+        timeout_secs: u32,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(), String> {
         // Invoked by the C bridge to load AtomicBool atomically across threads
         unsafe extern "C" fn check_cancelled(ctx: *const c_void) -> c_int {
             if ctx.is_null() {
                 return 0;
             }
-            // SAFETY: ctx points to caller's AtomicBool which outlives ansimuz_mpv_dump_stream
+            // SAFETY: ctx points to caller's AtomicBool which outlives ansimuz_mpv_dump_stream_with_headers
             let flag = unsafe { &*(ctx as *const AtomicBool) };
             c_int::from(flag.load(Ordering::Acquire))
         }
@@ -370,6 +452,12 @@ impl NativeMpv {
         let path_c = CString::new(path_str)
             .map_err(|_| "Output path contains an interior NUL byte".to_string())?;
 
+        let (user_agent, header_cstr) = headers_to_cstrings(headers);
+        let ua_ptr = user_agent.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        let hdr_ptr = header_cstr
+            .as_ref()
+            .map_or(std::ptr::null(), |c| c.as_ptr());
+
         let (cancel_cb, cancel_ctx): (
             Option<unsafe extern "C" fn(*const c_void) -> c_int>,
             *const c_void,
@@ -379,8 +467,10 @@ impl NativeMpv {
         };
 
         let status = unsafe {
-            ansimuz_mpv_dump_stream(
+            ansimuz_mpv_dump_stream_with_headers(
                 url_c.as_ptr(),
+                ua_ptr,
+                hdr_ptr,
                 path_c.as_ptr(),
                 max_bytes,
                 timeout_secs,

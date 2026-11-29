@@ -121,6 +121,14 @@ impl AudioPlayer {
         self.startup_message.as_deref()
     }
 
+    pub fn is_mock(&self) -> bool {
+        match &self.inner {
+            Inner::Cli(p) => p.is_mock(),
+            #[cfg(feature = "native-mpv")]
+            Inner::Native(p) => p.is_mock(),
+        }
+    }
+
     pub fn set_mock_fail(&mut self, fail: bool) {
         match &mut self.inner {
             Inner::Cli(p) => p.set_mock_fail(fail),
@@ -195,10 +203,20 @@ impl AudioPlayer {
         volume: u8,
         events: Sender<PlayerEvent>,
     ) -> Result<(), String> {
+        self.play_direct(url, &[], volume, events)
+    }
+
+    pub fn play_direct(
+        &mut self,
+        url: &str,
+        headers: &[(String, String)],
+        volume: u8,
+        events: Sender<PlayerEvent>,
+    ) -> Result<(), String> {
         match &mut self.inner {
-            Inner::Cli(p) => p.play(url, volume, events),
+            Inner::Cli(p) => p.play_direct(url, headers, volume, events),
             #[cfg(feature = "native-mpv")]
-            Inner::Native(p) => p.play(url, volume, events),
+            Inner::Native(p) => p.play_direct(url, headers, volume, events),
         }
     }
 

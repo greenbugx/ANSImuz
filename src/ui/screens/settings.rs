@@ -53,6 +53,12 @@ pub fn render_settings(
         Provider::Spotify => "Search Spotify with lazy YouTube resolution".to_string(),
     };
 
+    let auto_update_state = settings.auto_update_ytdlp.label();
+    let auto_update_style = match settings.auto_update_ytdlp {
+        crate::config::AutoUpdateMode::Off => dim,
+        _ => bold_primary,
+    };
+
     let setting_rows = [
         (
             "Provider:".to_string(),
@@ -83,6 +89,12 @@ pub fn render_settings(
             discord_state.to_string(),
             discord_style,
             "Share listening activity to Discord Rich Presence".to_string(),
+        ),
+        (
+            "yt-dlp Updates:".to_string(),
+            auto_update_state.to_string(),
+            auto_update_style,
+            "Overlay update policy (ASK / ON / OFF)".to_string(),
         ),
         (
             "Clear Caches:".to_string(),

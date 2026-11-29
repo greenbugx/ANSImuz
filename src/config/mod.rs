@@ -64,6 +64,41 @@ impl Backend {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoUpdateMode {
+    #[default]
+    Ask,
+    On,
+    Off,
+}
+
+impl AutoUpdateMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ask => "ASK",
+            Self::On => "ON",
+            Self::Off => "OFF",
+        }
+    }
+
+    pub fn cycle(self) -> Self {
+        match self {
+            Self::Ask => Self::On,
+            Self::On => Self::Off,
+            Self::Off => Self::Ask,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ResolverMode {
+    #[default]
+    Embedded,
+    System,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -213,6 +248,10 @@ pub struct Settings {
     pub discord: DiscordConfig,
     #[serde(default)]
     pub backend: Backend,
+    #[serde(default)]
+    pub auto_update_ytdlp: AutoUpdateMode,
+    #[serde(default)]
+    pub resolver: ResolverMode,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +290,10 @@ struct SettingsDeser {
     discord: DiscordConfigDeser,
     #[serde(default)]
     backend: Backend,
+    #[serde(default)]
+    auto_update_ytdlp: AutoUpdateMode,
+    #[serde(default)]
+    resolver: ResolverMode,
 }
 
 impl<'de> Deserialize<'de> for Settings {
@@ -272,6 +315,8 @@ impl<'de> Deserialize<'de> for Settings {
                 artwork: raw.discord.artwork,
             },
             backend: raw.backend,
+            auto_update_ytdlp: raw.auto_update_ytdlp,
+            resolver: raw.resolver,
         })
     }
 }
@@ -285,6 +330,8 @@ impl Default for Settings {
             provider: Provider::YtMusic,
             discord: DiscordConfig::default(),
             backend: Backend::Native,
+            auto_update_ytdlp: AutoUpdateMode::Ask,
+            resolver: ResolverMode::Embedded,
         }
     }
 }
@@ -328,6 +375,21 @@ impl Settings {
                     {
                         "cli" => Backend::Cli,
                         _ => Backend::Native,
+                    };
+                }
+                "auto_update_ytdlp" => {
+                    settings.auto_update_ytdlp =
+                        match value.trim().trim_matches('"').to_lowercase().as_str() {
+                            "on" => AutoUpdateMode::On,
+                            "off" => AutoUpdateMode::Off,
+                            _ => AutoUpdateMode::Ask,
+                        };
+                }
+                "resolver" => {
+                    settings.resolver = match value.trim().trim_matches('"').to_lowercase().as_str()
+                    {
+                        "system" => ResolverMode::System,
+                        _ => ResolverMode::Embedded,
                     };
                 }
                 _ => {}
@@ -616,6 +678,8 @@ mod tests {
                 artwork: DiscordArtworkConfig::default(),
             },
             backend: Backend::Cli,
+            auto_update_ytdlp: AutoUpdateMode::On,
+            resolver: ResolverMode::System,
         };
 
         let toml_str = toml::to_string_pretty(&settings).expect("serialize toml");
@@ -624,6 +688,8 @@ mod tests {
         assert!(toml_str.contains("art_palette = true"));
         assert!(toml_str.contains("provider = \"spotify\""));
         assert!(toml_str.contains("backend = \"cli\""));
+        assert!(toml_str.contains("auto_update_ytdlp = \"on\""));
+        assert!(toml_str.contains("resolver = \"system\""));
         assert!(!toml_str.contains("discord_rpc"));
         assert!(toml_str.contains("[discord]"));
         assert!(toml_str.contains("enabled = true"));
@@ -631,6 +697,8 @@ mod tests {
 
         let loaded: Settings = toml::from_str(&toml_str).expect("deserialize toml");
         assert_eq!(loaded, settings);
+        assert_eq!(Settings::default().auto_update_ytdlp, AutoUpdateMode::Ask);
+        assert_eq!(Settings::default().resolver, ResolverMode::Embedded);
     }
 
     #[test]

@@ -159,6 +159,11 @@ pub struct App {
     pub prefetch_generation: u64,
     pub prefetch_in_flight: Option<u64>,
     pub prefetch_tx: Option<std::sync::mpsc::Sender<PrefetchResolveResponse>>,
+    pub active_direct_retried: bool,
+    pub resolver_status: Option<crate::ytdlp::ResolverStatus>,
+    pub limited_js_mode: bool,
+    pub consecutive_resolve_failures: u32,
+    pub ytdlp_update_tx: Option<std::sync::mpsc::Sender<crate::ytdlp::UpdateEvent>>,
 }
 
 impl App {
@@ -213,6 +218,11 @@ impl App {
             prefetch_generation: 0,
             prefetch_in_flight: None,
             prefetch_tx: None,
+            active_direct_retried: false,
+            resolver_status: None,
+            limited_js_mode: false,
+            consecutive_resolve_failures: 0,
+            ytdlp_update_tx: None,
         }
     }
 
@@ -496,6 +506,7 @@ impl App {
             2 => self.settings.art_hq = !self.settings.art_hq,
             3 => self.settings.art_palette = !self.settings.art_palette,
             4 => self.toggle_discord_rpc(),
+            5 => self.settings.auto_update_ytdlp = self.settings.auto_update_ytdlp.cycle(),
             _ => {
                 match crate::config::clear_caches() {
                     Ok(()) => self.set_status("CACHES CLEARED"),
@@ -515,15 +526,68 @@ impl App {
         self.status_at = Some(Instant::now());
     }
 
+    pub fn apply_resolver_status(&mut self, status: &crate::ytdlp::ResolverStatus) {
+        self.limited_js_mode = status.js_runtime.is_empty() || status.js_runtime == "none";
+        self.resolver_status = Some(status.clone());
+    }
+
+    pub fn apply_resolver_warmup_error(&mut self, error: &str) {
+        self.resolver_status = Some(crate::ytdlp::ResolverStatus {
+            version: format!("unavailable ({error})"),
+            bundle_age: None,
+            js_runtime: "error".into(),
+            js_runtime_path: None,
+        });
+    }
+
+    pub fn handle_update_event(
+        &mut self,
+        event: crate::ytdlp::UpdateEvent,
+        update_tx: Option<&std::sync::mpsc::Sender<crate::ytdlp::UpdateEvent>>,
+    ) {
+        match event {
+            crate::ytdlp::UpdateEvent::Check(Ok(check)) => {
+                if !check.update_available {
+                    return;
+                }
+                match self.settings.auto_update_ytdlp {
+                    crate::config::AutoUpdateMode::On => {
+                        if let Some(tx) = update_tx {
+                            crate::ytdlp::spawn_install_update(tx.clone());
+                        }
+                    }
+                    crate::config::AutoUpdateMode::Ask => {
+                        let ver = check.latest_version.as_deref().unwrap_or("update");
+                        self.set_status(format!("yt-dlp {ver} available, run :update-ytdlp"));
+                    }
+                    crate::config::AutoUpdateMode::Off => {}
+                }
+            }
+            crate::ytdlp::UpdateEvent::Check(Err(_)) => {}
+            crate::ytdlp::UpdateEvent::Install(Ok(result)) => {
+                self.set_status(result.message);
+            }
+            crate::ytdlp::UpdateEvent::Install(Err(err)) => {
+                self.set_status(format!("UPDATE ERROR: {err}"));
+            }
+        }
+    }
+
     pub fn visible_status(&self) -> String {
         if self.loading {
             return format!(" {} ", crate::artwork::loading_moons());
         }
 
         match self.status_at {
-            Some(at) if at.elapsed() < Duration::from_secs(3) => self.status.clone(),
-            _ => String::new(),
+            Some(at) if at.elapsed() < Duration::from_secs(3) => return self.status.clone(),
+            _ => {}
         }
+
+        if self.limited_js_mode {
+            return "LIMITED MODE: no JS runtime".to_string();
+        }
+
+        String::new()
     }
 
     pub fn move_selection(&mut self, delta: isize) {
@@ -810,12 +874,12 @@ impl App {
                 return;
             }
 
-            match crate::playback::resolve_stream(&watch_url) {
-                Ok(direct_url) => {
+            match crate::ytdlp::resolve_stream(&watch_url, true) {
+                Ok(resolved_stream) => {
                     let _ = tx.send(PrefetchResolveResponse {
                         prefetch_generation: generation,
                         entry_id,
-                        result: Ok((resolved_track, Some(direct_url))),
+                        result: Ok((resolved_track, Some(resolved_stream.url))),
                     });
                 }
                 Err(_) => {
@@ -1369,5 +1433,62 @@ mod tests {
         assert_eq!(sync_point.generation, 42);
         assert_eq!(sync_point.position_ms, 5000);
         assert_eq!(sync_point.active_line_index, Some(0));
+    }
+
+    #[test]
+    fn test_limited_js_mode_shows_in_visible_status_when_idle() {
+        let mut app = App::new();
+        assert_eq!(app.visible_status(), "");
+
+        app.apply_resolver_status(&crate::ytdlp::ResolverStatus {
+            version: "2026.11.23".into(),
+            bundle_age: None,
+            js_runtime: "none".into(),
+            js_runtime_path: None,
+        });
+        assert!(app.limited_js_mode);
+        assert_eq!(app.visible_status(), "LIMITED MODE: no JS runtime");
+
+        app.set_status("QUEUED: Track");
+        assert_eq!(app.visible_status(), "QUEUED: Track");
+
+        app.apply_resolver_status(&crate::ytdlp::ResolverStatus {
+            version: "2026.11.23".into(),
+            bundle_age: None,
+            js_runtime: "bundled-quickjs".into(),
+            js_runtime_path: Some("runtime/qjs.exe".into()),
+        });
+        assert!(!app.limited_js_mode);
+    }
+
+    #[test]
+    fn test_update_event_handling_for_ask_off_and_install() {
+        let mut app = App::new();
+        app.settings.auto_update_ytdlp = crate::config::AutoUpdateMode::Ask;
+
+        let check = crate::ytdlp::UpdateCheckResult {
+            checked: true,
+            update_available: true,
+            current_version: "2026.11.23".into(),
+            latest_version: Some("2026.12.01".into()),
+        };
+        app.handle_update_event(crate::ytdlp::UpdateEvent::Check(Ok(check.clone())), None);
+        assert_eq!(app.status, "yt-dlp 2026.12.01 available, run :update-ytdlp");
+
+        app.status.clear();
+        app.settings.auto_update_ytdlp = crate::config::AutoUpdateMode::Off;
+        app.handle_update_event(crate::ytdlp::UpdateEvent::Check(Ok(check)), None);
+        assert_eq!(app.status, "");
+
+        app.handle_update_event(
+            crate::ytdlp::UpdateEvent::Install(Ok(crate::ytdlp::UpdateInstallResult {
+                updated: true,
+                version: "2026.12.01".into(),
+                restart_required: true,
+                message: "Updated yt-dlp to 2026.12.01. Restart ANSImuz to apply".into(),
+            })),
+            None,
+        );
+        assert!(app.status.contains("Restart ANSImuz to apply"));
     }
 }

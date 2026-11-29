@@ -25,6 +25,7 @@ pub struct ResolveResponse {
     pub title: String,
     pub artist: String,
     pub result: Result<Track, String>,
+    pub direct: Option<crate::ytdlp::ResolvedStream>,
 }
 
 #[derive(Debug)]
@@ -154,6 +155,89 @@ pub fn resolved_cache_len() -> usize {
     guard.len()
 }
 
+static LAST_YTDLP_CONFIG: LazyLock<
+    Mutex<Option<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)>>,
+> = LazyLock::new(|| Mutex::new(None));
+
+static STARTUP_OVERLAY_VERIFIED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn should_skip_pending_overlay_check() -> bool {
+    cfg!(test)
+        || std::env::var_os("ANSIMUZ_OVERLAY_TEST_DIR").is_some()
+        || std::env::var_os("ANSIMUZ_SKIP_OVERLAY_CHECK").is_some()
+        || std::env::args().nth(1).as_deref() == Some("--self-test")
+}
+
+fn build_pending_overlay_check_cmd(exe: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--self-test")
+        .env("ANSIMUZ_SKIP_OVERLAY_CHECK", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd
+}
+
+fn verify_pending_overlay_once() {
+    if should_skip_pending_overlay_check() {
+        return;
+    }
+    STARTUP_OVERLAY_VERIFIED.get_or_init(|| {
+        let pending = crate::paths::overlay_base_dir().join("pending");
+        if !pending.is_file() || crate::paths::active_overlay_dir().is_none() {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let ok = build_pending_overlay_check_cmd(&exe)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            let _ = std::fs::remove_file(pending);
+        } else {
+            let _ = crate::paths::rollback_overlay_dir();
+        }
+    });
+}
+
+fn prepend_unique_dir(path: &Bound<'_, PyList>, dir: &std::path::Path) -> PyResult<()> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let dir_str = dir.to_string_lossy();
+    let already_present = path.iter().any(|item| {
+        item.extract::<String>()
+            .map(|s| s == dir_str.as_ref())
+            .unwrap_or(false)
+    });
+    if !already_present {
+        path.insert(0, dir_str.as_ref())?;
+    }
+    Ok(())
+}
+
+fn venv_site_packages(
+    sys: &Bound<'_, PyModule>,
+    venv_path: &std::path::Path,
+) -> PyResult<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        let _ = sys;
+        Ok(venv_path.join("Lib").join("site-packages"))
+    }
+    #[cfg(not(windows))]
+    {
+        let ver = sys.getattr("version_info")?;
+        let major: u32 = ver.getattr("major")?.extract()?;
+        let minor: u32 = ver.getattr("minor")?.extract()?;
+        Ok(venv_path
+            .join("lib")
+            .join(format!("python{major}.{minor}"))
+            .join("site-packages"))
+    }
+}
+
 pub fn initialize_backend<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyModule>> {
     let backend_dir = crate::paths::backend_dir();
     if !backend_dir.is_dir() {
@@ -173,32 +257,52 @@ pub fn initialize_backend<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyModule>
 
     let sys = PyModule::import(py, "sys")?;
     let path = sys.getattr("path")?.cast_into::<PyList>()?;
-    let backend_str = backend_dir.to_string_lossy();
 
-    let already_present = path.iter().any(|item| {
-        item.extract::<String>()
-            .map(|s| s == backend_str.as_ref())
-            .unwrap_or(false)
-    });
-
-    if !already_present {
-        path.insert(0, backend_str.as_ref())?;
-    }
-
-    let site_packages = crate::paths::data_dir().join("Lib").join("site-packages");
-    if site_packages.is_dir() {
-        let site_str = site_packages.to_string_lossy();
-        let site_present = path.iter().any(|item| {
-            item.extract::<String>()
-                .map(|s| s == site_str.as_ref())
-                .unwrap_or(false)
-        });
-        if !site_present {
-            path.insert(0, site_str.as_ref())?;
+    if let Ok(venv) = std::env::var("VIRTUAL_ENV") {
+        let venv_site = venv_site_packages(&sys, std::path::Path::new(&venv))?;
+        prepend_unique_dir(&path, &venv_site)?;
+    } else {
+        let repo_venv = crate::paths::data_dir().join(".venv");
+        if repo_venv.is_dir() {
+            let venv_site = venv_site_packages(&sys, &repo_venv)?;
+            prepend_unique_dir(&path, &venv_site)?;
         }
     }
 
-    PyModule::import(py, "bridge")
+    verify_pending_overlay_once();
+
+    // Order from index 0: active overlay -> vendor -> Lib/site-packages -> backend -> venv -> system
+    prepend_unique_dir(&path, &backend_dir)?;
+    prepend_unique_dir(&path, &crate::paths::site_packages_dir())?;
+    prepend_unique_dir(&path, &crate::paths::vendor_dir())?;
+    if let Some(overlay_dir) = crate::paths::active_overlay_dir() {
+        prepend_unique_dir(&path, &overlay_dir)?;
+    }
+
+    let bridge = PyModule::import(py, "bridge")?;
+
+    let cache_base = crate::config::cache_base_dir();
+    let cfg = (
+        cache_base.join("ytdlp"),
+        crate::paths::data_dir(),
+        cache_base.join("ytdlp.log"),
+    );
+    let mut last_cfg = match LAST_YTDLP_CONFIG.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if last_cfg.as_ref() != Some(&cfg) {
+        if let Ok(configure) = bridge.getattr("configure_ytdlp") {
+            let _ = configure.call1((
+                cfg.0.to_string_lossy().as_ref(),
+                cfg.1.to_string_lossy().as_ref(),
+                cfg.2.to_string_lossy().as_ref(),
+            ));
+        }
+        *last_cfg = Some(cfg);
+    }
+
+    Ok(bridge)
 }
 
 pub fn format_py_error(py: Python<'_>, err: PyErr) -> String {
@@ -234,6 +338,41 @@ pub fn format_py_error(py: Python<'_>, err: PyErr) -> String {
         "TrackNotFoundError" => {
             if message.is_empty() {
                 "Track not found on provider.".to_string()
+            } else {
+                message
+            }
+        }
+        "GeoBlockedError" => {
+            if message.is_empty() {
+                "This track is not available in your region.".to_string()
+            } else {
+                message
+            }
+        }
+        "BotCheckError" => {
+            if message.is_empty() {
+                "YouTube requested sign-in or bot verification. Try again later.".to_string()
+            } else {
+                message
+            }
+        }
+        "StreamUnavailableError" => {
+            if message.is_empty() {
+                "No playable audio stream found for this track.".to_string()
+            } else {
+                message
+            }
+        }
+        "ResolverOutdatedError" => {
+            if message.is_empty() {
+                "YouTube changed, run :update-ytdlp".to_string()
+            } else {
+                message
+            }
+        }
+        "JsRuntimeError" => {
+            if message.is_empty() {
+                "JavaScript runtime missing or failed for YouTube extraction.".to_string()
             } else {
                 message
             }
@@ -308,7 +447,26 @@ pub fn spawn_resolve(
     let artist = track.artist.clone();
 
     std::thread::spawn(move || {
-        let result = resolve_playable(&track);
+        let mut direct = None;
+        let result = match resolve_playable(&track) {
+            Ok(resolved) => {
+                if let Some(watch_url) = resolved.stream_url.as_deref()
+                    && crate::ytdlp::is_youtube_watch_url(watch_url)
+                    && crate::playback::AudioPlayer::cached_audio(watch_url).is_none()
+                {
+                    match crate::ytdlp::resolve_stream(watch_url, false) {
+                        Ok(stream) => {
+                            direct = Some(stream);
+                            Ok(resolved)
+                        }
+                        Err(err) => Err(err),
+                    }
+                } else {
+                    Ok(resolved)
+                }
+            }
+            Err(err) => Err(err),
+        };
         let _ = tx.send(ResolveResponse {
             generation,
             source,
@@ -316,6 +474,7 @@ pub fn spawn_resolve(
             title,
             artist,
             result,
+            direct,
         });
     });
 }
@@ -432,6 +591,71 @@ mod tests {
     }
 
     #[test]
+    fn test_sys_path_precedence_overlay_vendor_site_packages_backend() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let base = std::env::temp_dir().join("ansimuz-syspath-order-test");
+        let _ = std::fs::remove_dir_all(&base);
+
+        let data = base.join("data");
+        let user_data = base.join("user_data");
+        let overlay = user_data.join("ytdlp-overlay").join("2026.12.01");
+        let vendor = data.join("vendor");
+        let site_packages = data.join("Lib").join("site-packages");
+        let backend = data.join("backend");
+        let assets = data.join("assets");
+
+        std::fs::create_dir_all(&overlay).unwrap();
+        std::fs::create_dir_all(&vendor).unwrap();
+        std::fs::create_dir_all(&site_packages).unwrap();
+        std::fs::create_dir_all(&backend).unwrap();
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::copy(
+            crate::paths::backend_dir().join("bridge.py"),
+            backend.join("bridge.py"),
+        )
+        .ok();
+        std::fs::write(
+            user_data.join("ytdlp-overlay").join("current"),
+            "2026.12.01\n",
+        )
+        .unwrap();
+
+        unsafe {
+            std::env::set_var("ANSIMUZ_DATA_DIR", &data);
+            std::env::set_var("ANSIMUZ_USER_DATA_DIR", &user_data);
+        }
+
+        Python::attach(|py| {
+            let sys = PyModule::import(py, "sys").unwrap();
+            let path = sys.getattr("path").unwrap().cast_into::<PyList>().unwrap();
+            prepend_unique_dir(&path, &backend).unwrap();
+            prepend_unique_dir(&path, &site_packages).unwrap();
+            prepend_unique_dir(&path, &vendor).unwrap();
+            if let Some(active) = crate::paths::active_overlay_dir() {
+                prepend_unique_dir(&path, &active).unwrap();
+            }
+
+            let entries: Vec<String> = path
+                .iter()
+                .filter_map(|item| item.extract::<String>().ok())
+                .collect();
+            let idx = |p: &std::path::Path| {
+                let s = p.to_string_lossy().to_string();
+                entries.iter().position(|e| e == &s).unwrap()
+            };
+            assert!(idx(&overlay) < idx(&vendor));
+            assert!(idx(&vendor) < idx(&site_packages));
+            assert!(idx(&site_packages) < idx(&backend));
+        });
+
+        unsafe {
+            std::env::remove_var("ANSIMUZ_DATA_DIR");
+            std::env::remove_var("ANSIMUZ_USER_DATA_DIR");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn test_missing_backend_directory_produces_useful_error() {
         let _guard = crate::paths::ENV_LOCK.lock().unwrap();
         unsafe {
@@ -492,6 +716,47 @@ mod tests {
             let not_found_pyerr = PyErr::from_value(not_found_err);
             let formatted_not_found = format_py_error(py, not_found_pyerr);
             assert_eq!(formatted_not_found, "No confident match for 'Song'");
+
+            for (attr, msg, expected) in [
+                (
+                    "GeoBlockedError",
+                    "",
+                    "This track is not available in your region.",
+                ),
+                ("BotCheckError", "Sign in to confirm", "Sign in to confirm"),
+                (
+                    "StreamUnavailableError",
+                    "",
+                    "No playable audio stream found for this track.",
+                ),
+                (
+                    "ResolverOutdatedError",
+                    "",
+                    "YouTube changed, run :update-ytdlp",
+                ),
+                (
+                    "JsRuntimeError",
+                    "",
+                    "JavaScript runtime missing or failed for YouTube extraction.",
+                ),
+            ] {
+                let cls = bridge.getattr(attr).unwrap();
+                let py_err = PyErr::from_value(cls.call1((msg,)).unwrap());
+                assert_eq!(format_py_error(py, py_err), expected);
+            }
         });
+    }
+
+    #[test]
+    fn test_pending_overlay_check_cmd_sets_recursion_guard() {
+        let cmd = build_pending_overlay_check_cmd(std::path::Path::new("ansimuz.exe"));
+        let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
+        assert_eq!(args, vec![std::ffi::OsStr::new("--self-test")]);
+
+        let envs: Vec<(&std::ffi::OsStr, Option<&std::ffi::OsStr>)> = cmd.get_envs().collect();
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("ANSIMUZ_SKIP_OVERLAY_CHECK"),
+            Some(std::ffi::OsStr::new("1")),
+        )));
     }
 }

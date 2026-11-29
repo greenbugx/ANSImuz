@@ -3,28 +3,55 @@ from typing import Any
 
 from exceptions import (
     AuthenticationError,
+    BotCheckError,
+    GeoBlockedError,
+    JsRuntimeError,
     NetworkError,
     ProviderError,
     RateLimitError,
+    ResolverOutdatedError,
+    StreamUnavailableError,
     TrackNotFoundError,
     classify_error,
 )
-from providers import spotify, ytmusic
+from providers import spotify, ytdlp, ytmusic
 from providers.lyrics import get_lyrics as _get_lyrics
 
 TrackDict = dict[str, Any]
 
 __all__ = [
     "AuthenticationError",
+    "BotCheckError",
+    "GeoBlockedError",
+    "JsRuntimeError",
     "NetworkError",
     "ProviderError",
     "RateLimitError",
+    "ResolverOutdatedError",
+    "StreamUnavailableError",
     "TrackNotFoundError",
+    "check_ytdlp_update",
+    "configure_ytdlp",
     "fetch_lyrics",
     "get_lyrics",
     "resolve_playable",
+    "resolve_stream",
     "search_music",
+    "self_test",
+    "update_ytdlp",
+    "verify_ytdlp_overlay",
+    "ytdlp_status",
+    "ytdlp_warmup",
 ]
+
+
+def configure_ytdlp(
+    cache_dir: str | None = None,
+    data_dir: str | None = None,
+    log_path: str | None = None,
+) -> None:
+    """Configures ANSImuz-owned paths for the embedded yt-dlp resolver."""
+    ytdlp.configure(cache_dir=cache_dir, data_dir=data_dir, log_path=log_path)
 
 
 def search_music(query: str, provider: str = "ytmusic") -> list[TrackDict]:
@@ -70,3 +97,45 @@ def fetch_lyrics(track: TrackDict, is_cancelled: Any = None) -> dict[str, Any] |
 
 # Maintain get_lyrics as an alias for backwards compatibility
 get_lyrics = fetch_lyrics
+
+
+def resolve_stream(url: str, background: bool = False) -> dict[str, Any]:
+    """Resolves a YouTube URL to a direct playable audio stream and headers."""
+    try:
+        return ytdlp.resolve_stream(url, background=background)
+    except (ProviderError, ValueError):
+        raise
+    except Exception as exc:
+        raise classify_error("Stream resolution failed", exc) from exc
+
+
+def ytdlp_status() -> dict[str, Any]:
+    """Returns embedded yt-dlp version and active JS runtime info."""
+    return ytdlp.ytdlp_status()
+
+
+def ytdlp_warmup() -> dict[str, Any]:
+    """Pre-initializes yt-dlp imports and interactive extractor state."""
+    return ytdlp.ytdlp_warmup()
+
+
+def self_test(data_dir: str | None = None) -> dict[str, Any]:
+    """Runs offline deterministic self-checks for embedded yt-dlp and JS runtime."""
+    return ytdlp.run_self_test(data_dir=data_dir)
+
+
+def check_ytdlp_update(overlay_dir: str, force: bool = False) -> dict[str, Any]:
+    """Checks PyPI metadata for a newer yt-dlp wheel (throttled unless forced)."""
+    status = ytdlp.ytdlp_status()
+    return ytdlp.check_for_update(status["version"], overlay_dir, force=force)
+
+
+def update_ytdlp(overlay_dir: str, data_dir: str | None = None) -> dict[str, Any]:
+    """Downloads, SHA-256 verifies, tests, and installs a yt-dlp overlay wheel."""
+    status = ytdlp.ytdlp_status()
+    return ytdlp.install_overlay_update(overlay_dir, status["version"], data_dir=data_dir)
+
+
+def verify_ytdlp_overlay(overlay_dir: str, data_dir: str | None = None) -> dict[str, Any]:
+    """Verifies the active overlay on startup and rolls back if it fails."""
+    return ytdlp.verify_active_overlay_on_startup(overlay_dir, data_dir=data_dir)

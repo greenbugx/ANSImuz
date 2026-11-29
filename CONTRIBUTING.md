@@ -22,7 +22,7 @@ Ensure the following tools and development libraries are installed on your syste
 
 ### Required Toolchains & Libraries
 - **Rust toolchain**: 1.85+ (compatible with the Rust 2024 edition).
-- **Python**: 3.10 or higher with development headers (`python3-dev` / `python3-devel`) for PyO3 linking.
+- **Python**: 3.11 or higher with development headers (`python3-dev` / `python3-devel`) for PyO3 linking (`yt-dlp` and `yt-dlp-ejs` are installed into `.venv` via `requirements.txt`).
 - **C Compiler & Build Tools**:
   - Linux: `gcc` / `clang`, OpenSSL development headers (`libssl-dev` / `openssl-devel`), and `pkg-config`.
   - Windows: MSVC toolchain (C++ Build Tools with MSVC and Windows SDK) and `7z` (7-Zip on system PATH).
@@ -30,7 +30,7 @@ Ensure the following tools and development libraries are installed on your syste
   Native playback links directly to the C library API without spawning an external player process.
   - Linux: The shared library headers are required for compiling (`libmpv-dev` on Debian/Ubuntu, `mpv-libs-devel` on Fedora, or `mpv` on Arch Linux).
   - Windows: The dev archive and MSVC import library are set up automatically using `.\scripts\setup_mpv_windows.ps1`.
-- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)**: For stream URL resolution and media extraction.
+- **QuickJS runtime (`qjs`)**: Set up automatically using `./scripts/setup_qjs_linux.sh` or `.\scripts\setup_qjs_windows.ps1` (with fallback to system `deno`/`node`/`qjs`).
 - **[mpv](https://mpv.io/)** (CLI binary): Only needed as an optional fallback when compiling with `--no-default-features`.
 
 ---
@@ -39,7 +39,7 @@ Ensure the following tools and development libraries are installed on your syste
 
 ### Automated Setup (Recommended)
 
-Run the installer for your operating system. It verifies and installs all prerequisites (including `mpv` and `yt-dlp`), creates the Python virtual environment (`.venv`), installs Python packages, and compiles the project:
+Run the installer for your operating system. It verifies and installs all prerequisites (including `libmpv` and pinned QuickJS), creates the Python virtual environment (`.venv`), installs Python packages (`yt-dlp`, `yt-dlp-ejs`, `ytmusicapi`, `spotifyscraper`, `pillow`, `requests`), and compiles the project:
 
 **Linux:**
 ```bash
@@ -127,23 +127,23 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
    cargo run
    ```
 
-> [!IMPORTANT]
-> Because ANSImuz links dynamically against the Python runtime and uses Python libraries (`ytmusicapi`, `spotifyscraper`, etc.) via PyO3, you **must activate the virtual environment (`.venv`)** in your shell before running `cargo run`, `cargo test`, or compiled binaries during development.
+> [!NOTE]
+> When running from the repository root, `src/music/search.rs` automatically detects a local `.venv` site-packages directory even if your shell has not activated `.venv`. Activating `.venv` is still recommended when invoking Python test suites or linters directly.
 
 ---
 
 ## Source Builds vs. Packaged Installs
 
 - **Source Builds (`cargo run` / `cargo build`)**:
-  When developing from source, Python dependencies run inside the project-local `.venv`. The application dynamically resolves `backend/` and `assets/` directly from your repository root.
+  When developing from source, Python dependencies run inside the project-local `.venv` (`requirements.txt` or hash-locked `requirements.lock`). The application dynamically resolves `backend/`, `assets/`, and `runtime/` directly from your repository root.
 - **Packaged Installs (Arch Linux & Fedora COPR)**:
-  System packages install the compiled binary to `/usr/bin/ansimuz` and static runtime resources (`backend/` and `assets/`) to `/usr/share/ansimuz/`. They link against system Python modules (`python-ytmusicapi`, `python-spotifyscraper`, etc.) and require no virtual environment.
+  System packages install the compiled binary to `/usr/bin/ansimuz` and static runtime resources to `/usr/share/ansimuz/`. Arch Linux bundles `backend/`, `assets/`, `runtime/` (QuickJS), and `vendor/` (`yt-dlp` and `yt-dlp-ejs`), while Fedora COPR depends on `python3dist(yt-dlp)`, `python3dist(yt-dlp-ejs)`, and distro `quickjs` / `nodejs`.
 - **Windows Portable Release**:
-  Bundles `ansimuz.exe`, visual assets, backend bridge, and an isolated embedded Python 3.14 runtime with all site-packages included in `Lib/site-packages`.
+  Bundles `ansimuz.exe`, `libmpv-2.dll`, visual `assets/`, `backend/`, `runtime/qjs.exe` (`runtime/QUICKJS`), and an isolated embedded Python 3.14 runtime with pinned dependencies from `requirements.lock` installed into `Lib/site-packages`.
 
-### Runtime Resource Directories (`data_dir`)
+### Runtime Resource & Overlay Directories (`crate::paths`)
 
-ANSImuz locates its embedded Python bridge (`backend/`) and visual assets (`assets/`) via `crate::paths::data_dir()`. The path is resolved in the following priority order:
+ANSImuz locates its embedded Python bridge (`backend/`), assets (`assets/`), QuickJS runtime (`runtime/`), vendored Python packages (`vendor/`), and portable site-packages (`Lib/site-packages`) via `crate::paths::data_dir()`, resolved in the following priority order:
 
 1. `ANSIMUZ_DATA_DIR` environment variable set at runtime (explicit override).
 2. The current working directory (development from project root).
@@ -151,6 +151,8 @@ ANSImuz locates its embedded Python bridge (`backend/`) and visual assets (`asse
 4. `ANSIMUZ_DATA_DIR` configured at compile time via `option_env!("ANSIMUZ_DATA_DIR")`.
 5. `/usr/share/ansimuz` (standard system package install path).
 6. Fallback to current directory (`.`).
+
+User-writable `yt-dlp` wheel overlays live under `crate::paths::overlay_base_dir()` (`$XDG_DATA_HOME/ansimuz/ytdlp-overlay` or `~/.local/share/ansimuz/ytdlp-overlay` on Linux, `%APPDATA%\ansimuz\ytdlp-overlay` on Windows, overridable via `ANSIMUZ_USER_DATA_DIR` for tests). `active_overlay_dir()` checks `ANSIMUZ_OVERLAY_TEST_DIR` before reading the `current` pointer file, and `configure_python_home()` sets `PYTHONHOME` for portable Windows bundles before `Python::attach`.
 
 ---
 
@@ -184,10 +186,12 @@ ANSImuz/
 │       ├── src/              # C bridge implementation
 │       ├── tests/            # C bridge test suite
 │       └── WINDOWS_LIBMPV    # Pinned archive URL and SHA256 checksum
+├── runtime/
+│   └── QUICKJS               # Pinned QuickJS release versions and SHA256 checksums
 ├── src/
 │   ├── app/              # Application loop, state machine, and orchestration
-│   │   ├── runner.rs         # Main event loop and terminal drawing
-│   │   ├── playback.rs       # Playback lifecycle, queue sequencing, history, and resolution
+│   │   ├── runner.rs         # Main event loop, warmup status, and terminal drawing
+│   │   ├── playback.rs       # Playback lifecycle, queue sequencing, direct URL retry
 │   │   ├── search.rs         # Search result handling, refetching, and pagination
 │   │   ├── events.rs         # Raw key event handling and input routing
 │   │   ├── commands.rs       # Command palette actions and dispatch
@@ -208,28 +212,36 @@ ANSImuz/
 │   │   ├── provider.rs       # Bridge to Python lyrics retrieval pipeline
 │   │   ├── model.rs          # Serialized lyrics models and converter helpers
 │   │   └── mod.rs            # Lyrics module exports
-│   ├── music/            # Track model, identity policy, backend PyO3 bridge execution
+│   ├── music/            # Track model, identity policy, backend PyO3 bridge execution & overlay checks
 │   ├── playback/         # Audio playback subsystem
 │   │   ├── events.rs         # PlayerEvent enum (Position, Ended, Failed)
 │   │   ├── native_mpv.rs     # Safe Rust FFI wrapper around ansimuz_mpv_bridge
 │   │   ├── native_backend.rs # NativeBackend implementation and stream prefetching
 │   │   ├── native_adapter.rs # Zero-allocation event translator for native mpv events
-│   │   ├── mpv.rs            # Fallback CLI player (CliPlayer) via IPC
+│   │   ├── mpv.rs            # Fallback CLI player (CliPlayer) via IPC & shared header formatting
 │   │   ├── ipc.rs            # Cross-platform local IPC endpoints and streams (interprocess)
 │   │   ├── player.rs         # Unified AudioPlayer facade with automatic backend selection
 │   │   ├── repeat.rs         # Repeat mode sequencing
 │   │   └── mod.rs            # Playback module exports
+│   ├── ytdlp/            # Embedded yt-dlp PyO3 client, circuit breaker, and URL cache
+│   │   ├── python.rs         # PyResolver, warmup, self-test, updater bindings, circuit breaker
+│   │   ├── cache.rs          # Bounded LRU/TTL direct stream URL cache
+│   │   ├── types.rs          # ResolvedStream, ResolveFailure, StreamResolver trait, error classification
+│   │   └── mod.rs            # ytdlp module exports
 │   ├── terminal/         # Terminal raw mode setup and clean teardown
 │   ├── ui/               # Ratatui components, screens, and themes
 │   │   ├── screens/
+│   │   │   ├── about.rs          # About screen with resolver/yt-dlp status
+│   │   │   ├── command_palette.rs # Command palette overlay
 │   │   │   ├── lyrics.rs         # Karaoke display, duet alignment, zero-alloc word views
 │   │   │   ├── player.rs         # Active playback display and visualizer
+│   │   │   ├── quit_dialog.rs    # Quit confirmation overlay
 │   │   │   ├── settings.rs       # In-app settings configuration
 │   │   │   └── search.rs         # Track search list and queue view
 │   │   └── theme.rs          # ANSI themes, colors, and truncation helpers
-│   ├── paths.rs          # Runtime data directory resolution (backend/ and assets/)
+│   ├── paths.rs          # Runtime data, overlay, and portable PYTHONHOME resolution
 │   ├── lib.rs            # Library interface for integration tests
-│   └── main.rs           # Application entry point (cleans stale caches, boots TUI)
+│   └── main.rs           # Application entry point
 ├── backend/
 │   ├── bridge.py         # PyO3 integration boundary
 │   ├── exceptions.py     # Structured provider exception hierarchy
@@ -237,6 +249,14 @@ ANSImuz/
 │   ├── providers/        # Music and lyrics provider implementations
 │   │   ├── ytmusic/          # YouTube Music API integration
 │   │   ├── spotify/          # Spotify scraper integration
+│   │   ├── ytdlp/            # Embedded yt-dlp resolver, JS runtime detection, and overlay updater
+│   │   │   ├── __init__.py       # Re-exports public resolver, status, warmup, self-test, updater APIs
+│   │   │   ├── errors.py         # Structured classification of yt-dlp / network / bot / outdated errors
+│   │   │   ├── options.py        # Hermetic YoutubeDL params and two-tier player client lists
+│   │   │   ├── resolver.py       # Two-tier direct stream extraction and status helpers
+│   │   │   ├── runtime.py        # SHA-256 verified QuickJS detection and system JS runtime fallback
+│   │   │   ├── self_test.py      # Offline deterministic solver and YoutubeDL sanity check
+│   │   │   └── updater.py        # PyPI wheel download, SHA-256 verification, atomic overlay & rollback
 │   │   └── lyrics/           # Multi-tier lyrics retrieval pipeline
 │   │       ├── base.py           # Base provider ABC and timing constants
 │   │       ├── lrc_red.py        # lrc.red provider (TTML & LRC)
@@ -256,9 +276,10 @@ ANSImuz/
 │   │       └── __init__.py       # Provider registry, health tracker, and get_lyrics
 │   └── tests/            # Python unit and mock test suites
 ├── assets/               # Logo and visualizer animation frames
-├── scripts/              # Linux and Windows installer scripts
+├── scripts/              # Linux/Windows installers, QuickJS/libmpv setup, sandbox smoke scripts
 ├── packaging/            # Packaging specs (Arch Linux PKGBUILD, Fedora RPM specs)
 ├── vendor/               # Vendored crates (presenceforge)
+├── requirements.lock     # Hash-locked Python dependencies for deterministic CI & release builds
 └── tests/                # Rust integration test suites
 ```
 
@@ -370,7 +391,7 @@ ANSImuz supports two interchangeable playback engines behind a unified facade (`
   - `osc=no`, `input-default-bindings=no`, and `input-vo-keyboard=no`: Disables on-screen controllers and keyboard intercepts.
   - `reset-on-next-file=pause`: Clears pause mode automatically whenever a replacement track opens (matched in `NativeBackend::play` and `Translator::set_paused`).
   - `ao` fallback (`wasapi,null` on Windows, `auto,null` on Linux): Respects `ANSIMUZ_MPV_AO` (via both `getenv` and Windows `GetEnvironmentVariableA`) and falls back to `null` audio on headless environments.
-  - Selective `ytdl` and client fallback: Enables `ytdl` for YouTube URLs while disabling it for direct/local targets in `ansimuz_mpv_loadfile`, and passes the `YTDL_PLAYER_CLIENTS` chain to `ytdl-raw-options` via `MPV_FORMAT_NODE_MAP` so commas inside `extractor-args` are preserved.
+  - Direct playback with `ytdl=no` by default: `configure_ytdl(handle, 0, ...)` keeps `mpv`'s built-in `ytdl` hook disabled unless compiled with `--features legacy-ytdl` and configured for system `ytdl`. Direct resolved media URLs and headers flow through `ansimuz_mpv_loadfile_direct`, while `apply_http_headers` explicitly resets `user-agent` (back to the captured `default_user_agent`) and `http-header-fields` (to `""`) on every `ansimuz_mpv_loadfile` and `ansimuz_mpv_loadfile_direct` load so YouTube headers never leak onto subsequent streams.
 - **Discrete Property Observation**:
   Registers discrete integer reply tags for `time-pos`, `duration`, `pause`, `volume`, and `mute`. Property change notifications are dispatched without string lookups.
 - **Rust Event Translation (`src/playback/native_adapter.rs`)**:
@@ -378,22 +399,34 @@ ANSImuz supports two interchangeable playback engines behind a unified facade (`
 
 #### C. Headless Stream Prefetching
 To ensure gapless transitions between queued tracks, ANSImuz prefetches upcoming songs into the local disk cache:
-- When a queued song is scheduled for prefetch, `NativeBackend::prefetch_later` invokes `ansimuz_mpv_dump_stream`.
-- A dedicated secondary headless `mpv_handle` is initialized with `stream-dump`, `network-timeout=30`, and the same selective `ytdl` and `MPV_FORMAT_NODE_MAP` YouTube client fallback chain.
+- When a queued song is scheduled for prefetch, `NativeBackend::prefetch_later` resolves the direct stream URL and HTTP headers via `ytdlp::resolve_stream(url, true)` and invokes `ansimuz_mpv_dump_stream_with_headers` (CLI fallback uses `start_dump_cancellable` with shared `format_mpv_http_headers` arguments).
+- A dedicated secondary headless `mpv_handle` is initialized with `stream-dump`, `network-timeout=30`, `ytdl=no` (default), and per-dump `user-agent` / `http-header-fields`.
 - The dump loop polls in a background thread while querying Rust's `AtomicBool` cancellation flag safely through an `extern "C"` callback (`ansimuz_mpv_cancel_fn`), avoiding unsynchronized cross-language pointer reads.
 - Prefetching enforces CLI-equivalent safety bounds (`64 MiB` maximum dump size, `100 KiB` minimum cached size, and a `600s` timeout), terminating `mpv` via `mpv_terminate_destroy` and deleting incomplete `.part` files on cancellation or limit violations.
 - Once completed, the file is atomically renamed into the audio cache directory (`~/.cache/ansimuz/audio/` or `%LOCALAPPDATA%\ansimuz\audio`). When the track plays, it loads instantly from disk.
 
 #### D. Build Automation and DLL Deployment (`build.rs`)
-- `build.rs` compiles `native/mpv/src/mpv_bridge.c` using the `cc` crate and links against `mpv.lib` (Windows) or `-lmpv` (Linux).
+- `build.rs` compiles `native/mpv/src/mpv_bridge.c` using the `cc` crate and links against `mpv.lib` (Windows) or `-lmpv` (Linux). Enabling `--features legacy-ytdl` defines `ANSIMUZ_LEGACY_YTDL=1`.
 - On Windows, `build.rs` automatically detects the compiled output directory (`target/debug` or `target/release`) and copies `libmpv-2.dll` directly next to `ansimuz.exe`. Developers and users can run `cargo run` without manually modifying system PATH or copying DLLs.
+
+---
+
+### 4. Embedded yt-dlp & JS Runtime Subsystem (`src/ytdlp/` & `backend/providers/ytdlp/`)
+
+ANSImuz resolves YouTube watch URLs in-process through PyO3 instead of spawning an external `yt-dlp` binary:
+
+- **Two-Tier Client Resolution (`options.py`, `resolver.py`)**: Tier 1 attempts fast non-JS mobile clients (`TIER1_PLAYER_CLIENTS`) first and escalates to JS-backed clients (`FALLBACK_PLAYER_CLIENTS`) only on `StreamUnavailableError` or `ResolverOutdatedError`. Separate `interactive` and `background` locks prevent prefetching from blocking interactive playback.
+- **Bundled QuickJS Verification (`runtime.py`)**: Prefers verified fast system runtimes (`deno`, `node`) when present, otherwise selects the SHA-256-verified bundled `qjs` / `qjs.exe` binary (`BUNDLED_QJS_SHA256` for `win32-x64` and `linux-x64`), falling back to system `quickjs`/`bun` or degraded `none` mode.
+- **Stream Cache & Single Retry (`src/ytdlp/cache.rs`, `src/app/playback.rs`)**: Caches direct URLs and HTTP headers in a bounded LRU/TTL cache (capped at 30 minutes / expiry margin). On expired direct stream errors (`403`, `410`, `loading failed`, `-13`), playback evicts the cached entry and retries once.
+- **Circuit Breaker Classification (`src/ytdlp/python.rs`, `src/ytdlp/types.rs`)**: Opens a 60-second cooldown after 3 resolver/service failures within 120 seconds, while excluding track-specific errors (`TrackNotFoundError`, `GeoBlockedError`, `StreamUnavailableError`, `ValueError`) so broken/geo-locked tracks never block unrelated playback.
+- **Opt-In Overlay Updater & Self-Test (`updater.py`, `self_test.py`, `src/music/search.rs`)**: Downloads PyPI wheels verified by SHA-256, runs an offline JS challenge solver check (`--self-test` / `ANSIMUZ_OVERLAY_TEST_DIR`) before activation, guards child self-tests against recursion with `ANSIMUZ_SKIP_OVERLAY_CHECK=1`, and automatically rolls back failed overlays on startup.
 
 ---
 
 ## Packaging
 
 ### Arch Linux (`packaging/arch/`)
-The `PKGBUILD` builds the latest `main` as `ansimuz-git`. It installs the binary to `/usr/bin/ansimuz` and `backend/` and `assets/` to `/usr/share/ansimuz/` with `ANSIMUZ_DATA_DIR=/usr/share/ansimuz`.
+The `PKGBUILD` builds the latest `main` (or `ANSIMUZ_RELEASE_TAG`) as `ansimuz-git`. It verifies and extracts `yt-dlp` and `yt-dlp-ejs` wheels into `vendor/`, sets up pinned QuickJS in `runtime/`, installs the binary to `/usr/bin/ansimuz`, and installs `backend/`, `assets/`, `runtime/`, and `vendor/` into `/usr/share/ansimuz/` with `ANSIMUZ_DATA_DIR=/usr/share/ansimuz`.
 
 To test:
 ```bash
@@ -406,7 +439,7 @@ cd /tmp && ansimuz
 
 ### Fedora / COPR (`packaging/rpm/`)
 `packaging/rpm/` contains two RPM specs built in the [`greenbugx/ansimuz`](https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz/) COPR project:
-- `ansimuz.spec`: Builds ANSImuz from a pinned commit.
+- `ansimuz.spec`: Builds ANSImuz from a pinned commit with `python3dist(yt-dlp)`, `python3dist(yt-dlp-ejs)`, and `Recommends: (quickjs or nodejs)`.
 - `python-spotifyscraper.spec`: Packages `spotifyscraper` for Fedora.
 
 To test locally with `mock`:
@@ -418,13 +451,13 @@ mock -r fedora-rawhide-x86_64 --enable-network rebuild ~/rpmbuild/SRPMS/ansimuz-
 ```
 
 ### Windows Portable Release
-The Windows portable release embeds its own Python 3.14 runtime so users do not need Python installed:
-1. Compile release binary: `cargo build --release`.
-2. Extract the Python Windows Embeddable package into a staging directory.
-3. Install dependencies into `Lib\site-packages` using `pip install --target "$StagingDir\Lib\site-packages" -r requirements.txt`.
-4. Append `Lib\site-packages` to the `._pth` file.
-5. Copy `ansimuz.exe`, `libmpv-2.dll`, `backend\`, and `assets\` next to `python3XX.dll`.
-6. Package into `ansimuz-windows-v<version>-x64.rar`.
+The Windows portable ZIP release embeds its own Python 3.14 runtime and QuickJS binary so users do not need Python or `yt-dlp` installed:
+1. Compile release binary: `cargo build --release --features native-mpv`.
+2. Extract the pinned Python 3.14.5 Windows Embeddable package into `dist/package`.
+3. Install hash-locked dependencies into `Lib\site-packages` using `pip install --require-hashes --only-binary=:all: --target dist/package/Lib/site-packages -r requirements.lock`.
+4. Configure `python314._pth` with `python314.zip`, `.`, `Lib/site-packages`, `backend`, and `import site`.
+5. Copy `ansimuz.exe`, `native/mpv/lib/*.dll`, `LICENSE`, `THIRD-PARTY-LICENSES.md`, `backend/`, `assets/`, `runtime/qjs.exe`, and `runtime/QUICKJS`.
+6. Package into `ansimuz-windows-x64.zip` and verify `& ./ansimuz.exe --self-test` in an isolated PATH.
 
 ---
 
@@ -436,33 +469,35 @@ Before submitting a pull request, verify that all local checks pass cleanly:
 # 1. Check code formatting
 cargo fmt --check
 
-# 2. Check compilation across both feature sets
+# 2. Check compilation across feature combinations
 cargo check --all-targets
 cargo check --no-default-features --all-targets
+cargo check --features "native-mpv legacy-ytdl" --all-targets
 
 # 3. Run Clippy lints across both feature sets (warnings treated as errors)
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --features native-mpv -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
 
 # 4. Run all Rust unit and integration tests
-cargo test
-
-# 5. Run native libmpv smoke and playback tests (headless with null audio output)
 # Linux:
-ANSIMUZ_MPV_AO=null cargo test --test native_smoke -- --test-threads=1
-ANSIMUZ_MPV_AO=null cargo test --test queue_playback
-cargo test --lib playback
+ANSIMUZ_MPV_AO=null ANSIMUZ_REQUIRE_MPV=1 cargo test --features native-mpv -- --test-threads=1
+cargo test --no-default-features
 
 # Windows PowerShell:
 $env:ANSIMUZ_MPV_AO="null"
+$env:ANSIMUZ_REQUIRE_MPV="1"
 $nativeLib = (Resolve-Path "native/mpv/lib").Path
 $env:PATH = [string]::Join([System.IO.Path]::PathSeparator, @($nativeLib, $env:PATH))
-cargo test --test native_smoke -- --test-threads=1
-cargo test --test queue_playback
-cargo test --lib playback
+cargo test --features native-mpv -- --test-threads=1
+cargo test --no-default-features -- --test-threads=1
+
+# 5. Run native C bridge tests (Linux) and offline self-test
+ANSIMUZ_MPV_AO=null gcc -Wall -Inative/mpv/include -Inative/mpv/tests native/mpv/tests/test_direct.c native/mpv/src/mpv_bridge.c $(pkg-config --cflags --libs mpv) -lm -pthread -o /tmp/bridge_test && /tmp/bridge_test
+cargo run --features native-mpv -- --self-test
 
 # 6. Run subsystem-specific test suites
-cargo test lyrics                   # All 76 lyrics unit and integration tests
+cargo test lyrics                   # Lyrics unit and integration tests
+cargo test ytdlp                    # Stream cache, classification, and circuit-breaker tests
 cargo test --lib discord::          # Discord activity, worker, and cache tests
 cargo test --lib playback::         # Playback engine and IPC transport tests
 cargo test --test queue             # Queue operations and cursor focus
@@ -470,10 +505,11 @@ cargo test --test queue_playback    # Queue priority, repeat modes, error recove
 cargo test --test resolution        # Async track resolution, stale generation rejection
 cargo test --test lifecycle         # Explicit Ended/Failed lifecycle events, track switching
 cargo test --test memory_session    # Bounded cache capacities, memory stability
+cargo test --test soak_and_concurrency # Soak and UI responsiveness concurrency tests
 cargo test --test artwork           # Disk caching, format detection, corruption recovery
 
 # 7. Verify Python syntax and run backend unit tests
-python -m py_compile backend/bridge.py backend/exceptions.py backend/providers/lyrics/*.py backend/providers/lyrics/parsers/*.py
+python -m py_compile backend/bridge.py backend/exceptions.py backend/providers/ytdlp/*.py backend/providers/lyrics/*.py backend/providers/lyrics/parsers/*.py
 python -m unittest discover -s backend/tests -p "test_*.py" -v
 ```
 
