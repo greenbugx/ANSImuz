@@ -40,6 +40,8 @@ ANSImuz is built with Rust, Ratatui, Python, [`ytmusicapi`](https://github.com/s
 ## Features
 
 - **Multi-Source Streaming**: Search and stream high-quality music directly from YouTube Music and Spotify.
+- **Zero-Dependency Playback**: Bundles its embedded `yt-dlp` resolver, QuickJS runtime, and native `libmpv` playback engine, so no separate `yt-dlp` or `mpv` executable is required.
+- **In-App Resolver Updates**: Check for and install verified `yt-dlp` updates from the Command Palette (`:update-ytdlp`) or automatically via **Settings** (**`S`**), with active status shown on the **About** (**`?`**) screen.
 - **Synchronized Karaoke Lyrics**: Real-time line and syllable-synchronized lyrics with duet alignment and background vocal streams.
 - **Queue Management**: Add songs, remove them, or reorder upcoming tracks with intuitive keyboard shortcuts.
 - **Session History**: Jump back to previously played songs from your current listening session.
@@ -145,11 +147,6 @@ ANSImuz uses native `libmpv` for audio playback and embeds its `yt-dlp` and Quic
   # Note: older releases use libmpv1
   ```
 
-- **macOS (Homebrew)**:
-  ```bash
-  brew install mpv
-  ```
-
 ---
 
 ## Installation
@@ -246,6 +243,13 @@ ANSImuz stores caches under `$XDG_CACHE_HOME/ansimuz` (Linux) or `%LOCALAPPDATA%
 - `discord/artwork/`: Cached Discord artwork images and upload records.
 
 You can safely clear all caches at any time from within ANSImuz by opening **Settings** (**`S`**) and selecting **Clear Caches**.
+
+### YouTube Resolver Updates & Self-Test
+
+- **Command Palette (`:`)**: Run **Update yt-dlp (:update-ytdlp)** to check PyPI and install a verified `yt-dlp` update without waiting for an application release.
+- **Settings (`S`)**: Configure **yt-dlp Auto-Update** (`ASK`, `ON`, or `OFF`) to control startup update checks.
+- **About (`?`)**: View the active `yt-dlp` version and JavaScript runtime.
+- **Diagnostics**: Run `ansimuz --self-test` in your terminal to verify the embedded `yt-dlp` resolver and QuickJS challenge solver.
 
 ---
 
