@@ -59,7 +59,56 @@ pub enum UpdateEvent {
     Install(Result<UpdateInstallResult, String>),
 }
 
+/// Failure returned by a stream resolver together with circuit-breaker eligibility
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolveFailure {
+    pub message: String,
+    pub trips_breaker: bool,
+}
+
+/// Returns true when a formatted resolution error indicates a resolver or service failure
+pub fn is_resolver_or_service_error(err: &str) -> bool {
+    let low = err.to_ascii_lowercase();
+    let track_specific = [
+        "track is unavailable",
+        "track not found on provider",
+        "not available in your region",
+        "not made this video available in your country",
+        "geo-restricted",
+        "geoblocked",
+        "video is unavailable",
+        "this video is unavailable",
+        "video unavailable",
+        "video has been removed",
+        "has been removed by the uploader",
+        "private video",
+        "account associated with this video has been terminated",
+        "members-only",
+        "premieres in",
+        "no playable audio format",
+        "no playable audio stream",
+        "requested format is not available",
+        "no video formats found",
+    ]
+    .iter()
+    .any(|pat| low.contains(pat));
+
+    !track_specific
+}
+
 /// Abstraction over YouTube stream URL extraction for testing without Python
 pub trait StreamResolver: Send + Sync {
     fn resolve(&self, watch_url: &str, background: bool) -> Result<ResolvedStream, String>;
+
+    fn resolve_classified(
+        &self,
+        watch_url: &str,
+        background: bool,
+    ) -> Result<ResolvedStream, ResolveFailure> {
+        self.resolve(watch_url, background)
+            .map_err(|message| ResolveFailure {
+                trips_breaker: is_resolver_or_service_error(&message),
+                message,
+            })
+    }
 }

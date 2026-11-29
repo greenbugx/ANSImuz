@@ -7,11 +7,11 @@ use pyo3::types::PyDict;
 use super::{
     cache::{cache_stream, get_cached_stream},
     types::{
-        ResolvedStream, ResolverStatus, SelfTestReport, StreamResolver, UpdateCheckResult,
-        UpdateEvent, UpdateInstallResult,
+        ResolveFailure, ResolvedStream, ResolverStatus, SelfTestReport, StreamResolver,
+        UpdateCheckResult, UpdateEvent, UpdateInstallResult, is_resolver_or_service_error,
     },
 };
-use crate::music::search::with_backend;
+use crate::music::search::{format_py_error, initialize_backend, with_backend};
 
 const CIRCUIT_FAILURE_THRESHOLD: u32 = 3;
 const CIRCUIT_FAILURE_WINDOW: Duration = Duration::from_secs(120);
@@ -99,54 +99,90 @@ pub fn reset_circuit_breaker() {
     CIRCUIT_BREAKER.reset();
 }
 
+fn is_track_specific_py_error(py: Python<'_>, err: &PyErr) -> bool {
+    let type_name = err
+        .get_type(py)
+        .name()
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    matches!(
+        type_name.as_str(),
+        "TrackNotFoundError" | "GeoBlockedError" | "StreamUnavailableError" | "ValueError"
+    )
+}
+
+fn classify_py_resolve_error(py: Python<'_>, err: PyErr) -> ResolveFailure {
+    let track_specific = is_track_specific_py_error(py, &err);
+    let message = format_py_error(py, err);
+    let trips_breaker = !track_specific && is_resolver_or_service_error(&message);
+    ResolveFailure {
+        message,
+        trips_breaker,
+    }
+}
+
 pub struct PyResolver;
 
 impl StreamResolver for PyResolver {
     fn resolve(&self, watch_url: &str, background: bool) -> Result<ResolvedStream, String> {
-        with_backend(|_py, bridge| {
-            let obj = bridge
-                .getattr("resolve_stream")?
-                .call1((watch_url, background))?;
-            let dict = obj.cast_into::<PyDict>()?;
+        self.resolve_classified(watch_url, background)
+            .map_err(|failure| failure.message)
+    }
 
-            let url: String = dict
-                .get_item("url")?
-                .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("missing url"))?
-                .extract()?;
+    fn resolve_classified(
+        &self,
+        watch_url: &str,
+        background: bool,
+    ) -> Result<ResolvedStream, ResolveFailure> {
+        Python::attach(|py| {
+            let resolve_py = || -> PyResult<ResolvedStream> {
+                let bridge = initialize_backend(py)?;
+                let obj = bridge
+                    .getattr("resolve_stream")?
+                    .call1((watch_url, background))?;
+                let dict = obj.cast_into::<PyDict>()?;
 
-            let headers = match dict.get_item("headers")? {
-                Some(h) if !h.is_none() => h
-                    .cast_into::<PyDict>()?
-                    .iter()
-                    .filter_map(|(k, v)| Some((k.extract().ok()?, v.extract().ok()?)))
-                    .collect(),
-                _ => Vec::new(),
+                let url: String = dict
+                    .get_item("url")?
+                    .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("missing url"))?
+                    .extract()?;
+
+                let headers = match dict.get_item("headers")? {
+                    Some(h) if !h.is_none() => h
+                        .cast_into::<PyDict>()?
+                        .iter()
+                        .filter_map(|(k, v)| Some((k.extract().ok()?, v.extract().ok()?)))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+
+                let expires_at = dict
+                    .get_item("expires_at")?
+                    .and_then(|v| v.extract::<u64>().ok())
+                    .map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
+
+                Ok(ResolvedStream {
+                    url,
+                    headers,
+                    expires_at,
+                    ext: dict.get_item("ext")?.and_then(|v| v.extract().ok()),
+                    acodec: dict.get_item("acodec")?.and_then(|v| v.extract().ok()),
+                    abr: dict.get_item("abr")?.and_then(|v| v.extract().ok()),
+                    duration_s: dict.get_item("duration_s")?.and_then(|v| v.extract().ok()),
+                    video_id: dict.get_item("video_id")?.and_then(|v| v.extract().ok()),
+                    title: dict.get_item("title")?.and_then(|v| v.extract().ok()),
+                    ytdlp_version: dict
+                        .get_item("ytdlp_version")?
+                        .and_then(|v| v.extract().ok())
+                        .unwrap_or_default(),
+                    js_runtime: dict
+                        .get_item("js_runtime")?
+                        .and_then(|v| v.extract().ok())
+                        .unwrap_or_default(),
+                })
             };
 
-            let expires_at = dict
-                .get_item("expires_at")?
-                .and_then(|v| v.extract::<u64>().ok())
-                .map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
-
-            Ok(ResolvedStream {
-                url,
-                headers,
-                expires_at,
-                ext: dict.get_item("ext")?.and_then(|v| v.extract().ok()),
-                acodec: dict.get_item("acodec")?.and_then(|v| v.extract().ok()),
-                abr: dict.get_item("abr")?.and_then(|v| v.extract().ok()),
-                duration_s: dict.get_item("duration_s")?.and_then(|v| v.extract().ok()),
-                video_id: dict.get_item("video_id")?.and_then(|v| v.extract().ok()),
-                title: dict.get_item("title")?.and_then(|v| v.extract().ok()),
-                ytdlp_version: dict
-                    .get_item("ytdlp_version")?
-                    .and_then(|v| v.extract().ok())
-                    .unwrap_or_default(),
-                js_runtime: dict
-                    .get_item("js_runtime")?
-                    .and_then(|v| v.extract().ok())
-                    .unwrap_or_default(),
-            })
+            resolve_py().map_err(|err| classify_py_resolve_error(py, err))
         })
     }
 }
@@ -300,15 +336,17 @@ pub fn resolve_with_breaker(
 
     breaker.check_allowed(Instant::now())?;
 
-    match resolver.resolve(watch_url, background) {
+    match resolver.resolve_classified(watch_url, background) {
         Ok(resolved) => {
             breaker.record_success();
             cache_stream(watch_url, &resolved);
             Ok(resolved)
         }
-        Err(err) => {
-            breaker.record_failure(Instant::now());
-            Err(err)
+        Err(failure) => {
+            if failure.trips_breaker {
+                breaker.record_failure(Instant::now());
+            }
+            Err(failure.message)
         }
     }
 }
@@ -343,24 +381,28 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_resolve_with_uses_mock_and_populates_cache() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
-        clear_stream_cache();
-
-        let stream = ResolvedStream {
-            url: "https://rr1.googlevideo.com/videoplayback?id=abc".into(),
+    fn sample_stream(video_id: &str) -> ResolvedStream {
+        ResolvedStream {
+            url: format!("https://rr1.googlevideo.com/videoplayback?id={video_id}"),
             headers: vec![("User-Agent".into(), "ANSImuz".into())],
             expires_at: None,
             ext: Some("webm".into()),
             acodec: Some("opus".into()),
             abr: Some(128.0),
             duration_s: Some(180.0),
-            video_id: Some("mock_vid_1".into()),
+            video_id: Some(video_id.into()),
             title: Some("Track".into()),
             ytdlp_version: "2026.11.23".into(),
-            js_runtime: "system-node".into(),
-        };
+            js_runtime: "bundled-quickjs".into(),
+        }
+    }
+
+    #[test]
+    fn test_resolve_with_uses_mock_and_populates_cache() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        clear_stream_cache();
+
+        let stream = sample_stream("mock_vid_1");
 
         let mock = MockResolver {
             calls: AtomicUsize::new(0),
@@ -419,25 +461,79 @@ mod tests {
         assert_eq!(failing.calls.load(Ordering::SeqCst), 3);
 
         std::thread::sleep(Duration::from_millis(65));
-        let ok_stream = ResolvedStream {
-            url: "https://rr1.googlevideo.com/videoplayback?id=ok".into(),
-            headers: vec![],
-            expires_at: None,
-            ext: Some("webm".into()),
-            acodec: Some("opus".into()),
-            abr: Some(128.0),
-            duration_s: Some(180.0),
-            video_id: Some("breaker_vid".into()),
-            title: Some("Track".into()),
-            ytdlp_version: "2026.11.23".into(),
-            js_runtime: "bundled-quickjs".into(),
-        };
         let succeeding = MockResolver {
             calls: AtomicUsize::new(0),
-            result: Ok(ok_stream),
+            result: Ok(sample_stream("breaker_vid")),
         };
         assert!(resolve_with_breaker(&succeeding, &breaker, watch, false).is_ok());
         assert!(breaker.check_allowed(Instant::now()).is_ok());
         clear_stream_cache();
+    }
+
+    #[test]
+    fn test_track_specific_failures_do_not_open_circuit_breaker() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        clear_stream_cache();
+
+        let breaker =
+            ResolverCircuitBreaker::new(3, Duration::from_secs(60), Duration::from_secs(60));
+        let track_errors = [
+            "Track is unavailable on YouTube.",
+            "This track is not available in your region.",
+            "No playable audio format is available for this track.",
+            "Video has been removed by the uploader.",
+        ];
+        for (idx, msg) in track_errors.iter().enumerate() {
+            let failing = MockResolver {
+                calls: AtomicUsize::new(0),
+                result: Err((*msg).to_string()),
+            };
+            let watch = format!("https://www.youtube.com/watch?v=track_err_{idx}");
+            assert!(resolve_with_breaker(&failing, &breaker, &watch, false).is_err());
+        }
+
+        // Unrelated playable track must still resolve cleanly without cooldown block
+        let succeeding = MockResolver {
+            calls: AtomicUsize::new(0),
+            result: Ok(sample_stream("playable_ok")),
+        };
+        assert!(
+            resolve_with_breaker(
+                &succeeding,
+                &breaker,
+                "https://www.youtube.com/watch?v=playable_ok",
+                false
+            )
+            .is_ok()
+        );
+        assert_eq!(succeeding.calls.load(Ordering::SeqCst), 1);
+        clear_stream_cache();
+    }
+
+    #[test]
+    fn test_py_resolve_error_classification() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        Python::attach(|py| {
+            let bridge = initialize_backend(py).expect("initialize backend");
+
+            for (attr, msg, expected_trip) in [
+                ("TrackNotFoundError", "Removed by uploader", false),
+                ("GeoBlockedError", "Region locked", false),
+                ("StreamUnavailableError", "No matching audio", false),
+                ("ResolverOutdatedError", "", true),
+                ("JsRuntimeError", "", true),
+                ("RateLimitError", "", true),
+                ("NetworkError", "timed out", true),
+                ("ProviderError", "internal failure", true),
+            ] {
+                let cls = bridge.getattr(attr).unwrap();
+                let py_err = PyErr::from_value(cls.call1((msg,)).unwrap());
+                let classified = classify_py_resolve_error(py, py_err);
+                assert_eq!(
+                    classified.trips_breaker, expected_trip,
+                    "unexpected classification for {attr}({msg}): {classified:?}"
+                );
+            }
+        });
     }
 }

@@ -12,6 +12,6 @@ pub use python::{
     spawn_install_update, spawn_update_check, spawn_warmup, status, warmup,
 };
 pub use types::{
-    ResolvedStream, ResolverStatus, SelfTestReport, StreamResolver, UpdateCheckResult, UpdateEvent,
-    UpdateInstallResult,
+    ResolveFailure, ResolvedStream, ResolverStatus, SelfTestReport, StreamResolver,
+    UpdateCheckResult, UpdateEvent, UpdateInstallResult,
 };
