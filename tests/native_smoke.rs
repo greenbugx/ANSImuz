@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use ansimuz::playback::native_mpv::{NativeEndReason, NativeEventData, NativeEventType, NativeMpv};
 
-// Writes a valid mono 16-bit 44.1 kHz PCM WAV file of silence
-fn write_silence_wav(path: &Path, secs: u32) {
+fn silence_wav_bytes(secs: u32) -> Vec<u8> {
     let rate: u32 = 44_100;
     let data_len = rate * secs * 2;
     let mut b = Vec::with_capacity(44 + data_len as usize);
@@ -24,7 +23,12 @@ fn write_silence_wav(path: &Path, secs: u32) {
     b.extend_from_slice(b"data");
     b.extend_from_slice(&data_len.to_le_bytes());
     b.resize(44 + data_len as usize, 0);
-    fs::write(path, b).expect("write silence wav");
+    b
+}
+
+// Writes a valid mono 16-bit 44.1 kHz PCM WAV file of silence
+fn write_silence_wav(path: &Path, secs: u32) {
+    fs::write(path, silence_wav_bytes(secs)).expect("write silence wav");
 }
 
 fn new_player() -> Option<NativeMpv> {
@@ -440,4 +444,147 @@ fn native_dump_stream_with_headers_dumps_file() {
     let _ = fs::remove_file(&wav_src);
     let _ = fs::remove_file(&wav_dst);
     let _ = fs::remove_dir(&dir);
+}
+
+#[test]
+fn native_loadfile_direct_clears_headers_between_tracks() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let Some(mut mpv) = new_player() else {
+        return;
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind localhost");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let port = listener.local_addr().expect("local addr").port();
+
+    let recorded: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_srv = Arc::clone(&recorded);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    let wav = silence_wav_bytes(1);
+
+    let server = std::thread::spawn(move || {
+        while !stop_srv.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).is_err() {
+                        continue;
+                    }
+                    let path = req_line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_string();
+                    let mut raw_headers = String::new();
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok() {
+                        if line == "\r\n" || line == "\n" || line.is_empty() {
+                            break;
+                        }
+                        raw_headers.push_str(&line);
+                        line.clear();
+                    }
+                    recorded_srv
+                        .lock()
+                        .unwrap()
+                        .push((path, raw_headers.to_ascii_lowercase()));
+
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        wav.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    if !req_line.starts_with("HEAD ") {
+                        let _ = stream.write_all(&wav);
+                    }
+                    let _ = stream.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let wait_for_path =
+        |mpv: &mut NativeMpv, target_path: &str, min_index: usize| -> Option<String> {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if let Ok(reqs) = recorded.lock()
+                    && let Some((_, hdrs)) =
+                        reqs.iter().skip(min_index).find(|(p, _)| p == target_path)
+                {
+                    return Some(hdrs.clone());
+                }
+                let _ = mpv.poll_event();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            None
+        };
+
+    let url1 = format!("http://127.0.0.1:{port}/track1.wav");
+    mpv.loadfile_direct(
+        &url1,
+        &[
+            ("User-Agent".into(), "ANSImuz-LeakCheck/1.0".into()),
+            ("Origin".into(), "https://music.youtube.com".into()),
+            ("X-Track-Token".into(), "yt-only".into()),
+        ],
+    )
+    .expect("load track 1");
+    let hdrs1 = wait_for_path(&mut mpv, "/track1.wav", 0).expect("track 1 HTTP request");
+    assert!(
+        hdrs1.contains("user-agent: ansimuz-leakcheck/1.0"),
+        "{hdrs1}"
+    );
+    assert!(
+        hdrs1.contains("origin: https://music.youtube.com"),
+        "{hdrs1}"
+    );
+    assert!(hdrs1.contains("x-track-token: yt-only"), "{hdrs1}");
+
+    let idx_after_1 = recorded.lock().unwrap().len();
+    let url2 = format!("http://127.0.0.1:{port}/track2.wav");
+    mpv.loadfile_direct(&url2, &[]).expect("load track 2");
+    let hdrs2 = wait_for_path(&mut mpv, "/track2.wav", idx_after_1).expect("track 2 HTTP request");
+    assert!(!hdrs2.contains("ansimuz-leakcheck/1.0"), "{hdrs2}");
+    assert!(!hdrs2.contains("origin:"), "{hdrs2}");
+    assert!(!hdrs2.contains("x-track-token:"), "{hdrs2}");
+
+    let idx_after_2 = recorded.lock().unwrap().len();
+    let url3 = format!("http://127.0.0.1:{port}/track3.wav");
+    mpv.loadfile_direct(
+        &url3,
+        &[
+            ("User-Agent".into(), "ANSImuz-LeakCheck/2.0".into()),
+            ("X-Track-Token".into(), "second".into()),
+        ],
+    )
+    .expect("load track 3");
+    let hdrs3 = wait_for_path(&mut mpv, "/track3.wav", idx_after_2).expect("track 3 HTTP request");
+    assert!(
+        hdrs3.contains("user-agent: ansimuz-leakcheck/2.0"),
+        "{hdrs3}"
+    );
+    assert!(hdrs3.contains("x-track-token: second"), "{hdrs3}");
+
+    let idx_after_3 = recorded.lock().unwrap().len();
+    let url4 = format!("http://127.0.0.1:{port}/track4.wav");
+    mpv.loadfile(&url4).expect("load track 4 via loadfile");
+    let hdrs4 = wait_for_path(&mut mpv, "/track4.wav", idx_after_3).expect("track 4 HTTP request");
+    assert!(!hdrs4.contains("ansimuz-leakcheck/2.0"), "{hdrs4}");
+    assert!(!hdrs4.contains("x-track-token:"), "{hdrs4}");
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = server.join();
 }

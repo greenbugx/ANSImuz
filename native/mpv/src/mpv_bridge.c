@@ -24,6 +24,7 @@ struct ansimuz_mpv {
     int64_t current_entry_id;
     int64_t previous_entry_id;
     uint64_t previous_load_id;
+    char *default_user_agent;
     FILE *log_file;
 };
 
@@ -406,6 +407,8 @@ int ansimuz_mpv_create(
         return status;
     }
 
+    player->default_user_agent = mpv_get_property_string(player->handle, "user-agent");
+
     *out_player = player;
     return 0;
 
@@ -423,6 +426,11 @@ void ansimuz_mpv_destroy(ansimuz_mpv *player) {
     if (player->log_file) {
         fclose(player->log_file);
         player->log_file = NULL;
+    }
+
+    if (player->default_user_agent) {
+        mpv_free(player->default_user_agent);
+        player->default_user_agent = NULL;
     }
 
     /*
@@ -468,6 +476,26 @@ static int loadfile_common(ansimuz_mpv *player, const char *path, const char *lo
 }
 
 /*
+ * Applies per-load HTTP headers and resets omitted fields so stale headers
+ * from an earlier YouTube track cannot leak to subsequent streams.
+ */
+static void apply_http_headers(
+    ansimuz_mpv *player,
+    const char *user_agent,
+    const char *header_fields
+) {
+    const char *ua = (user_agent && user_agent[0] != '\0')
+        ? user_agent
+        : (player->default_user_agent ? player->default_user_agent : "libmpv");
+    const char *fields = (header_fields && header_fields[0] != '\0')
+        ? header_fields
+        : "";
+
+    (void)mpv_set_property_string(player->handle, "user-agent", ua);
+    (void)mpv_set_property_string(player->handle, "http-header-fields", fields);
+}
+
+/*
  * Loads an audio file or stream URL by issuing the loadfile replace command
  */
 int ansimuz_mpv_loadfile(ansimuz_mpv *player, const char *path) {
@@ -481,6 +509,7 @@ int ansimuz_mpv_loadfile(ansimuz_mpv *player, const char *path) {
     const char *ytdl_mode = "no";
 #endif
     (void)mpv_set_property_string(player->handle, "ytdl", ytdl_mode);
+    apply_http_headers(player, NULL, NULL);
 
     return loadfile_common(player, path, "LOAD");
 }
@@ -496,13 +525,7 @@ int ansimuz_mpv_loadfile_direct(
     }
 
     (void)mpv_set_property_string(player->handle, "ytdl", "no");
-
-    if (user_agent && user_agent[0] != '\0') {
-        (void)mpv_set_property_string(player->handle, "user-agent", user_agent);
-    }
-    if (header_fields && header_fields[0] != '\0') {
-        (void)mpv_set_property_string(player->handle, "http-header-fields", header_fields);
-    }
+    apply_http_headers(player, user_agent, header_fields);
 
     return loadfile_common(player, url, "LOAD_DIRECT");
 }

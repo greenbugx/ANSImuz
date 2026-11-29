@@ -75,12 +75,21 @@ int main(void) {
         wait_ms(50);
     }
 
-    ansimuz_mpv_destroy(player);
     if (!loaded) {
+        ansimuz_mpv_destroy(player);
         printf("[FAIL] Timed out waiting for direct playback load\n");
         return 1;
     }
 
+    /* Reload on the same player with empty headers to verify header reset works */
+    status = ansimuz_mpv_loadfile_direct(player, file_url, NULL, NULL);
+    if (status < 0) {
+        printf("[FAIL] second ansimuz_mpv_loadfile_direct failed: %s\n", ansimuz_mpv_error_string(status));
+        ansimuz_mpv_destroy(player);
+        return 1;
+    }
+
+    ansimuz_mpv_destroy(player);
     printf("[OK] test_direct passed (ytdl=no verified)\n");
     return 0;
 }
