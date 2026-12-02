@@ -77,7 +77,7 @@ pub fn render_about(
             theme.primary,
         )]));
         lines.push(Line::from(vec![Span::styled(
-            "with pure 8-bit ANSI vibes",
+            "with yt-music & spotify",
             theme.primary,
         )]));
     } else {
@@ -90,7 +90,7 @@ pub fn render_about(
             theme.primary,
         )]));
         lines.push(Line::from(vec![Span::styled(
-            "with pure 8-bit ANSI vibes",
+            "with yt-music & spotify",
             theme.primary,
         )]));
     }
@@ -221,7 +221,7 @@ mod tests {
             "Description line 1 must render"
         );
         assert!(
-            content.contains("with pure 8-bit ANSI vibes"),
+            content.contains("with yt-music & spotify"),
             "Description line 2 must render"
         );
         assert!(
@@ -262,7 +262,7 @@ mod tests {
             "Wrapped description must render without clipping"
         );
         assert!(
-            content.contains("with pure 8-bit ANSI vibes"),
+            content.contains("with yt-music & spotify"),
             "Description must render"
         );
         assert!(

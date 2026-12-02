@@ -6,7 +6,7 @@
 Name:           ansimuz
 Version:        0.1.3
 Release:        1%{?dist}
-Summary:        A lightweight fast TUI to stream your favourite music with pure 8-bit ANSI vibes
+Summary:        A lightweight fast TUI to stream your favourite music with yt-music & spotify
 
 License:        MIT
 URL:            https://github.com/greenbugx/ANSImuz

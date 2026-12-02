@@ -1,6 +1,6 @@
 <div align="center">
   <img src="assets/logo_nobg.png" alt="ANSImuz Logo" width="320" />
-  <p>A lightweight terminal music player with retro 8-bit ANSI vibes</p>
+  <p>A lightweight fast TUI to stream your favourite music with yt-music & spotify</p>
   <p>
     <a href="https://github.com/greenbugx/ANSImuz/actions/workflows/ci.yml"><img src="https://github.com/greenbugx/ANSImuz/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz/package/ansimuz/"><img src="https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz/package/ansimuz/status_image/last_build.png" alt="COPR build status" /></a> <br>
