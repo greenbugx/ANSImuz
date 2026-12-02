@@ -341,7 +341,7 @@ export default function Hero() {
         <div className="hero-body">
           <div className="hero-copy">
             <p className="hero-tagline">
-              A lightweight fast TUI to stream your favourite music with yt-music & spotify.
+              Stream freely. Listen endlessly.
             </p>
             <p className="hero-description">
               Stream your favourite tracks from YouTube Music and Spotify, follow lyrics
