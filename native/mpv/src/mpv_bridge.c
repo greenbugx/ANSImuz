@@ -357,7 +357,7 @@ int ansimuz_mpv_create(
          * so list the real backends explicitly; null keeps headless runners working.
          */
         status = configure_option(
-            player->handle, "ao", "pipewire,pulse,alsa,null",
+            player->handle, "ao", "pipewire,pulse,alsa,",
             error_buffer, error_buffer_size
         );
 
