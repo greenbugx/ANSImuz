@@ -352,9 +352,12 @@ int ansimuz_mpv_create(
 
         if (status < 0) goto fail;
 #else
-        /* Default to auto with null fallback on headless Linux runners */
+        /*
+         * mpv has no "auto" driver (an unknown name is skipped with a warning),
+         * so list the real backends explicitly; null keeps headless runners working.
+         */
         status = configure_option(
-            player->handle, "ao", "auto,null",
+            player->handle, "ao", "pipewire,pulse,alsa,",
             error_buffer, error_buffer_size
         );
 

@@ -713,28 +713,18 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        let _guard = crate::paths::ENV_LOCK
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
         let (tx, rx) = mpsc::channel();
         let track = Track::new("NonExistentTrack_XYZ_12345", "UnknownArtist_99999");
 
-        let handle = spawn_fetch_lyrics(track, 7, tx);
+        let handle = provider::spawn_fetch_lyrics_with(track, 7, tx, |_t| Ok(None));
         let resp = rx
-            .recv_timeout(Duration::from_secs(30))
+            .recv_timeout(Duration::from_secs(2))
             .expect("Must receive LyricsResponse on channel");
 
         assert_eq!(resp.generation, 7);
         assert_eq!(resp.track_title, "NonExistentTrack_XYZ_12345");
         assert_eq!(resp.artist, "UnknownArtist_99999");
-        // Unknown track without internet or not on lrc.red should resolve to Ok(None) or Err(Network/NotFound)
-        match resp.result {
-            Ok(lyrics) => assert!(lyrics.is_none()),
-            Err(e) => assert!(matches!(
-                e,
-                LyricsError::NotFound(_) | LyricsError::Network(_) | LyricsError::Backend(_)
-            )),
-        }
+        assert!(matches!(resp.result, Ok(None)));
 
         let _ = handle.join();
     }

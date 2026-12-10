@@ -390,7 +390,7 @@ ANSImuz supports two interchangeable playback engines behind a unified facade (`
   - `load-scripts=no`: Stops user/external Lua/JS scripts from loading while keeping built-in hooks isolated.
   - `osc=no`, `input-default-bindings=no`, and `input-vo-keyboard=no`: Disables on-screen controllers and keyboard intercepts.
   - `reset-on-next-file=pause`: Clears pause mode automatically whenever a replacement track opens (matched in `NativeBackend::play` and `Translator::set_paused`).
-  - `ao` fallback (`wasapi,null` on Windows, `auto,null` on Linux): Respects `ANSIMUZ_MPV_AO` (via both `getenv` and Windows `GetEnvironmentVariableA`) and falls back to `null` audio on headless environments.
+  - `ao` fallback (`wasapi,null` on Windows, `pipewire,pulse,alsa,` on Linux): Respects `ANSIMUZ_MPV_AO` (via both `getenv` and Windows `GetEnvironmentVariableA`) and falls back to `null` audio on headless environments.
   - Direct playback with `ytdl=no` by default: `configure_ytdl(handle, 0, ...)` keeps `mpv`'s built-in `ytdl` hook disabled unless compiled with `--features legacy-ytdl` and configured for system `ytdl`. Direct resolved media URLs and headers flow through `ansimuz_mpv_loadfile_direct`, while `apply_http_headers` explicitly resets `user-agent` (back to the captured `default_user_agent`) and `http-header-fields` (to `""`) on every `ansimuz_mpv_loadfile` and `ansimuz_mpv_loadfile_direct` load so YouTube headers never leak onto subsequent streams.
 - **Discrete Property Observation**:
   Registers discrete integer reply tags for `time-pos`, `duration`, `pause`, `volume`, and `mute`. Property change notifications are dispatched without string lookups.

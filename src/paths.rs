@@ -183,14 +183,14 @@ mod tests {
 
     #[test]
     fn test_data_dir_resolution() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = data_dir();
         assert!(dir.exists() || dir == std::path::Path::new("/usr/share/ansimuz"));
     }
 
     #[test]
     fn test_data_dir_override() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::set_var("ANSIMUZ_DATA_DIR", "/tmp/ansimuz-custom-data");
         }
