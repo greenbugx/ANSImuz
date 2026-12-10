@@ -17,6 +17,25 @@ pub struct SearchResponse {
     pub query: String,
     pub result: Result<Vec<Track>, String>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaylistKind {
+    YouTube,
+    Spotify,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlaylistImport {
+    pub title: String,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlaylistResponse {
+    pub generation: u64,
+    pub url: String,
+    pub result: Result<PlaylistImport, String>,
+}
 #[derive(Debug)]
 pub struct ResolveResponse {
     pub generation: u64,
@@ -420,6 +439,136 @@ pub fn search_music(query: String, provider: Provider) -> SearchResult {
     (query, result)
 }
 
+pub fn detect_playlist_kind(input: &str) -> Option<PlaylistKind> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+
+    if let Some(rest) = trimmed.strip_prefix("spotify:") {
+        let mut parts = rest.split(':');
+        let kind = parts.next()?;
+        let id = parts.next()?;
+        if matches!(kind, "playlist" | "album") && !id.is_empty() && parts.next().is_none() {
+            return Some(PlaylistKind::Spotify);
+        }
+        return None;
+    }
+
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else if [
+        "open.spotify.com/",
+        "play.spotify.com/",
+        "youtube.com/",
+        "www.youtube.com/",
+        "m.youtube.com/",
+        "music.youtube.com/",
+        "youtu.be/",
+    ]
+    .iter()
+    .any(|prefix| trimmed.to_ascii_lowercase().starts_with(prefix))
+    {
+        format!("https://{trimmed}")
+    } else {
+        return None;
+    };
+
+    let parsed = reqwest::Url::parse(&candidate).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
+
+    let host = parsed
+        .host_str()?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+
+    match host.as_str() {
+        "open.spotify.com" | "play.spotify.com" => {
+            let mut segments: Vec<&str> = parsed
+                .path_segments()?
+                .filter(|seg| !seg.is_empty())
+                .collect();
+            if segments.first().copied() == Some("embed") {
+                segments.remove(0);
+            }
+            if segments.first().is_some_and(|seg| seg.starts_with("intl-")) {
+                segments.remove(0);
+            }
+            if segments.first().copied() == Some("collection") {
+                return Some(PlaylistKind::Spotify);
+            }
+            if segments.len() == 4
+                && segments[0] == "user"
+                && segments[2] == "playlist"
+                && !segments[3].is_empty()
+            {
+                return Some(PlaylistKind::Spotify);
+            }
+            if segments.len() == 2
+                && matches!(segments[0], "playlist" | "album")
+                && !segments[1].is_empty()
+            {
+                return Some(PlaylistKind::Spotify);
+            }
+            None
+        }
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => {
+            let has_list_param = parsed
+                .query_pairs()
+                .any(|(k, v)| k == "list" && !v.trim().is_empty());
+            has_list_param.then_some(PlaylistKind::YouTube)
+        }
+        "youtu.be" => parsed
+            .query_pairs()
+            .any(|(k, v)| k == "list" && !v.trim().is_empty())
+            .then_some(PlaylistKind::YouTube),
+        _ => None,
+    }
+}
+
+pub fn fetch_playlist(url: &str) -> Result<PlaylistImport, String> {
+    with_backend(|_py, bridge| {
+        let obj = bridge.getattr("fetch_playlist")?.call1((url,))?;
+        let dict = obj.cast_into::<PyDict>()?;
+        let title = dict
+            .get_item("title")?
+            .and_then(|v| v.extract::<String>().ok())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Playlist".to_string());
+        let raw_tracks = dict
+            .get_item("tracks")?
+            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("missing tracks"))?
+            .cast_into::<PyList>()?;
+
+        let mut tracks = Vec::with_capacity(raw_tracks.len());
+        for item in raw_tracks.iter() {
+            tracks.push(Track::from_py(&item)?);
+        }
+
+        Ok(PlaylistImport { title, tracks })
+    })
+}
+
+pub fn spawn_playlist_import(
+    url: String,
+    generation: u64,
+    tx: std::sync::mpsc::Sender<PlaylistResponse>,
+) {
+    std::thread::spawn(move || {
+        let result = fetch_playlist(&url);
+        let _ = tx.send(PlaylistResponse {
+            generation,
+            url,
+            result,
+        });
+    });
+}
+
 pub fn spawn_search(
     query: String,
     provider: Provider,
@@ -548,7 +697,9 @@ mod tests {
 
     #[test]
     fn test_initialize_backend_loads_bridge_and_functions() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let res = with_backend(|_py, bridge| {
             assert!(bridge.hasattr("search_music").unwrap());
             assert!(bridge.hasattr("resolve_playable").unwrap());
@@ -563,7 +714,9 @@ mod tests {
 
     #[test]
     fn test_sys_path_no_redundant_entries() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         Python::attach(|py| {
             // First call
             let _ = initialize_backend(py).unwrap();
@@ -592,7 +745,9 @@ mod tests {
 
     #[test]
     fn test_sys_path_precedence_overlay_vendor_site_packages_backend() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join("ansimuz-syspath-order-test");
         let _ = std::fs::remove_dir_all(&base);
 
@@ -657,7 +812,9 @@ mod tests {
 
     #[test]
     fn test_missing_backend_directory_produces_useful_error() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::set_var("ANSIMUZ_DATA_DIR", "/tmp/nonexistent_ansimuz_dir_12345");
         }
@@ -680,7 +837,9 @@ mod tests {
     }
     #[test]
     fn test_format_py_error_converts_custom_exceptions_cleanly() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         Python::attach(|py| {
             let bridge = initialize_backend(py).expect("initialize backend");
             let net_cls = bridge.getattr("NetworkError").unwrap();
@@ -758,5 +917,66 @@ mod tests {
             std::ffi::OsStr::new("ANSIMUZ_SKIP_OVERLAY_CHECK"),
             Some(std::ffi::OsStr::new("1")),
         )));
+    }
+
+    #[test]
+    fn test_detect_playlist_kind_youtube_ytmusic_and_spotify() {
+        assert_eq!(
+            detect_playlist_kind("https://www.youtube.com/playlist?list=PL12345"),
+            Some(PlaylistKind::YouTube)
+        );
+        assert_eq!(
+            detect_playlist_kind("https://music.youtube.com/playlist?list=OLAK5uy_abc"),
+            Some(PlaylistKind::YouTube)
+        );
+        assert_eq!(
+            detect_playlist_kind("https://www.youtube.com/watch?v=abc123&list=PL12345"),
+            Some(PlaylistKind::YouTube)
+        );
+        assert_eq!(
+            detect_playlist_kind("https://youtu.be/abc123?list=PL12345"),
+            Some(PlaylistKind::YouTube)
+        );
+        assert_eq!(
+            detect_playlist_kind("music.youtube.com/playlist?list=PL12345"),
+            Some(PlaylistKind::YouTube)
+        );
+
+        assert_eq!(
+            detect_playlist_kind("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=123"),
+            Some(PlaylistKind::Spotify)
+        );
+        assert_eq!(
+            detect_playlist_kind("https://open.spotify.com/intl-en/album/4aawyAB9vmqN3uQ7FjRGTy"),
+            Some(PlaylistKind::Spotify)
+        );
+        assert_eq!(
+            detect_playlist_kind(
+                "https://open.spotify.com/user/alice/playlist/37i9dQZF1DXcBWIGoYBM5M"
+            ),
+            Some(PlaylistKind::Spotify)
+        );
+        assert_eq!(
+            detect_playlist_kind("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"),
+            Some(PlaylistKind::Spotify)
+        );
+        assert_eq!(
+            detect_playlist_kind("https://open.spotify.com/collection/tracks"),
+            Some(PlaylistKind::Spotify)
+        );
+
+        assert_eq!(
+            detect_playlist_kind("https://www.youtube.com/watch?v=abc123"),
+            None
+        );
+        assert_eq!(
+            detect_playlist_kind("https://open.spotify.com/track/12345"),
+            None
+        );
+        assert_eq!(
+            detect_playlist_kind("https://soundcloud.com/artist/sets/mix"),
+            None
+        );
+        assert_eq!(detect_playlist_kind("paheli advait"), None);
     }
 }

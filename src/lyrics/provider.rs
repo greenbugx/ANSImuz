@@ -179,11 +179,23 @@ pub fn spawn_fetch_lyrics(
     generation: u64,
     tx: std::sync::mpsc::Sender<LyricsResponse>,
 ) -> JoinHandle<()> {
+    spawn_fetch_lyrics_with(track, generation, tx, fetch_lyrics)
+}
+
+pub(crate) fn spawn_fetch_lyrics_with<F>(
+    track: Track,
+    generation: u64,
+    tx: std::sync::mpsc::Sender<LyricsResponse>,
+    fetcher: F,
+) -> JoinHandle<()>
+where
+    F: FnOnce(&Track) -> Result<Option<Lyrics>, LyricsError> + Send + 'static,
+{
     let track_title = track.title.clone();
     let artist = track.artist.clone();
 
     std::thread::spawn(move || {
-        let result = fetch_lyrics(&track);
+        let result = fetcher(&track);
         let _ = tx.send(LyricsResponse {
             generation,
             track_title,

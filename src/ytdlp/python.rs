@@ -399,7 +399,9 @@ mod tests {
 
     #[test]
     fn test_resolve_with_uses_mock_and_populates_cache() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         clear_stream_cache();
 
         let stream = sample_stream("mock_vid_1");
@@ -422,7 +424,9 @@ mod tests {
 
     #[test]
     fn test_resolve_with_propagates_errors_without_caching() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         clear_stream_cache();
 
         let mock = MockResolver {
@@ -439,7 +443,9 @@ mod tests {
 
     #[test]
     fn test_circuit_breaker_opens_blocks_during_cooldown_and_resets() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         clear_stream_cache();
 
         let breaker =
@@ -472,7 +478,9 @@ mod tests {
 
     #[test]
     fn test_track_specific_failures_do_not_open_circuit_breaker() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         clear_stream_cache();
 
         let breaker =
@@ -512,7 +520,9 @@ mod tests {
 
     #[test]
     fn test_py_resolve_error_classification() {
-        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         Python::attach(|py| {
             let bridge = initialize_backend(py).expect("initialize backend");
 
