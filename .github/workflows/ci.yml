@@ -40,6 +40,9 @@ jobs:
               - "!assets/**"
               - "!scripts/**"
               - "!website/**"
+              - "!flake.nix"
+              - "!flake.lock"
+              - "!nix/**"
               - "!.github/workflows/web_ci.yml"
 
   grep-gate:

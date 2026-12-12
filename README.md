@@ -183,6 +183,32 @@ sudo dnf remove ansimuz
 sudo dnf copr remove greenbugx/ansimuz
 ```
 
+### Nix / NixOS (flake)
+
+Run it without installing:
+
+```bash
+nix run github:greenbugx/ANSImuz
+```
+
+Install into your profile:
+
+```bash
+nix profile install github:greenbugx/ANSImuz
+```
+
+Or add it to a NixOS / Home Manager flake:
+
+```nix
+{
+  inputs.ansimuz.url = "github:greenbugx/ANSImuz";
+  # ...
+  environment.systemPackages = [ inputs.ansimuz.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+}
+```
+
+`nix develop` drops you into a shell with the Rust toolchain, libmpv, and the Python backend dependencies.
+
 ---
 
 > [!NOTE]

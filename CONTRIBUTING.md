@@ -138,6 +138,8 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
   When developing from source, Python dependencies run inside the project-local `.venv` (`requirements.txt` or hash-locked `requirements.lock`). The application dynamically resolves `backend/`, `assets/`, and `runtime/` directly from your repository root.
 - **Packaged Installs (Arch Linux & Fedora COPR)**:
   System packages install the compiled binary to `/usr/bin/ansimuz` and static runtime resources to `/usr/share/ansimuz/`. Arch Linux bundles `backend/`, `assets/`, `runtime/` (QuickJS), and `vendor/` (`yt-dlp` and `yt-dlp-ejs`), while Fedora COPR depends on `python3dist(yt-dlp)`, `python3dist(yt-dlp-ejs)`, and distro `quickjs` / `nodejs`.
+- **Nix Flake (`flake.nix`, `nix/`)**:
+  `nix build` installs the binary to `$out/bin/ansimuz` and `backend/` and `assets/` to `$out/share/ansimuz/`, baked in as the compile-time `ANSIMUZ_DATA_DIR`. Python dependencies come from a nixpkgs `python3.withPackages` environment (plus `nix/python-spotifyscraper.nix`) instead of `vendor/` or `.venv`, and the binary is wrapped to set `PYTHONHOME` to that environment and put nixpkgs' `quickjs-ng` (`qjs`) on `PATH` in place of the pinned prebuilt QuickJS in `runtime/`. Inside `nix develop`, `ANSIMUZ_DATA_DIR`, `PYO3_PYTHON`, and `PYTHONHOME` are exported so `cargo run` uses the same environment as the package.
 - **Windows Portable Release**:
   Bundles `ansimuz.exe`, `libmpv-2.dll`, visual `assets/`, `backend/`, `runtime/qjs.exe` (`runtime/QUICKJS`), and an isolated embedded Python 3.14 runtime with pinned dependencies from `requirements.lock` installed into `Lib/site-packages`.
 
@@ -278,6 +280,9 @@ ANSImuz/
 ├── assets/               # Logo and visualizer animation frames
 ├── scripts/              # Linux/Windows installers, QuickJS/libmpv setup, sandbox smoke scripts
 ├── packaging/            # Packaging specs (Arch Linux PKGBUILD, Fedora RPM specs)
+├── nix/                  # Nix derivations (package.nix, python-spotifyscraper.nix)
+├── flake.nix             # Nix flake: package, overlay, dev shell, formatter (x86_64-linux)
+├── flake.lock            # Pinned nixpkgs revision for the flake
 ├── vendor/               # Vendored crates (presenceforge)
 ├── requirements.lock     # Hash-locked Python dependencies for deterministic CI & release builds
 └── tests/                # Rust integration test suites
@@ -448,6 +453,20 @@ cd packaging/rpm
 spectool -g -R ansimuz.spec
 rpmbuild -bs ansimuz.spec
 mock -r fedora-rawhide-x86_64 --enable-network rebuild ~/rpmbuild/SRPMS/ansimuz-*.src.rpm
+```
+
+### Nix Flake (`flake.nix`, `nix/`)
+`flake.nix` exposes `packages.x86_64-linux.default`, `overlays.default`, a `devShells.default` development shell, and `nixfmt` as the formatter. `nix/package.nix` builds the default `native-mpv` binary against nixpkgs `mpv-unwrapped`, runs `cargo test` single-threaded with `ANSIMUZ_MPV_AO=null` and `ANSIMUZ_REQUIRE_MPV=1` (mirroring CI), and runs `ansimuz --self-test` on the wrapped binary as an install check. `nix/python-spotifyscraper.nix` packages `spotifyscraper`, which is not in nixpkgs. Only x86_64-linux is supported.
+
+The build source is a filtered fileset, so new files the build needs must be added to `src` in `flake.nix`, and flakes only see files tracked by git (`git add` them before building). When `Cargo.lock` or `requirements.txt` change, check that the nixpkgs Python packages still satisfy the pins (e.g. `yt-dlp-ejs<0.9.0`), or run `nix flake update` and rebuild.
+
+To test:
+```bash
+nix fmt flake.nix nix/
+nix build -L
+nix flake check -L
+./result/bin/ansimuz --self-test
+nix develop -c cargo run -- --self-test
 ```
 
 ### Windows Portable Release
