@@ -32,3 +32,7 @@ Thumbs.db
 *.local.json
 *.obj
 .ansimuz-settings.toml
+
+# Nix
+result
+result-*
