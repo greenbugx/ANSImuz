@@ -3,35 +3,49 @@ name: CI
 on:
   push:
     branches: [ "main" ]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
-      - "ascii.art"
-      - "**/.gitignore"
-      - "assets/**"
-      - "scripts/**"
-      - "website/**"
-      - ".github/workflows/web_ci.yml"
   pull_request:
     branches: [ "main" ]
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
-      - "ascii.art"
-      - "**/.gitignore"
-      - "assets/**"
-      - "scripts/**"
-      - "website/**"
-      - ".github/workflows/web_ci.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect Code Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Filter paths
+        id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          predicate-quantifier: every
+          filters: |
+            code:
+              - "**"
+              - "!**/*.md"
+              - "!LICENSE"
+              - "!ascii.art"
+              - "!**/.gitignore"
+              - "!assets/**"
+              - "!scripts/**"
+              - "!website/**"
+              - "!.github/workflows/web_ci.yml"
+
   grep-gate:
     name: Source Hygiene Gate
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
@@ -53,6 +67,8 @@ jobs:
 
   hermetic-linux:
     name: Hermetic Linux Resolver Tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     container:
@@ -93,6 +109,8 @@ jobs:
 
   python:
     name: Python Matrix (${{ matrix.python-version }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -123,6 +141,8 @@ jobs:
 
   ci:
     name: Linux Build & Test
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
@@ -208,6 +228,8 @@ jobs:
 
   windows:
     name: Windows Build & Tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
 
     steps:

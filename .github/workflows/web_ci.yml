@@ -3,34 +3,48 @@ name: Website CI
 on:
   push:
     branches: [ "main" ]
-    paths:
-      - "website/**"
-      - ".github/workflows/web_ci.yml"
   pull_request:
     branches: [ "main" ]
-    paths:
-      - "website/**"
-      - ".github/workflows/web_ci.yml"
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull_request: read
+
 jobs:
   web-ci:
     name: Typecheck & Build
     runs-on: ubuntu-latest
 
-    defaults:
-      run:
-        working-directory: website
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Detect website changes
+        id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            website:
+              - "website/**"
+              - ".github/workflows/web_ci.yml"
+
+      - name: Decide whether to run web jobs
+        id: gate
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ steps.filter.outputs.website }}" == "true" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No website changes detected; skipping typecheck and build."
+          fi
+
       - name: Set up Node.js
+        if: steps.gate.outputs.run == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 20
@@ -38,15 +52,23 @@ jobs:
           cache-dependency-path: website/package-lock.json
 
       - name: Install dependencies
+        if: steps.gate.outputs.run == 'true'
+        working-directory: website
         run: npm ci
 
       - name: TypeScript type check
+        if: steps.gate.outputs.run == 'true'
+        working-directory: website
         run: npm run typecheck
 
       - name: Build production bundle
+        if: steps.gate.outputs.run == 'true'
+        working-directory: website
         run: npm run build
 
       - name: Verify build artifacts
+        if: steps.gate.outputs.run == 'true'
+        working-directory: website
         run: |
           test -f dist/index.html
           test -d dist/assets
