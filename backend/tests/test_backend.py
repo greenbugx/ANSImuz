@@ -394,5 +394,335 @@ class TestStandardizedTrackMetadata(unittest.TestCase):
         self.assertIsNone(t2["stream_url"])
 
 
+class TestPlaylistExtraction(unittest.TestCase):
+    def test_youtube_playlist_url_normalization(self):
+        from providers.ytdlp import resolver
+
+        url1, host1 = resolver.normalize_youtube_playlist_url(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLtest123"
+        )
+        self.assertEqual(url1, "https://www.youtube.com/playlist?list=PLtest123")
+        self.assertEqual(host1, "www.youtube.com")
+
+        url2, host2 = resolver.normalize_youtube_playlist_url(
+            "music.youtube.com/playlist?list=OLAK5uy_abc"
+        )
+        self.assertEqual(url2, "https://music.youtube.com/playlist?list=OLAK5uy_abc")
+        self.assertEqual(host2, "music.youtube.com")
+
+        url3, _ = resolver.normalize_youtube_playlist_url(
+            "https://www.youtube.com/watch?v=seedVid1234&list=RDseedVid1234"
+        )
+        self.assertEqual(url3, "https://www.youtube.com/watch?v=seedVid1234&list=RDseedVid1234")
+
+        url4, host4 = resolver.normalize_youtube_playlist_url(
+            "http://www.youtube.com/playlist?list=PLhttp123"
+        )
+        self.assertEqual(url4, "https://www.youtube.com/playlist?list=PLhttp123")
+        self.assertEqual(host4, "www.youtube.com")
+
+        with self.assertRaises(ValueError):
+            resolver.normalize_youtube_playlist_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+
+    @patch("providers.ytdlp.resolver._create_ydl")
+    def test_youtube_flat_playlist_filters_unavailable_entries(self, mock_create_ydl):
+        from providers.ytdlp import resolver
+
+        mock_ydl = MagicMock()
+        mock_ydl.__enter__.return_value = mock_ydl
+        mock_ydl.extract_info.return_value = {
+            "title": "Coding Mix",
+            "entries": [
+                {
+                    "id": "vid_001",
+                    "title": "First Song",
+                    "uploader": "Artist One - Topic",
+                    "duration": 185,
+                    "thumbnails": [{"url": "https://img.example.com/1.jpg", "width": 480, "height": 360}],
+                },
+                {
+                    "id": "vid_deleted",
+                    "title": "[Deleted video]",
+                },
+                {
+                    "id": "vid_private",
+                    "title": "[Private video]",
+                },
+                None,
+                {
+                    "id": "vid_002",
+                    "url": "https://music.youtube.com/watch?v=vid_002",
+                    "title": "Second Song",
+                    "artists": [{"name": "Artist Two"}],
+                    "duration": 210,
+                    "thumbnails": [
+                        {
+                            "url": "https://i.ytimg.com/vi/vid_002/hqdefault.jpg?sqp=-oaymwEcCNACELwB",
+                            "width": 336,
+                            "height": 188,
+                        }
+                    ],
+                },
+            ],
+        }
+        mock_create_ydl.return_value = mock_ydl
+
+        res = resolver.resolve_playlist("https://music.youtube.com/playlist?list=PLabc")
+        self.assertEqual(res["provider"], "youtube")
+        self.assertEqual(res["title"], "Coding Mix")
+        self.assertEqual(len(res["tracks"]), 2)
+
+        t1, t2 = res["tracks"]
+        self.assertEqual(t1["track_id"], "vid_001")
+        self.assertEqual(t1["artist"], "Artist One")
+        self.assertEqual(t1["stream_url"], "https://music.youtube.com/watch?v=vid_001")
+        self.assertEqual(t1["duration_ms"], 185000)
+        self.assertEqual(t1["art_url"], "https://img.example.com/1.jpg")
+
+        self.assertEqual(t2["track_id"], "vid_002")
+        self.assertEqual(t2["artist"], "Artist Two")
+        self.assertEqual(t2["art_url"], "https://img.youtube.com/vi/vid_002/maxresdefault.jpg")
+        self.assertEqual(t2["art_url"], "https://img.youtube.com/vi/vid_002/maxresdefault.jpg")
+
+    def test_spotify_collection_url_normalization(self):
+        from exceptions import AuthenticationError
+        from providers.spotify import spotify
+
+        self.assertEqual(
+            spotify.normalize_collection_url(
+                "https://open.spotify.com/intl-en/playlist/37i9dQZF1DXcBWIGoYBM5M?si=xyz"
+            ),
+            ("playlist", "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"),
+        )
+        self.assertEqual(
+            spotify.normalize_collection_url(
+                "https://open.spotify.com/user/testuser/playlist/37i9dQZF1DXcBWIGoYBM5M"
+            ),
+            ("playlist", "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"),
+        )
+        self.assertEqual(
+            spotify.normalize_collection_url("spotify:album:4aawyAB9vmqN3uQ7FjRGTy"),
+            ("album", "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"),
+        )
+        with self.assertRaises(AuthenticationError):
+            spotify.normalize_collection_url("https://open.spotify.com/collection/tracks")
+        with self.assertRaises(ValueError):
+            spotify.normalize_collection_url("https://open.spotify.com/track/12345")
+
+    @patch("providers.spotify.spotify.SpotifyClient")
+    def test_spotify_playlist_and_album_extraction(self, mock_client_cls):
+        from providers.spotify import spotify
+
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client_cls.return_value = mock_client
+
+        artist = MagicMock()
+        artist.name = "Artist Sp"
+
+        track_ok = MagicMock()
+        track_ok.id = "sp_track_1"
+        track_ok.name = "Playlist Track"
+        track_ok.url = "https://open.spotify.com/track/sp_track_1"
+        track_ok.duration_ms = 200000
+        track_ok.artists = [artist]
+        track_ok.album = None
+        track_ok.images = []
+
+        track_local = MagicMock()
+        track_local.id = None
+        track_local.name = "Local Song"
+
+        playlist_entry_ok = MagicMock()
+        playlist_entry_ok.track = track_ok
+        playlist_entry_local = MagicMock()
+        playlist_entry_local.track = track_local
+
+        playlist = MagicMock()
+        playlist.name = "My Spotify Playlist"
+        playlist.images = [{"url": "https://i.scdn.co/image/cover", "width": 640, "height": 640}]
+        playlist.tracks = [playlist_entry_ok, playlist_entry_local]
+        mock_client.get_playlist.return_value = playlist
+
+        res = spotify.extract_playlist(
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        )
+        self.assertEqual(res["provider"], "spotify")
+        self.assertEqual(res["title"], "My Spotify Playlist")
+        self.assertEqual(len(res["tracks"]), 1)
+        self.assertEqual(res["tracks"][0]["spotify_id"], "sp_track_1")
+        self.assertEqual(res["tracks"][0]["art_url"], "https://i.scdn.co/image/cover")
+        self.assertIsNone(res["tracks"][0]["stream_url"])
+
+        album = MagicMock()
+        album.name = "Album Name"
+        album.images = [{"url": "https://i.scdn.co/image/album", "width": 640, "height": 640}]
+        album.tracks = [track_ok]
+        mock_client.get_album.return_value = album
+
+        album_res = spotify.extract_playlist(
+            "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"
+        )
+        self.assertEqual(album_res["title"], "Album Name")
+        self.assertEqual(album_res["tracks"][0]["album"], "Album Name")
+        self.assertEqual(album_res["tracks"][0]["art_url"], "https://i.scdn.co/image/album")
+
+    @patch("bridge.ytdlp.resolve_playlist")
+    @patch("bridge.spotify.extract_playlist")
+    def test_bridge_playlist_routing(self, mock_sp_pl, mock_yt_pl):
+        import bridge
+
+        mock_sp_pl.return_value = {"provider": "spotify", "title": "S", "tracks": []}
+        mock_yt_pl.return_value = {"provider": "youtube", "title": "Y", "tracks": []}
+
+        self.assertEqual(
+            bridge.classify_playlist_url("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"),
+            "spotify",
+        )
+        self.assertEqual(
+            bridge.classify_playlist_url("https://music.youtube.com/playlist?list=PLabc"),
+            "youtube",
+        )
+        self.assertIsNone(bridge.classify_playlist_url("random text query"))
+
+        bridge.fetch_playlist("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+        mock_sp_pl.assert_called_once()
+
+        bridge.fetch_playlist("https://www.youtube.com/playlist?list=PLabc")
+        mock_yt_pl.assert_called_once()
+
+
+class TestSingleTrackUrlExtraction(unittest.TestCase):
+    def test_spotify_track_url_normalization(self):
+        from exceptions import AuthenticationError
+        from providers.spotify import spotify
+
+        self.assertEqual(
+            spotify.normalize_track_url(
+                "https://open.spotify.com/intl-en/track/4cOdK2wGLETKBW3PvgPWqT?si=abc"
+            ),
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+        )
+        self.assertEqual(
+            spotify.normalize_track_url("spotify:track:4cOdK2wGLETKBW3PvgPWqT"),
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+        )
+        with self.assertRaises(ValueError):
+            spotify.normalize_track_url("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")
+        with self.assertRaises(AuthenticationError):
+            spotify.normalize_track_url("https://open.spotify.com/collection/tracks")
+
+    @patch("providers.spotify.spotify.SpotifyClient")
+    def test_spotify_extract_track(self, mock_client_cls):
+        from providers.spotify import spotify
+
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client_cls.return_value = mock_client
+
+        artist = MagicMock()
+        artist.name = "Rick Astley"
+        album = MagicMock()
+        album.name = "Whenever You Need Somebody"
+
+        track = MagicMock()
+        track.id = "4cOdK2wGLETKBW3PvgPWqT"
+        track.name = "Never Gonna Give You Up"
+        track.url = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+        track.duration_ms = 213573
+        track.artists = [artist]
+        track.album = album
+        track.images = [{"url": "https://i.scdn.co/image/rick", "width": 640, "height": 640}]
+        mock_client.get_track.return_value = track
+
+        res = spotify.extract_track("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=123")
+        mock_client.get_track.assert_called_once_with(
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"
+        )
+        self.assertEqual(res["provider"], "spotify")
+        self.assertEqual(res["spotify_id"], "4cOdK2wGLETKBW3PvgPWqT")
+        self.assertEqual(res["title"], "Never Gonna Give You Up")
+        self.assertEqual(res["artist"], "Rick Astley")
+        self.assertEqual(res["album"], "Whenever You Need Somebody")
+        self.assertIsNone(res["stream_url"])
+
+    def test_youtube_track_url_normalization(self):
+        from providers.ytdlp import resolver
+
+        self.assertEqual(
+            resolver.normalize_youtube_track_url("https://youtu.be/dQw4w9WgXcQ?t=10"),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "www.youtube.com", "dQw4w9WgXcQ"),
+        )
+        self.assertEqual(
+            resolver.normalize_youtube_track_url("music.youtube.com/watch?v=dQw4w9WgXcQ"),
+            ("https://music.youtube.com/watch?v=dQw4w9WgXcQ", "music.youtube.com", "dQw4w9WgXcQ"),
+        )
+        self.assertEqual(
+            resolver.normalize_youtube_track_url("https://www.youtube.com/shorts/shortId123"),
+            ("https://www.youtube.com/watch?v=shortId123", "www.youtube.com", "shortId123"),
+        )
+        with self.assertRaises(ValueError):
+            resolver.normalize_youtube_track_url(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLabc"
+            )
+
+    @patch("providers.ytdlp.resolver._get_ydl")
+    def test_youtube_resolve_track(self, mock_get_ydl):
+        from providers.ytdlp import resolver
+
+        mock_ydl = MagicMock()
+        mock_ydl.extract_info.return_value = {
+            "id": "dQw4w9WgXcQ",
+            "title": "Rick Astley - Never Gonna Give You Up (Official Video)",
+            "track": "Never Gonna Give You Up",
+            "uploader": "Rick Astley - Topic",
+            "album": "Whenever You Need Somebody",
+            "duration": 213,
+            "thumbnails": [{"url": "https://img.example.com/rick.jpg", "width": 640, "height": 480}],
+        }
+        mock_get_ydl.return_value = mock_ydl
+
+        track = resolver.resolve_track("https://youtu.be/dQw4w9WgXcQ?si=1")
+        mock_ydl.extract_info.assert_called_once_with(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            download=False,
+        )
+        self.assertEqual(track["provider"], "ytmusic")
+        self.assertEqual(track["track_id"], "dQw4w9WgXcQ")
+        self.assertEqual(track["title"], "Never Gonna Give You Up")
+        self.assertEqual(track["artist"], "Rick Astley")
+        self.assertEqual(track["album"], "Whenever You Need Somebody")
+        self.assertEqual(track["stream_url"], "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        self.assertEqual(track["duration_ms"], 213000)
+
+    @patch("bridge.ytmusic.search")
+    @patch("bridge.spotify.search")
+    @patch("bridge.ytdlp.resolve_track")
+    @patch("bridge.spotify.extract_track")
+    def test_bridge_search_music_routes_single_track_urls(
+        self, mock_sp_track, mock_yt_track, mock_sp_search, mock_yt_search
+    ):
+        import bridge
+
+        mock_sp_track.return_value = {"title": "Sp Song", "provider": "spotify"}
+        mock_yt_track.return_value = {"title": "Yt Song", "provider": "ytmusic"}
+        mock_sp_search.return_value = [{"title": "Sp Search"}]
+        mock_yt_search.return_value = [{"title": "Yt Search"}]
+
+        res_sp = bridge.search_music("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT", "ytmusic")
+        self.assertEqual(res_sp, [{"title": "Sp Song", "provider": "spotify"}])
+        mock_sp_track.assert_called_once()
+        mock_yt_search.assert_not_called()
+
+        res_yt = bridge.search_music("https://youtu.be/dQw4w9WgXcQ", "spotify")
+        self.assertEqual(res_yt, [{"title": "Yt Song", "provider": "ytmusic"}])
+        mock_yt_track.assert_called_once()
+        mock_sp_search.assert_not_called()
+
+        res_text = bridge.search_music("never gonna give you up", "ytmusic")
+        self.assertEqual(res_text, [{"title": "Yt Search"}])
+        mock_yt_search.assert_called_once_with("never gonna give you up")
+
+
 if __name__ == "__main__":
     unittest.main()

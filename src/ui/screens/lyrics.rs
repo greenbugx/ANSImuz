@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, Borders, Clear, Paragraph},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -109,6 +109,7 @@ pub fn render_lyrics(
         .title_bottom(Line::from(bottom_spans).alignment(Alignment::Right));
 
     let inner = lyrics_block.inner(layout.col_lyrics);
+    frame.render_widget(Clear, layout.col_lyrics);
     frame.render_widget(lyrics_block, layout.col_lyrics);
 
     if inner.width == 0 || inner.height == 0 {

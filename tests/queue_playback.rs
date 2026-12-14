@@ -1250,3 +1250,210 @@ fn test_non_head_queue_item_resolution_starts_playback() {
     assert_eq!(app.queue[0].track.title, "Track 0");
     assert_eq!(app.queue[1].track.title, "Track 2");
 }
+
+#[test]
+fn test_middle_playlist_queue_failure_advances_forward_instead_of_jumping_to_first() {
+    use ansimuz::app::handle_playlist_result;
+    use ansimuz::music::{PlaylistImport, PlaylistResponse};
+
+    let mut app = App::new();
+    let mut player = AudioPlayer::new_mock();
+    let (player_tx, _player_rx) = mpsc::channel::<PlayerEvent>();
+    let (resolve_tx, _resolve_rx) = mpsc::channel::<ResolveResponse>();
+
+    app.playlist_generation = 1;
+    let playlist = PlaylistResponse {
+        generation: 1,
+        url: "https://open.spotify.com/playlist/test".into(),
+        result: Ok(PlaylistImport {
+            title: "Mix".into(),
+            tracks: vec![
+                make_test_track("First Song", "Artist", "http://stream/first"),
+                make_test_track("Second Song", "Artist", "http://stream/second"),
+                make_test_track("Broken Middle", "Artist", ""),
+                make_test_track("After Middle", "Artist", "http://stream/after"),
+                make_test_track("Broken Last", "Artist", ""),
+            ],
+        }),
+    };
+    assert!(handle_playlist_result(&mut app, playlist));
+    assert_eq!(app.queue.len(), 5);
+
+    // User selects the middle track (index 2: "Broken Middle") and tries to play it
+    let middle_id = app.queue[2].id;
+    assert!(play_queue_item(
+        &mut app,
+        &mut player,
+        player_tx.clone(),
+        resolve_tx.clone(),
+        2,
+    ));
+
+    let fail_middle = ResolveResponse {
+        generation: app.resolve_generation,
+        source: PlaybackSource::Queue {
+            entry_id: middle_id,
+        },
+        spotify_id: Some("sp_Broken Middle".into()),
+        title: "Broken Middle".into(),
+        artist: "Artist".into(),
+        result: Err("Unavailable track".into()),
+        direct: None,
+    };
+    assert!(!handle_resolve_response(
+        &mut app,
+        &mut player,
+        &player_tx,
+        &resolve_tx,
+        fail_middle,
+    ));
+
+    // Must advance forward to "After Middle", NEVER jump back to "First Song"!
+    assert_eq!(
+        app.now_playing().map(|t| t.title.as_str()),
+        Some("After Middle")
+    );
+    assert_eq!(app.queue[0].track.title, "First Song");
+    assert_eq!(app.queue[1].track.title, "Second Song");
+    assert_eq!(app.queue[2].track.title, "Broken Last");
+
+    // If the last track in the queue fails resolution, stop cleanly without jumping to index 0
+    let last_id = app.queue[2].id;
+    assert!(play_queue_item(
+        &mut app,
+        &mut player,
+        player_tx.clone(),
+        resolve_tx.clone(),
+        2,
+    ));
+    let fail_last = ResolveResponse {
+        generation: app.resolve_generation,
+        source: PlaybackSource::Queue { entry_id: last_id },
+        spotify_id: Some("sp_Broken Last".into()),
+        title: "Broken Last".into(),
+        artist: "Artist".into(),
+        result: Err("Unavailable last".into()),
+        direct: None,
+    };
+    // Simulate previous song having finished while "Broken Last" was resolving
+    app.finish_active_track_while_resolving();
+    player = AudioPlayer::new_mock();
+    assert!(!handle_resolve_response(
+        &mut app,
+        &mut player,
+        &player_tx,
+        &resolve_tx,
+        fail_last,
+    ));
+    assert!(app.now_playing().is_none());
+    assert_eq!(app.queue.len(), 2);
+    assert_eq!(app.queue[0].track.title, "First Song");
+}
+
+#[test]
+fn test_middle_queue_player_failure_advances_forward_instead_of_first() {
+    use ansimuz::app::handle_playback_failed;
+
+    let mut app = App::new();
+    let mut player = AudioPlayer::new_mock();
+    let (player_tx, _player_rx) = mpsc::channel::<PlayerEvent>();
+    let (resolve_tx, _resolve_rx) = mpsc::channel::<ResolveResponse>();
+
+    for name in ["Song 0", "Song 1", "Song 2", "Song 3"] {
+        app.enqueue(make_test_track(
+            name,
+            "Artist",
+            &format!("http://stream/{name}"),
+        ));
+    }
+
+    // Play Song 2 from the middle of the queue
+    assert!(play_queue_item(
+        &mut app,
+        &mut player,
+        player_tx.clone(),
+        resolve_tx.clone(),
+        2,
+    ));
+    assert_eq!(app.now_playing().map(|t| t.title.as_str()), Some("Song 2"));
+
+    // Runtime playback fails on Song 2: must advance to Song 3, NOT Song 0!
+    assert!(handle_playback_failed(
+        &mut app,
+        &mut player,
+        player_tx.clone(),
+        resolve_tx.clone(),
+        "stream read error",
+    ));
+    assert_eq!(app.now_playing().map(|t| t.title.as_str()), Some("Song 3"));
+    assert_eq!(app.queue.len(), 2);
+    assert_eq!(app.queue[0].track.title, "Song 0");
+    assert_eq!(app.queue[1].track.title, "Song 1");
+
+    // Failing on Song 3 (which was at the end) stops cleanly instead of looping back to Song 0
+    assert!(!handle_playback_failed(
+        &mut app,
+        &mut player,
+        player_tx,
+        resolve_tx,
+        "stream read error 2",
+    ));
+    assert!(app.now_playing().is_none());
+    assert_eq!(app.queue.len(), 2);
+}
+
+#[test]
+fn test_failed_tail_resolve_preserves_active_playback_instead_of_jumping_to_first() {
+    let mut app = App::new();
+    let mut player = AudioPlayer::new_mock();
+    let (player_tx, _player_rx) = mpsc::channel::<PlayerEvent>();
+    let (resolve_tx, _resolve_rx) = mpsc::channel::<ResolveResponse>();
+
+    let active = make_test_track("Active Track", "Artist", "http://stream/active");
+    app.tracks = vec![active];
+    play_search_result(
+        &mut app,
+        &mut player,
+        player_tx.clone(),
+        resolve_tx.clone(),
+        0,
+    );
+
+    app.enqueue(make_test_track("Queue 0", "Artist", "http://stream/q0"));
+    let bad_id = app
+        .enqueue(make_test_track("Queue 1 Broken", "Artist", ""))
+        .unwrap();
+
+    assert!(play_queue_item(
+        &mut app,
+        &mut player,
+        player_tx.clone(),
+        resolve_tx.clone(),
+        1,
+    ));
+
+    let resp = ResolveResponse {
+        generation: app.resolve_generation,
+        source: PlaybackSource::Queue { entry_id: bad_id },
+        spotify_id: Some("sp_Queue 1 Broken".into()),
+        title: "Queue 1 Broken".into(),
+        artist: "Artist".into(),
+        result: Err("resolve error".into()),
+        direct: None,
+    };
+    assert!(!handle_resolve_response(
+        &mut app,
+        &mut player,
+        &player_tx,
+        &resolve_tx,
+        resp,
+    ));
+
+    assert_eq!(
+        app.now_playing().map(|t| t.title.as_str()),
+        Some("Active Track")
+    );
+    assert!(player.is_playing());
+    assert_eq!(app.queue.len(), 1);
+    assert_eq!(app.queue[0].track.title, "Queue 0");
+}

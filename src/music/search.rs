@@ -24,6 +24,18 @@ pub enum PlaylistKind {
     Spotify,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackUrlKind {
+    YouTube,
+    Spotify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MediaUrlKind {
+    Playlist(PlaylistKind),
+    Track(TrackUrlKind),
+}
+
 #[derive(Clone, Debug)]
 pub struct PlaylistImport {
     pub title: String,
@@ -439,7 +451,7 @@ pub fn search_music(query: String, provider: Provider) -> SearchResult {
     (query, result)
 }
 
-pub fn detect_playlist_kind(input: &str) -> Option<PlaylistKind> {
+fn classify_media_url(input: &str) -> Option<MediaUrlKind> {
     let trimmed = input.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return None;
@@ -449,10 +461,14 @@ pub fn detect_playlist_kind(input: &str) -> Option<PlaylistKind> {
         let mut parts = rest.split(':');
         let kind = parts.next()?;
         let id = parts.next()?;
-        if matches!(kind, "playlist" | "album") && !id.is_empty() && parts.next().is_none() {
-            return Some(PlaylistKind::Spotify);
+        if id.is_empty() || parts.next().is_some() {
+            return None;
         }
-        return None;
+        return match kind {
+            "playlist" | "album" => Some(MediaUrlKind::Playlist(PlaylistKind::Spotify)),
+            "track" => Some(MediaUrlKind::Track(TrackUrlKind::Spotify)),
+            _ => None,
+        };
     }
 
     let candidate = if trimmed.contains("://") {
@@ -500,20 +516,21 @@ pub fn detect_playlist_kind(input: &str) -> Option<PlaylistKind> {
                 segments.remove(0);
             }
             if segments.first().copied() == Some("collection") {
-                return Some(PlaylistKind::Spotify);
+                return Some(MediaUrlKind::Playlist(PlaylistKind::Spotify));
             }
             if segments.len() == 4
                 && segments[0] == "user"
                 && segments[2] == "playlist"
                 && !segments[3].is_empty()
             {
-                return Some(PlaylistKind::Spotify);
+                return Some(MediaUrlKind::Playlist(PlaylistKind::Spotify));
             }
-            if segments.len() == 2
-                && matches!(segments[0], "playlist" | "album")
-                && !segments[1].is_empty()
-            {
-                return Some(PlaylistKind::Spotify);
+            if segments.len() == 2 && !segments[1].is_empty() {
+                return match segments[0] {
+                    "playlist" | "album" => Some(MediaUrlKind::Playlist(PlaylistKind::Spotify)),
+                    "track" => Some(MediaUrlKind::Track(TrackUrlKind::Spotify)),
+                    _ => None,
+                };
             }
             None
         }
@@ -521,14 +538,57 @@ pub fn detect_playlist_kind(input: &str) -> Option<PlaylistKind> {
             let has_list_param = parsed
                 .query_pairs()
                 .any(|(k, v)| k == "list" && !v.trim().is_empty());
-            has_list_param.then_some(PlaylistKind::YouTube)
+            if has_list_param {
+                return Some(MediaUrlKind::Playlist(PlaylistKind::YouTube));
+            }
+
+            let segments: Vec<&str> = parsed
+                .path_segments()
+                .map(|segs| segs.filter(|s| !s.is_empty()).collect())
+                .unwrap_or_default();
+            let is_watch = (segments.is_empty() || segments[0] == "watch")
+                && parsed
+                    .query_pairs()
+                    .any(|(k, v)| k == "v" && !v.trim().is_empty());
+            let is_short_or_live = segments.len() >= 2
+                && matches!(segments[0], "shorts" | "live" | "embed")
+                && !segments[1].trim().is_empty();
+
+            (is_watch || is_short_or_live).then_some(MediaUrlKind::Track(TrackUrlKind::YouTube))
         }
-        "youtu.be" => parsed
-            .query_pairs()
-            .any(|(k, v)| k == "list" && !v.trim().is_empty())
-            .then_some(PlaylistKind::YouTube),
+        "youtu.be" => {
+            let has_list_param = parsed
+                .query_pairs()
+                .any(|(k, v)| k == "list" && !v.trim().is_empty());
+            if has_list_param {
+                return Some(MediaUrlKind::Playlist(PlaylistKind::YouTube));
+            }
+            let has_video_id = parsed
+                .path_segments()
+                .and_then(|mut segs| segs.find(|s| !s.trim().is_empty()))
+                .is_some();
+            has_video_id.then_some(MediaUrlKind::Track(TrackUrlKind::YouTube))
+        }
         _ => None,
     }
+}
+
+pub fn detect_playlist_kind(input: &str) -> Option<PlaylistKind> {
+    match classify_media_url(input) {
+        Some(MediaUrlKind::Playlist(kind)) => Some(kind),
+        _ => None,
+    }
+}
+
+pub fn detect_track_kind(input: &str) -> Option<TrackUrlKind> {
+    match classify_media_url(input) {
+        Some(MediaUrlKind::Track(kind)) => Some(kind),
+        _ => None,
+    }
+}
+
+pub fn is_supported_media_url(input: &str) -> bool {
+    classify_media_url(input).is_some()
 }
 
 pub fn fetch_playlist(url: &str) -> Result<PlaylistImport, String> {
@@ -978,5 +1038,63 @@ mod tests {
             None
         );
         assert_eq!(detect_playlist_kind("paheli advait"), None);
+    }
+
+    #[test]
+    fn test_detect_track_kind_youtube_ytmusic_and_spotify() {
+        assert_eq!(
+            detect_track_kind("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            Some(TrackUrlKind::YouTube)
+        );
+        assert_eq!(
+            detect_track_kind("https://music.youtube.com/watch?v=dQw4w9WgXcQ"),
+            Some(TrackUrlKind::YouTube)
+        );
+        assert_eq!(
+            detect_track_kind("https://youtu.be/dQw4w9WgXcQ?si=123"),
+            Some(TrackUrlKind::YouTube)
+        );
+        assert_eq!(
+            detect_track_kind("https://www.youtube.com/shorts/shortId123"),
+            Some(TrackUrlKind::YouTube)
+        );
+        assert_eq!(
+            detect_track_kind("music.youtube.com/watch?v=dQw4w9WgXcQ"),
+            Some(TrackUrlKind::YouTube)
+        );
+
+        assert_eq!(
+            detect_track_kind("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=abc"),
+            Some(TrackUrlKind::Spotify)
+        );
+        assert_eq!(
+            detect_track_kind("https://open.spotify.com/intl-en/track/4cOdK2wGLETKBW3PvgPWqT"),
+            Some(TrackUrlKind::Spotify)
+        );
+        assert_eq!(
+            detect_track_kind("spotify:track:4cOdK2wGLETKBW3PvgPWqT"),
+            Some(TrackUrlKind::Spotify)
+        );
+
+        // Playlists and raw queries must not classify as single tracks
+        assert_eq!(
+            detect_track_kind("https://www.youtube.com/watch?v=abc123&list=PL12345"),
+            None
+        );
+        assert_eq!(
+            detect_track_kind("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"),
+            None
+        );
+        assert_eq!(
+            detect_track_kind("https://open.spotify.com/collection/tracks"),
+            None
+        );
+        assert_eq!(detect_track_kind("paheli advait"), None);
+
+        assert!(is_supported_media_url("https://youtu.be/dQw4w9WgXcQ"));
+        assert!(is_supported_media_url(
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        ));
+        assert!(!is_supported_media_url("paheli advait"));
     }
 }

@@ -1,6 +1,9 @@
 use super::cache::sha256_hex;
 use super::types::NormalizedImageFormat;
-use image::{DynamicImage, GenericImageView, imageops};
+use crate::artwork::cache::thumbnail_fallback;
+use crate::artwork::decode::{MIN_ARTWORK_SIDE, is_gray_placeholder};
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, GenericImageView, ImageFormat, imageops};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,6 +13,7 @@ pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024; // 8 MB limit
 pub const MAX_DIMENSION: u32 = 4096;
 pub const MIN_DIMENSION: u32 = 10;
 pub const TARGET_MAX_SIDE: u32 = 1024;
+pub const JPEG_QUALITY: u8 = 92;
 pub const NORMALIZED_IMAGE_FORMAT: NormalizedImageFormat = NormalizedImageFormat::Jpeg;
 
 /// Result of downloading, normalizing, and storing artwork locally.
@@ -25,9 +29,9 @@ pub struct DownloadedArtwork {
 /// Normalizes image according to specifications:
 ///
 /// - Rejects malformed / out-of-bound dimensions
-/// - Resizes to fit within 1024x1024 preserving original aspect ratio
-/// - Converts to RGB
-/// - Encodes as JPEG
+/// - Center-crops to 1:1 square (matching Discord's square activity artwork card)
+/// - Downscales with Lanczos3 if larger than `target_side`
+/// - Converts to RGB and encodes as high-quality JPEG
 /// - Computes SHA-256 hash of normalized bytes
 pub fn normalize_image(img: DynamicImage) -> Result<(Vec<u8>, String), String> {
     normalize_image_with_side(img, TARGET_MAX_SIDE)
@@ -57,24 +61,32 @@ pub fn normalize_image_with_format(
         ));
     }
 
-    // Resize to fit within target_side x target_side while preserving aspect ratio (do not stretch)
-    let resized = if w > target_side || h > target_side {
-        img.resize(target_side, target_side, imageops::FilterType::Triangle)
+    // Center-crop to 1:1 square so Discord's square activity card does not downscale by width
+    // and upscale the shorter axis back up.
+    let side = w.min(h);
+    let square = if w > h {
+        let left = (w - h) / 2;
+        img.crop_imm(left, 0, side, side)
+    } else if h > w {
+        let top = (h - w) / 2;
+        img.crop_imm(0, top, side, side)
     } else {
         img
     };
 
-    // Convert to RGB
+    let resized = if side > target_side {
+        square.resize_exact(target_side, target_side, imageops::FilterType::Lanczos3)
+    } else {
+        square
+    };
+
     let rgb = resized.to_rgb8();
 
-    // Encode to normalized format
     let format = NORMALIZED_IMAGE_FORMAT;
     let mut encoded = Vec::new();
-    image::DynamicImage::ImageRgb8(rgb)
-        .write_to(
-            &mut std::io::Cursor::new(&mut encoded),
-            format.to_image_format(),
-        )
+    let mut encoder = JpegEncoder::new_with_quality(&mut encoded, JPEG_QUALITY);
+    encoder
+        .encode_image(&rgb)
         .map_err(|e| format!("Failed to encode artwork to JPEG: {e}"))?;
 
     let hash = sha256_hex(&encoded);
@@ -106,27 +118,13 @@ impl ArtworkDownloader {
         self.download_and_normalize_with_limits(url, images_dir, MAX_IMAGE_BYTES, TARGET_MAX_SIDE)
     }
 
-    /// Download artwork with configurable download size ceiling and image size.
-    pub fn download_and_normalize_with_limits(
-        &self,
-        url: &str,
-        images_dir: &Path,
-        max_download_bytes: usize,
-        target_side: u32,
-    ) -> Result<DownloadedArtwork, String> {
-        // Accept HTTPS artwork URLs only
-        if !url.starts_with("https://") {
-            return Err("Artwork URL must use the HTTPS scheme".to_string());
-        }
-
-        // Send GET request using pooled client
+    fn fetch_raw_image(&self, url: &str, max_download_bytes: usize) -> Result<Vec<u8>, String> {
         let response = self
             .client
             .get(url)
             .send()
             .map_err(|e| format!("HTTP request failed: {e}"))?;
 
-        // Check HTTP status code
         if !response.status().is_success() {
             return Err(format!(
                 "HTTP request failed with status: {}",
@@ -134,7 +132,6 @@ impl ArtworkDownloader {
             ));
         }
 
-        // Check Content-Type header if present
         if let Some(content_type) = response.headers().get(reqwest::header::CONTENT_TYPE) {
             let ct = content_type.to_str().unwrap_or_default().to_lowercase();
             if !ct.starts_with("image/")
@@ -145,7 +142,6 @@ impl ArtworkDownloader {
             }
         }
 
-        // Stream chunks with size limit
         let initial_cap = response
             .content_length()
             .map(|len| (len as usize).min(max_download_bytes))
@@ -169,18 +165,78 @@ impl ArtworkDownloader {
             raw_bytes.extend_from_slice(&buffer[..n]);
         }
 
-        // Decode using image crate
-        let img_reader = image::ImageReader::new(std::io::Cursor::new(&raw_bytes))
+        Ok(raw_bytes)
+    }
+
+    fn decode_validated_image(
+        raw_bytes: &[u8],
+    ) -> Result<(DynamicImage, Option<NormalizedImageFormat>), String> {
+        let img_reader = image::ImageReader::new(std::io::Cursor::new(raw_bytes))
             .with_guessed_format()
             .map_err(|e| format!("Failed to guess artwork format: {e}"))?;
-
+        let guessed_format = img_reader.format();
         let decoded = img_reader
             .decode()
             .map_err(|e| format!("Failed to decode artwork image: {e}"))?;
 
-        // Normalize (RGB, resize <= target_side maintaining aspect ratio, encode, SHA-256)
-        let (normalized_bytes, content_hash, format) =
-            normalize_image_with_format(decoded, target_side)?;
+        let (w, h) = decoded.dimensions();
+        if w < MIN_ARTWORK_SIDE || h < MIN_ARTWORK_SIDE {
+            return Err(format!("Artwork too small ({w}x{h}), likely a placeholder"));
+        }
+        if is_gray_placeholder(&decoded) {
+            return Err("Detected placeholder thumbnail".to_string());
+        }
+
+        let passthrough_format = match guessed_format {
+            Some(ImageFormat::Jpeg) => Some(NormalizedImageFormat::Jpeg),
+            Some(ImageFormat::Png) => Some(NormalizedImageFormat::Png),
+            _ => None,
+        };
+
+        Ok((decoded, passthrough_format))
+    }
+
+    /// Download artwork with configurable download size ceiling and image size.
+    pub fn download_and_normalize_with_limits(
+        &self,
+        url: &str,
+        images_dir: &Path,
+        max_download_bytes: usize,
+        target_side: u32,
+    ) -> Result<DownloadedArtwork, String> {
+        if !url.starts_with("https://") {
+            return Err("Artwork URL must use the HTTPS scheme".to_string());
+        }
+
+        let primary_res = self
+            .fetch_raw_image(url, max_download_bytes)
+            .and_then(|bytes| Self::decode_validated_image(&bytes).map(|decoded| (bytes, decoded)));
+
+        let (raw_bytes, (decoded, passthrough_format)) = match primary_res {
+            Ok(ok) => ok,
+            Err(primary_err) => {
+                if let Some(fallback_url) = thumbnail_fallback(url) {
+                    let fb_bytes = self.fetch_raw_image(&fallback_url, max_download_bytes)?;
+                    let fb_decoded = Self::decode_validated_image(&fb_bytes)?;
+                    (fb_bytes, fb_decoded)
+                } else {
+                    return Err(primary_err);
+                }
+            }
+        };
+
+        let (w, h) = decoded.dimensions();
+        let (normalized_bytes, content_hash, format) = if w == h
+            && w <= target_side
+            && w <= MAX_DIMENSION
+            && let Some(orig_fmt) = passthrough_format
+        {
+            // Keep crisp already-square JPEG/PNG bytes verbatim without recompression loss.
+            let hash = sha256_hex(&raw_bytes);
+            (raw_bytes, hash, orig_fmt)
+        } else {
+            normalize_image_with_format(decoded, target_side)?
+        };
 
         // Write to unique temporary file, then rename to hash-based filename
         fs::create_dir_all(images_dir)
@@ -249,22 +305,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalize_image_preserves_aspect_ratio_and_resizes() {
-        // Create 2000x1000 image
-        // 2:1 aspect ratio
+    fn normalize_image_center_crops_to_square_and_resizes() {
+        // Landscape 2000x1000 should center-crop to 1000x1000 (fits within 1024)
         let img = image::RgbaImage::new(2000, 1000);
         let dyn_img = DynamicImage::ImageRgba8(img);
 
         let (bytes, hash) = normalize_image(dyn_img).expect("normalization should succeed");
         assert!(!bytes.is_empty());
-        assert_eq!(hash.len(), 64); // SHA-256 hex string length
+        assert_eq!(hash.len(), 64);
 
-        // Decode back and check dimensions
         let decoded = image::load_from_memory(&bytes).expect("should decode back");
-        let (w, h) = decoded.dimensions();
-        assert!(w <= 1024 && h <= 1024);
-        assert_eq!(w, 1024);
-        assert_eq!(h, 512); // Exactly 2:1 aspect ratio preserved!
+        assert_eq!(decoded.dimensions(), (1000, 1000));
+
+        // YouTube 1280x720 should center-crop to 720x720 without upscaling
+        let yt_img = DynamicImage::ImageRgba8(image::RgbaImage::new(1280, 720));
+        let (yt_bytes, _) = normalize_image(yt_img).expect("yt normalization should succeed");
+        let yt_decoded = image::load_from_memory(&yt_bytes).expect("decode yt");
+        assert_eq!(yt_decoded.dimensions(), (720, 720));
+
+        // Portrait 1000x2000 should center-crop to 1000x1000
+        let portrait = DynamicImage::ImageRgba8(image::RgbaImage::new(1000, 2000));
+        let (p_bytes, _) = normalize_image(portrait).expect("portrait normalization");
+        let p_decoded = image::load_from_memory(&p_bytes).expect("decode portrait");
+        assert_eq!(p_decoded.dimensions(), (1000, 1000));
     }
 
     #[test]
@@ -274,9 +337,30 @@ mod tests {
 
         let (bytes, _hash) = normalize_image_with_side(dyn_img, 512).expect("normalization");
         let decoded = image::load_from_memory(&bytes).expect("decode");
-        let (w, h) = decoded.dimensions();
-        assert_eq!(w, 512);
-        assert_eq!(h, 256);
+        assert_eq!(decoded.dimensions(), (512, 512));
+    }
+
+    #[test]
+    fn test_decode_validated_image_rejects_small_and_gray_placeholders() {
+        let mut small_buf = Vec::new();
+        DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            120,
+            90,
+            image::Rgb([200, 30, 30]),
+        ))
+        .write_to(&mut std::io::Cursor::new(&mut small_buf), ImageFormat::Jpeg)
+        .unwrap();
+        assert!(ArtworkDownloader::decode_validated_image(&small_buf).is_err());
+
+        let mut gray_buf = Vec::new();
+        DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            320,
+            320,
+            image::Rgb([128, 128, 128]),
+        ))
+        .write_to(&mut std::io::Cursor::new(&mut gray_buf), ImageFormat::Png)
+        .unwrap();
+        assert!(ArtworkDownloader::decode_validated_image(&gray_buf).is_err());
     }
 
     #[test]

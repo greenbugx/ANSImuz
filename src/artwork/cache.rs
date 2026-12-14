@@ -202,9 +202,10 @@ pub fn load_image(url: &str) -> Result<DynamicImage, String> {
     Ok(image)
 }
 
-fn thumbnail_fallback(url: &str) -> Option<String> {
-    (url.contains("img.youtube.com") && url.contains("maxresdefault"))
-        .then(|| url.replace("maxresdefault", "hqdefault"))
+pub fn thumbnail_fallback(url: &str) -> Option<String> {
+    ((url.contains("img.youtube.com") || url.contains("i.ytimg.com"))
+        && url.contains("maxresdefault"))
+    .then(|| url.replace("maxresdefault", "hqdefault"))
 }
 
 pub fn request_art(url: &str, side: u32) -> Result<Arc<DynamicImage>, String> {

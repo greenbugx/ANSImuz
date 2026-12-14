@@ -13,5 +13,5 @@ pub use playback::{
     start_playback_with_direct,
 };
 pub use runner::run;
-pub use search::{handle_search_result, refetch_if_needed};
+pub use search::{handle_playlist_result, handle_search_result, refetch_if_needed};
 pub use state::{App, ListFocus, MAX_HISTORY_SIZE, Mode, PrefetchSlot, QueueEntry};

@@ -1,7 +1,7 @@
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use super::state::App;
+use super::state::{App, QueueFailureFallback};
 use crate::music::{PlaybackSource, ResolveResponse, Track};
 use crate::playback::{AudioPlayer, PlayerEvent, Repeat};
 
@@ -62,16 +62,21 @@ pub fn play_queue_item(
         (entry.track, None)
     };
 
-    if !track_to_play.has_stream_url() {
-        play_track(
+    let (resolved_direct, needs_youtube_resolve) =
+        check_youtube_stream_resolve(app, player, &track_to_play, direct_url);
+
+    if !track_to_play.has_stream_url() || needs_youtube_resolve {
+        play_track_with_direct(
             app,
             player,
             player_tx,
             resolve_tx,
             track_to_play,
             PlaybackSource::Queue { entry_id: entry.id },
+            resolved_direct,
         )
     } else {
+        let next_entry_id = app.queue.get(index + 1).map(|e| e.id);
         let Some(removed) = app.remove_queue_item(index) else {
             return false;
         };
@@ -79,6 +84,10 @@ pub fn play_queue_item(
         if final_track.spotify_id.is_none() {
             final_track.spotify_id = removed.track.spotify_id;
         }
+        app.queue_failure_fallback = Some(QueueFailureFallback {
+            pos: index,
+            next_entry_id,
+        });
         play_track_with_direct(
             app,
             player,
@@ -88,9 +97,33 @@ pub fn play_queue_item(
             PlaybackSource::Queue {
                 entry_id: removed.id,
             },
-            direct_url,
+            resolved_direct,
         )
     }
+}
+
+fn check_youtube_stream_resolve(
+    app: &App,
+    player: &AudioPlayer,
+    track: &Track,
+    direct_url: Option<String>,
+) -> (Option<String>, bool) {
+    let use_system_legacy = cfg!(feature = "legacy-ytdl")
+        && app.settings.resolver == crate::config::ResolverMode::System;
+
+    if !use_system_legacy
+        && direct_url.is_none()
+        && let Some(watch_url) = track.stream_url.as_deref()
+        && crate::ytdlp::is_youtube_watch_url(watch_url)
+        && AudioPlayer::cached_audio(watch_url).is_none()
+    {
+        if let Some(cached_stream) = crate::ytdlp::get_cached_stream(watch_url) {
+            return (Some(cached_stream.url), false);
+        }
+        return (None, !player.is_mock());
+    }
+
+    (direct_url, false)
 }
 
 pub fn refill_queue_from_repeat_all(app: &mut App) -> bool {
@@ -178,15 +211,34 @@ pub fn play_previous(
     }
 }
 
+fn next_queue_index_on_failure(app: &mut App) -> Option<usize> {
+    if app.queue.is_empty() {
+        app.queue_failure_fallback = None;
+        return None;
+    }
+
+    match app.queue_failure_fallback.take() {
+        Some(QueueFailureFallback { pos, next_entry_id }) => {
+            if let Some(id) = next_entry_id
+                && let Some(idx) = app.queue.iter().position(|e| e.id == id)
+            {
+                return Some(idx);
+            }
+            (pos < app.queue.len()).then_some(pos)
+        }
+        None => Some(0),
+    }
+}
+
 pub fn recover_queue_failure(
     app: &mut App,
     player: &mut AudioPlayer,
     player_tx: Sender<PlayerEvent>,
     resolve_tx: Sender<ResolveResponse>,
 ) -> bool {
-    // If more queued items exist, try the next one
-    if !app.queue.is_empty() {
-        return play_queue_item(app, player, player_tx, resolve_tx, 0);
+    // If a subsequent queued item exists after the failed position, try it.
+    if let Some(next_idx) = next_queue_index_on_failure(app) {
+        return play_queue_item(app, player, player_tx, resolve_tx, next_idx);
     }
 
     // If the previous track is still playing in the audio player, preserve it!
@@ -335,6 +387,7 @@ pub fn handle_playback_ended(
         app.push_history(current);
     }
     app.set_stopped();
+    app.queue_failure_fallback = None;
     app.set_status("PLAYBACK ENDED");
     clear_discord_presence(app);
     false
@@ -388,8 +441,8 @@ pub fn handle_playback_failed(
     }
     app.set_stopped();
 
-    if !app.queue.is_empty() {
-        play_queue_item(app, player, player_tx, resolve_tx, 0)
+    if let Some(next_idx) = next_queue_index_on_failure(app) {
+        play_queue_item(app, player, player_tx, resolve_tx, next_idx)
     } else {
         clear_discord_presence(app);
         false
@@ -444,25 +497,8 @@ pub fn play_track_with_direct(
         }
     }
 
-    let use_system_legacy = cfg!(feature = "legacy-ytdl")
-        && app.settings.resolver == crate::config::ResolverMode::System;
-
-    let mut resolved_direct = direct_url;
-    let needs_youtube_resolve = if !use_system_legacy
-        && resolved_direct.is_none()
-        && let Some(watch_url) = track.stream_url.as_deref()
-        && crate::ytdlp::is_youtube_watch_url(watch_url)
-        && AudioPlayer::cached_audio(watch_url).is_none()
-    {
-        if let Some(cached_stream) = crate::ytdlp::get_cached_stream(watch_url) {
-            resolved_direct = Some(cached_stream.url);
-            false
-        } else {
-            !player.is_mock()
-        }
-    } else {
-        false
-    };
+    let (resolved_direct, needs_youtube_resolve) =
+        check_youtube_stream_resolve(app, player, &track, direct_url);
 
     if !track.has_stream_url() || needs_youtube_resolve {
         app.cancel_pending_resolution();
@@ -570,10 +606,13 @@ pub fn start_playback_with_direct(
                 PlaybackSource::SearchResult { index } => {
                     app.playing = Some(index);
                     app.selected = index;
+                    app.queue_failure_fallback = None;
                 }
-                PlaybackSource::Queue { .. }
-                | PlaybackSource::History
-                | PlaybackSource::Current => {
+                PlaybackSource::History => {
+                    app.playing = None;
+                    app.queue_failure_fallback = None;
+                }
+                PlaybackSource::Queue { .. } | PlaybackSource::Current => {
                     app.playing = None;
                 }
             }
@@ -613,6 +652,12 @@ pub fn start_playback_with_direct(
                 app.push_history(old);
             }
             app.set_stopped();
+            if !matches!(
+                source,
+                PlaybackSource::Queue { .. } | PlaybackSource::Current
+            ) {
+                app.queue_failure_fallback = None;
+            }
             app.set_status(format!("PLAYER ERROR: {}", error));
             if let Some(worker) = &app.discord_worker {
                 worker.clear();
@@ -732,9 +777,12 @@ pub fn handle_resolve_response(
                 }
                 PlaybackSource::Queue { entry_id } => {
                     if let Some(pos) = app.queue.iter().position(|e| e.id == entry_id) {
+                        let next_entry_id = app.queue.get(pos + 1).map(|e| e.id);
                         let entry = app.remove_queue_item(pos).expect("valid queue item");
                         let mut track = resolved;
                         track.spotify_id = entry.track.spotify_id;
+                        app.queue_failure_fallback =
+                            Some(QueueFailureFallback { pos, next_entry_id });
                         if let Err(error) = start_playback_with_direct(
                             app,
                             player,
@@ -797,10 +845,15 @@ pub fn handle_resolve_response(
             app.cancel_pending_resolution();
 
             if let PlaybackSource::Queue { entry_id } = response.source {
-                if let Some(pos) = app.queue.iter().position(|e| e.id == entry_id) {
+                let fallback = app.queue.iter().position(|e| e.id == entry_id).map(|pos| {
+                    let next_entry_id = app.queue.get(pos + 1).map(|e| e.id);
                     app.remove_queue_item(pos);
+                    QueueFailureFallback { pos, next_entry_id }
+                });
+                if fallback.is_some() || app.queue.is_empty() {
+                    app.queue_failure_fallback = fallback;
+                    recover_queue_failure(app, player, player_tx.clone(), resolve_tx.clone());
                 }
-                recover_queue_failure(app, player, player_tx.clone(), resolve_tx.clone());
             }
 
             false
@@ -1438,5 +1491,55 @@ mod tests {
         send_err(&mut h, "No module named 'yt_dlp'");
         assert_eq!(h.app.consecutive_resolve_failures, 0);
         assert_eq!(h.app.status, "RESOLVE ERROR: No module named 'yt_dlp'");
+    }
+
+    #[test]
+    fn test_queued_youtube_resolve_keeps_entry_until_resolved() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+
+        let watch_url = "https://music.youtube.com/watch?v=queueTest123";
+        let track = Track::new("Queued YT", "Artist")
+            .with_provider("youtube")
+            .with_stream_url(watch_url)
+            .with_duration_ms(190_000);
+        app.enqueue(track.clone());
+        let entry_id = app.queue[0].id;
+
+        // Simulate async resolution waiting on Queue item
+        app.resolve_generation += 1;
+        let generation = app.resolve_generation;
+        app.set_resolving(track.clone(), PlaybackSource::Queue { entry_id });
+        app.pending_queue_entry_id = Some(entry_id);
+
+        assert_eq!(app.queue.len(), 1);
+        let started = handle_resolve_response(
+            &mut app,
+            &mut player,
+            &player_tx,
+            &resolve_tx,
+            ResolveResponse {
+                generation,
+                source: PlaybackSource::Queue { entry_id },
+                spotify_id: None,
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                result: Ok(track.clone()),
+                direct: None,
+            },
+        );
+
+        assert!(started);
+        assert!(app.queue.is_empty());
+        assert!(matches!(
+            app.playback_state,
+            crate::app::state::PlaybackState::Playing { .. }
+        ));
+        assert_eq!(
+            app.current_track().map(|t| t.title.as_str()),
+            Some("Queued YT")
+        );
     }
 }

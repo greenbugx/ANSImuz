@@ -95,7 +95,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     CommandInfo {
         id: Action::FocusSearch,
         name: "Search Songs",
-        description: "Focus search bar to find new tracks",
+        description: "Focus search bar for songs or track/playlist URLs",
         shortcut: "/",
         category: "Navigation",
     },

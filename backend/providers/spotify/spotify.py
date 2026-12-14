@@ -4,11 +4,13 @@ import threading
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
+from urllib.parse import urlparse
 from spotify_scraper import SpotifyClient
 from ytmusicapi import YTMusic
 
-from exceptions import TrackNotFoundError, classify_error
+from exceptions import AuthenticationError, TrackNotFoundError, classify_error
 SPOTIFY_LIMIT = 10
+SPOTIFY_PLAYLIST_MAX_TRACKS = 500
 YTMUSIC_LIMIT = 10
 MIN_MATCH_SCORE = 0.68 # higher the better, but may reduce matches
 
@@ -103,6 +105,40 @@ def _youtube_duration_seconds(song: dict[str, Any]) -> float | None:
             return None
     return None
 
+def _track_to_dict(
+    item: Any,
+    *,
+    album_override: str | None = None,
+    artwork_override: str | None = None,
+) -> dict[str, Any]:
+    artists = _get_artists(item)
+    track_id = _field(item, "id", "") or ""
+    track_url = _field(item, "url", "") or (
+        f"https://open.spotify.com/track/{track_id}" if track_id else ""
+    )
+    duration_ms = _field(item, "duration_ms", 0) or 0
+    artwork = _get_artwork(item) or artwork_override or None
+    album = _get_album_name(item) or album_override or None
+
+    return {
+        "provider": "spotify",
+        "track_id": track_id or None,
+        "title": _field(item, "name", "") or "",
+        "artist": ", ".join(artists) or "Unknown Artist",
+        "artists": artists,
+        "album": album,
+        "duration_ms": duration_ms if duration_ms > 0 else None,
+        "duration_seconds": _spotify_duration_seconds(item),
+        "spotify_id": track_id or None,
+        "spotify_url": track_url,
+        "stream_url": None,
+        "youtube_id": "",
+        "art_url": artwork,
+        "source": "spotify",
+        "resolved": False,
+    }
+
+
 def search(query: str) -> list[dict[str, Any]]:
     """Search Spotify and return metadata without performing YouTube lookup."""
     if not query or not query.strip():
@@ -118,36 +154,134 @@ def search(query: str) -> list[dict[str, Any]]:
     except Exception as exc:
         raise classify_error("Spotify search failed", exc) from exc
 
-    tracks = []
-    for item in list(response.tracks or ())[:SPOTIFY_LIMIT]:
-        artists = _get_artists(item)
-        track_id = _field(item, "id", "") or ""
-        track_url = _field(item, "url", "") or (
-            f"https://open.spotify.com/track/{track_id}" if track_id else ""
+    return [_track_to_dict(item) for item in list(response.tracks or ())[:SPOTIFY_LIMIT]]
+
+
+def _parse_spotify_entity(url: str) -> tuple[str, str]:
+    """Parses a Spotify track, playlist, or album URL/URI into (entity_type, entity_id)."""
+    raw = (url or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        raise ValueError("Unsupported Spotify URL")
+
+    if raw.startswith("spotify:"):
+        parts = raw.split(":")
+        if len(parts) == 3 and parts[1] in ("track", "playlist", "album") and parts[2]:
+            return parts[1], parts[2]
+        raise ValueError(f"Unsupported Spotify URI: {raw}")
+
+    candidate = raw if "://" in raw else f"https://{raw}"
+    parsed = urlparse(candidate)
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if parsed.scheme.lower() not in ("http", "https") or host not in ("open.spotify.com", "play.spotify.com"):
+        raise ValueError(f"Unsupported Spotify URL: {raw}")
+
+    segments = [seg for seg in parsed.path.split("/") if seg]
+    if segments and segments[0] == "embed":
+        segments = segments[1:]
+    if segments and segments[0].startswith("intl-"):
+        segments = segments[1:]
+
+    if segments and segments[0] == "collection":
+        raise AuthenticationError(
+            "Personal Spotify library links require login, share a public playlist or album link instead."
         )
-        duration_ms = _field(item, "duration_ms", 0) or 0
-        artwork = _get_artwork(item) or None
-        album = _get_album_name(item) or None
 
-        tracks.append({
-            "provider": "spotify",
-            "track_id": track_id or None,
-            "title": _field(item, "name", "") or "",
-            "artist": ", ".join(artists) or "Unknown Artist",
-            "artists": artists,
-            "album": album,
-            "duration_ms": duration_ms,
-            "duration_seconds": _spotify_duration_seconds(item),
-            "spotify_id": track_id,
-            "spotify_url": track_url,
-            "stream_url": None,
-            "youtube_id": "",
-            "art_url": artwork,
-            "source": "spotify",
-            "resolved": False,
-        })
+    # Support legacy open.spotify.com/user/<user>/playlist/<id> share URLs
+    if len(segments) == 4 and segments[0] == "user" and segments[2] == "playlist" and segments[3]:
+        return "playlist", segments[3]
+    if len(segments) == 2 and segments[0] in ("track", "playlist", "album") and segments[1]:
+        return segments[0], segments[1]
 
-    return tracks
+    raise ValueError(f"Unsupported Spotify URL path: {raw}")
+
+
+def normalize_collection_url(url: str) -> tuple[str, str]:
+    """Classifies and normalizes a Spotify playlist or album URL/URI."""
+    entity_type, entity_id = _parse_spotify_entity(url)
+    if entity_type not in ("playlist", "album"):
+        raise ValueError(f"Unsupported Spotify playlist or album URL: {url}")
+    return entity_type, f"https://open.spotify.com/{entity_type}/{entity_id}"
+
+
+def normalize_track_url(url: str) -> str:
+    """Validates and normalizes a Spotify single-track URL or URI."""
+    entity_type, entity_id = _parse_spotify_entity(url)
+    if entity_type != "track":
+        raise ValueError(f"Unsupported Spotify track URL: {url}")
+    return f"https://open.spotify.com/track/{entity_id}"
+
+
+def extract_track(url: str) -> dict[str, Any]:
+    """Fetches metadata for a single Spotify track URL/URI."""
+    canonical_url = normalize_track_url(url)
+
+    try:
+        with SpotifyClient() as spotify:
+            item = spotify.get_track(canonical_url)
+    except Exception as exc:
+        raise classify_error("Spotify track fetch failed", exc) from exc
+
+    title = str(_field(item, "name", "") or "").strip() if item else ""
+    track_id = str(_field(item, "id", "") or "").strip() if item else ""
+    if not title or not track_id:
+        raise TrackNotFoundError("Spotify track not found or unavailable.")
+
+    return _track_to_dict(item)
+
+
+def extract_playlist(
+    url: str,
+    *,
+    max_tracks: int = SPOTIFY_PLAYLIST_MAX_TRACKS,
+) -> dict[str, Any]:
+    """Fetches tracks from a public Spotify playlist or album without resolving audio yet."""
+    kind, canonical_url = normalize_collection_url(url)
+
+    try:
+        with SpotifyClient() as spotify:
+            if kind == "playlist":
+                entity = spotify.get_playlist(canonical_url, max_tracks=max_tracks)
+                raw_items = [
+                    _field(entry, "track", entry)
+                    for entry in list(_field(entity, "tracks", ()) or ())[:max_tracks]
+                ]
+                album_override = None
+            else:
+                entity = spotify.get_album(canonical_url)
+                raw_items = list(_field(entity, "tracks", ()) or ())[:max_tracks]
+                album_override = _field(entity, "name", None) or None
+    except Exception as exc:
+        raise classify_error("Spotify playlist fetch failed", exc) from exc
+
+    entity_title = str(_field(entity, "name", "") or "").strip() or (
+        "Spotify Album" if kind == "album" else "Spotify Playlist"
+    )
+    fallback_artwork = _get_artwork(entity) or None
+
+    tracks = []
+    for item in raw_items:
+        if not item:
+            continue
+        title = str(_field(item, "name", "") or "").strip()
+        track_id = str(_field(item, "id", "") or "").strip()
+        if not title or not track_id:
+            continue
+        tracks.append(
+            _track_to_dict(
+                item,
+                album_override=album_override,
+                artwork_override=fallback_artwork,
+            )
+        )
+
+    if not tracks:
+        raise TrackNotFoundError("Spotify playlist contains no playable tracks.")
+
+    return {
+        "provider": "spotify",
+        "title": entity_title,
+        "tracks": tracks,
+    }
 
 def _build_search_queries(title: str, artists: list[str], album: str) -> list[str]:
     primary_artist = artists[0] if artists else ""

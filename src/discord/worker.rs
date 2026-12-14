@@ -13,6 +13,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const INITIAL_RECONNECT_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_RECONNECT_INTERVAL: Duration = Duration::from_secs(60);
+// Wait briefly for initial artwork upload before publishing the fallback asset so Discord
+// receives one clean activity payload with album art on cold start instead of flickering
+// or getting throttled on back-to-back updates.
+const ARTWORK_GRACE_PERIOD: Duration = Duration::from_secs(4);
 
 pub(crate) fn log_discord(msg: &str) {
     let log_dir = crate::config::cache_base_dir();
@@ -171,6 +175,7 @@ fn run_worker_loop(
     let mut current_playback: Option<PlaybackInfo> = None;
     let mut current_generation: u64 = 0;
     let mut last_sync: Option<(Instant, Duration)> = None;
+    let mut artwork_pending_until: Option<Instant> = None;
 
     // Dedicated artwork worker keeping network operations off the playback path
     let mut artwork_worker = if config.artwork_enabled {
@@ -204,7 +209,7 @@ fn run_worker_loop(
     };
 
     loop {
-        let timeout = if !connected {
+        let mut timeout = if !connected {
             if let Some(next_at) = next_reconnect_at {
                 let now = Instant::now();
                 if now >= next_at {
@@ -219,6 +224,16 @@ fn run_worker_loop(
             Duration::from_secs(10)
         };
 
+        if connected
+            && last_sync.is_none()
+            && let Some(deadline) = artwork_pending_until
+            && current_playback
+                .as_ref()
+                .is_some_and(|p| p.position.is_some())
+        {
+            timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
+        }
+
         match receiver.recv_timeout(timeout) {
             Ok(cmd) => match cmd {
                 DiscordCommand::TrackChanged { playback, artwork } => {
@@ -232,13 +247,21 @@ fn run_worker_loop(
                     ));
 
                     // Request artwork resolution in parallel without blocking if enabled
-                    if config.artwork_enabled
+                    let requested_artwork = if config.artwork_enabled
                         && let Some(req) = artwork
                         && !req.source_url.trim().is_empty()
                         && let Some(ref aw) = artwork_worker
                     {
                         aw.resolve(generation, req);
-                    }
+                        true
+                    } else {
+                        false
+                    };
+                    artwork_pending_until = if requested_artwork && playback.position.is_none() {
+                        Some(Instant::now() + ARTWORK_GRACE_PERIOD)
+                    } else {
+                        None
+                    };
 
                     // Only publish activity immediately if playback position is already established
                     // (e.g. playback was already running or restored at a specific position).
@@ -281,37 +304,18 @@ fn run_worker_loop(
                         continue;
                     }
 
-                    match result {
-                        Ok(art_res) => {
-                            log_discord(&format!(
-                                "[Discord RPC] Artwork resolved for gen {generation}: {}",
-                                art_res.hosted_url
-                            ));
-                            if let Some(info) = &mut current_playback {
-                                // Update the activity's large_image with the hosted URL
-                                info.large_image = Some(art_res.hosted_url);
-                                // Only publish if track is already playing (has position).
-                                // If still buffering/loading, it will be published when the first position event arrives.
-                                if info.position.is_some() {
-                                    apply_playback(
-                                        &mut client,
-                                        &mut connected,
-                                        &connected_flag,
-                                        &mut next_reconnect_at,
-                                        &mut current_backoff,
-                                        info,
-                                    );
-                                    last_sync =
-                                        Some((Instant::now(), info.position.unwrap_or_default()));
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            log_discord(&format!(
-                                "[Discord RPC] Artwork resolution failed for gen {generation}: {e}; keeping default asset"
-                            ));
-                        }
-                    }
+                    handle_artwork_resolved(
+                        &mut client,
+                        &mut connected,
+                        &connected_flag,
+                        &mut next_reconnect_at,
+                        &mut current_backoff,
+                        &mut current_playback,
+                        &mut last_sync,
+                        &mut artwork_pending_until,
+                        generation,
+                        result,
+                    );
                 }
                 DiscordCommand::PositionChanged {
                     position: pos,
@@ -325,11 +329,13 @@ fn run_worker_loop(
                         &mut current_backoff,
                         &mut current_playback,
                         &mut last_sync,
+                        &mut artwork_pending_until,
                         pos,
                         maybe_dur,
                     );
                 }
                 DiscordCommand::Paused => {
+                    artwork_pending_until = None;
                     if let Some(info) = &mut current_playback
                         && !info.is_paused
                     {
@@ -346,6 +352,7 @@ fn run_worker_loop(
                     }
                 }
                 DiscordCommand::Resumed(pos) => {
+                    artwork_pending_until = None;
                     if let Some(info) = &mut current_playback {
                         info.is_paused = false;
                         if pos > Duration::ZERO {
@@ -366,6 +373,7 @@ fn run_worker_loop(
                     current_generation += 1;
                     current_playback = None;
                     last_sync = None;
+                    artwork_pending_until = None;
                     if connected && client.clear_activity().is_err() {
                         mark_disconnected(
                             &mut client,
@@ -398,6 +406,25 @@ fn run_worker_loop(
                         &mut current_backoff,
                         current_playback.as_ref(),
                     );
+                } else if let Some(deadline) = artwork_pending_until
+                    && Instant::now() >= deadline
+                {
+                    artwork_pending_until = None;
+                    if last_sync.is_none()
+                        && let Some(info) = &current_playback
+                        && info.position.is_some()
+                        && !info.is_paused
+                    {
+                        apply_playback(
+                            &mut client,
+                            &mut connected,
+                            &connected_flag,
+                            &mut next_reconnect_at,
+                            &mut current_backoff,
+                            info,
+                        );
+                        last_sync = Some((Instant::now(), info.position.unwrap_or_default()));
+                    }
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -416,6 +443,66 @@ fn run_worker_loop(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn handle_artwork_resolved(
+    client: &mut DiscordClient,
+    connected: &mut bool,
+    connected_flag: &Arc<AtomicBool>,
+    next_reconnect_at: &mut Option<Instant>,
+    current_backoff: &mut Duration,
+    current_playback: &mut Option<PlaybackInfo>,
+    last_sync: &mut Option<(Instant, Duration)>,
+    artwork_pending_until: &mut Option<Instant>,
+    generation: u64,
+    result: Result<ArtworkResult, ArtworkError>,
+) {
+    *artwork_pending_until = None;
+    match result {
+        Ok(art_res) => {
+            log_discord(&format!(
+                "[Discord RPC] Artwork resolved for gen {generation}: {}",
+                art_res.hosted_url
+            ));
+            if let Some(info) = current_playback {
+                info.large_image = Some(art_res.hosted_url);
+                // Publish immediately if playback has already started (has position)
+                // otherwise it will publish with artwork on the first position tick.
+                if info.position.is_some() {
+                    apply_playback(
+                        client,
+                        connected,
+                        connected_flag,
+                        next_reconnect_at,
+                        current_backoff,
+                        info,
+                    );
+                    *last_sync = Some((Instant::now(), info.position.unwrap_or_default()));
+                }
+            }
+        }
+        Err(e) => {
+            log_discord(&format!(
+                "[Discord RPC] Artwork resolution failed for gen {generation}: {e}; keeping default asset"
+            ));
+            if last_sync.is_none()
+                && let Some(info) = current_playback
+                && info.position.is_some()
+                && !info.is_paused
+            {
+                apply_playback(
+                    client,
+                    connected,
+                    connected_flag,
+                    next_reconnect_at,
+                    current_backoff,
+                    info,
+                );
+                *last_sync = Some((Instant::now(), info.position.unwrap_or_default()));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_position_changed(
     client: &mut DiscordClient,
     connected: &mut bool,
@@ -424,6 +511,7 @@ fn handle_position_changed(
     current_backoff: &mut Duration,
     current_playback: &mut Option<PlaybackInfo>,
     last_sync: &mut Option<(Instant, Duration)>,
+    artwork_pending_until: &mut Option<Instant>,
     pos: Duration,
     maybe_dur: Option<Duration>,
 ) {
@@ -458,8 +546,19 @@ fn handle_position_changed(
             }
         }
 
+        // Wait for pending artwork resolution within the grace window before the very first
+        // activity publish so Discord gets the album art in one clean payload.
+        if last_sync.is_none()
+            && let Some(deadline) = *artwork_pending_until
+        {
+            if Instant::now() < deadline {
+                return;
+            }
+            *artwork_pending_until = None;
+        }
+
         // Check whether Discord presence needs to be updated or resynced:
-        // 1) First position event after track changed (playback has actually begun!)
+        // 1) First position event after track changed or after grace window elapsed
         // 2) Duration was newly discovered from player
         // 3) Significant drift between Discord's client-side interpolated position and actual audio (> 2s)
         let needs_sync = if was_unstarted || duration_updated {
@@ -781,6 +880,7 @@ mod tests {
         let mut next_at = Some(Instant::now() + Duration::from_secs(30));
         let mut backoff = Duration::from_secs(10);
         let mut last_sync = Some((Instant::now(), Duration::from_secs(10)));
+        let mut artwork_pending_until = None;
         handle_position_changed(
             &mut client,
             &mut connected,
@@ -789,6 +889,7 @@ mod tests {
             &mut backoff,
             &mut current_playback,
             &mut last_sync,
+            &mut artwork_pending_until,
             Duration::from_secs(11),
             Some(Duration::from_secs(200)),
         );
@@ -810,6 +911,7 @@ mod tests {
             &mut backoff,
             &mut current_playback,
             &mut last_sync,
+            &mut artwork_pending_until,
             Duration::from_secs(12),
             Some(Duration::from_secs(200)),
         );
@@ -836,6 +938,7 @@ mod tests {
         assert!(track.position.is_none());
         let mut current_playback = Some(track);
         let mut last_sync = None;
+        let mut artwork_pending_until = None;
 
         // Position event arrives when player actually starts (e.g. at 0.05s)
         handle_position_changed(
@@ -846,6 +949,7 @@ mod tests {
             &mut backoff,
             &mut current_playback,
             &mut last_sync,
+            &mut artwork_pending_until,
             Duration::from_millis(50),
             Some(Duration::from_secs(200)),
         );
@@ -855,6 +959,91 @@ mod tests {
             current_playback.as_ref().unwrap().position,
             Some(Duration::from_millis(50))
         );
+        assert!(last_sync.is_some());
+    }
+
+    #[test]
+    fn test_pending_artwork_defers_initial_publish_and_publishes_once_resolved() {
+        let mut client = DiscordClient::new("dummy");
+        let mut connected = false;
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut next_at = None;
+        let mut backoff = Duration::from_secs(10);
+        let mut current_playback = Some(PlaybackInfo::new("Song", "Artist"));
+        let mut last_sync = None;
+        let mut artwork_pending_until = Some(Instant::now() + Duration::from_secs(4));
+
+        // First position event arrives while artwork is still resolving: hold initial publish
+        handle_position_changed(
+            &mut client,
+            &mut connected,
+            &flag,
+            &mut next_at,
+            &mut backoff,
+            &mut current_playback,
+            &mut last_sync,
+            &mut artwork_pending_until,
+            Duration::from_millis(250),
+            Some(Duration::from_secs(200)),
+        );
+        assert_eq!(
+            current_playback.as_ref().unwrap().position,
+            Some(Duration::from_millis(250))
+        );
+        assert!(last_sync.is_none());
+        assert!(artwork_pending_until.is_some());
+
+        // Artwork finishes resolving: attaches hosted URL and publishes once with live position
+        handle_artwork_resolved(
+            &mut client,
+            &mut connected,
+            &flag,
+            &mut next_at,
+            &mut backoff,
+            &mut current_playback,
+            &mut last_sync,
+            &mut artwork_pending_until,
+            1,
+            Ok(ArtworkResult {
+                source_url: "https://i.scdn.co/image/abc".into(),
+                hosted_url: "https://imgdb.io/i/abc.jpg".into(),
+                local_path: std::path::PathBuf::from("abc.jpg"),
+                content_hash: "hash".into(),
+            }),
+        );
+        assert!(artwork_pending_until.is_none());
+        assert_eq!(
+            current_playback.as_ref().unwrap().large_image.as_deref(),
+            Some("https://imgdb.io/i/abc.jpg")
+        );
+        assert!(last_sync.is_some());
+        assert_eq!(last_sync.unwrap().1, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn test_expired_artwork_grace_period_publishes_fallback_on_next_position() {
+        let mut client = DiscordClient::new("dummy");
+        let mut connected = false;
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut next_at = None;
+        let mut backoff = Duration::from_secs(10);
+        let mut current_playback = Some(PlaybackInfo::new("Song", "Artist"));
+        let mut last_sync = None;
+        let mut artwork_pending_until = Some(Instant::now() - Duration::from_millis(10));
+
+        handle_position_changed(
+            &mut client,
+            &mut connected,
+            &flag,
+            &mut next_at,
+            &mut backoff,
+            &mut current_playback,
+            &mut last_sync,
+            &mut artwork_pending_until,
+            Duration::from_secs(4),
+            Some(Duration::from_secs(200)),
+        );
+        assert!(artwork_pending_until.is_none());
         assert!(last_sync.is_some());
     }
 }

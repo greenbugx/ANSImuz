@@ -11,6 +11,142 @@ use super::{
 use crate::music::{SearchResponse, spawn_search};
 use crate::playback::{AudioPlayer, PlayerEvent};
 
+#[cfg(target_os = "windows")]
+fn read_windows_clipboard() -> Option<String> {
+    use std::ffi::c_void;
+
+    const CF_UNICODETEXT: u32 = 13;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(h_wnd_new_owner: *mut c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn GetClipboardData(u_format: u32) -> *mut c_void;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalLock(h_mem: *mut c_void) -> *const u16;
+        fn GlobalUnlock(h_mem: *mut c_void) -> i32;
+        fn GlobalSize(h_mem: *mut c_void) -> usize;
+    }
+
+    struct ClipboardGuard;
+    impl Drop for ClipboardGuard {
+        fn drop(&mut self) {
+            // SAFETY: Constructed only after OpenClipboard succeeds.
+            unsafe {
+                CloseClipboard();
+            }
+        }
+    }
+
+    // SAFETY: Standard Win32 clipboard read
+    //         handle belongs to the OS and is unlocked before closing.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let _guard = ClipboardGuard;
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        if handle.is_null() {
+            return None;
+        }
+        let max_u16 = GlobalSize(handle) / std::mem::size_of::<u16>();
+        if max_u16 == 0 {
+            return None;
+        }
+        let ptr = GlobalLock(handle);
+        if ptr.is_null() {
+            return None;
+        }
+        let raw_slice = std::slice::from_raw_parts(ptr, max_u16);
+        let len = raw_slice.iter().position(|&c| c == 0).unwrap_or(max_u16);
+        let text = String::from_utf16_lossy(&raw_slice[..len]);
+        GlobalUnlock(handle);
+        Some(text)
+    }
+}
+
+fn read_system_clipboard() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        read_windows_clipboard()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("pbpaste").output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for (cmd, args) in [
+            ("wl-paste", ["--no-newline"].as_slice()),
+            ("xclip", ["-selection", "clipboard", "-o"].as_slice()),
+            ("xsel", ["--clipboard", "--output"].as_slice()),
+        ] {
+            if let Ok(out) = std::process::Command::new(cmd).args(args).output()
+                && out.status.success()
+            {
+                return Some(String::from_utf8_lossy(&out.stdout).into_owned());
+            }
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "windows", unix)))]
+    {
+        None
+    }
+}
+
+fn trigger_clipboard_paste(app: &mut App) {
+    if app.clipboard_in_flight {
+        return;
+    }
+    let Some(tx) = app.clipboard_tx.clone() else {
+        return;
+    };
+    app.clipboard_in_flight = true;
+    std::thread::spawn(move || {
+        let text = read_system_clipboard().unwrap_or_default();
+        let _ = tx.send(text);
+    });
+}
+
+pub fn handle_paste(app: &mut App, text: &str) {
+    let cleaned: String = text
+        .chars()
+        .filter(|c| !c.is_control() || c.is_whitespace())
+        .collect();
+    let sanitized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if sanitized.is_empty() {
+        return;
+    }
+
+    if app.quit_dialog_open {
+        return;
+    }
+
+    if app.command_palette_open {
+        app.command_palette_query.push_str(&sanitized);
+        app.command_palette_cursor = 0;
+        return;
+    }
+
+    if app.about_open || app.settings_open || app.lyrics_open {
+        return;
+    }
+
+    app.mode = Mode::Type;
+    if crate::music::is_supported_media_url(&sanitized) {
+        app.query = sanitized;
+    } else {
+        app.query.push_str(&sanitized);
+    }
+}
+
 pub fn handle_key(
     app: &mut App,
     player: &mut AudioPlayer,
@@ -46,6 +182,15 @@ pub fn handle_key(
             }
 
             _ => {}
+        }
+        return;
+    }
+
+    if matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V'))
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+    {
+        if app.command_palette_open || (!app.about_open && !app.settings_open && !app.lyrics_open) {
+            trigger_clipboard_paste(app);
         }
         return;
     }
@@ -87,6 +232,13 @@ pub fn handle_key(
 
             KeyCode::Backspace => {
                 app.command_palette_query.pop();
+                app.command_palette_cursor = 0;
+            }
+
+            KeyCode::Char('u') | KeyCode::Char('U')
+                if key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                app.command_palette_query.clear();
                 app.command_palette_cursor = 0;
             }
 
@@ -204,16 +356,35 @@ pub fn handle_key(
 
     match app.mode {
         Mode::Type => match key.code {
-            KeyCode::Char('/') | KeyCode::Esc => app.mode = Mode::Nav,
+            KeyCode::Esc => app.mode = Mode::Nav,
+
+            KeyCode::Char('u') | KeyCode::Char('U')
+                if key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                app.query.clear();
+            }
 
             KeyCode::Enter if !app.loading => {
                 let query = app.query.trim().to_string();
                 let provider = app.settings.provider;
 
-                if !query.is_empty() && query != app.last_query {
+                if crate::music::detect_playlist_kind(&query).is_some() {
+                    app.playlist_generation = app.playlist_generation.wrapping_add(1);
+                    if let Some(tx) = app.playlist_tx.clone() {
+                        app.loading = true;
+                        app.set_status("FETCHING PLAYLIST…");
+                        crate::music::spawn_playlist_import(query, app.playlist_generation, tx);
+                    } else {
+                        app.set_status("PLAYLIST WORKER UNAVAILABLE");
+                    }
+                } else if !query.is_empty() && query != app.last_query {
                     app.cancel_pending_resolution();
                     app.loading = true;
-                    app.set_status("SEARCHING…");
+                    if crate::music::detect_track_kind(&query).is_some() {
+                        app.set_status("FETCHING TRACK…");
+                    } else {
+                        app.set_status("SEARCHING…");
+                    }
 
                     app.search_generation = app.search_generation.wrapping_add(1);
                     spawn_search(query, provider, app.search_generation, search_tx.clone());
@@ -253,6 +424,9 @@ pub fn handle_key(
                     if app.is_resolving() {
                         app.cancel_pending_resolution();
                         app.set_status("RESOLVE CANCELLED");
+                    } else if app.loading {
+                        app.cancel_loading();
+                        app.set_status("REQUEST CANCELLED");
                     } else {
                         app.query.clear();
                     }
@@ -646,5 +820,230 @@ mod tests {
             !app.lyrics_open,
             "Must return to home screen when settings was opened from home screen"
         );
+    }
+
+    #[test]
+    fn test_playlist_url_in_search_routes_to_playlist_channel_not_search() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (search_tx, search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+        let (playlist_tx, _playlist_rx) = channel();
+
+        app.playlist_tx = Some(playlist_tx);
+        app.mode = Mode::Type;
+        app.query = "https://www.youtube.com/playlist?list=PL123456".into();
+        app.last_query = "previous".into();
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Enter),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+
+        assert!(app.loading);
+        assert_eq!(app.playlist_generation, 1);
+        assert_eq!(app.search_generation, 0);
+        assert_eq!(app.last_query, "previous");
+        assert!(app.status.contains("FETCHING PLAYLIST"));
+        assert!(search_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn test_slash_types_into_search_bar_without_leaving_type_mode() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (search_tx, _search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+
+        app.mode = Mode::Type;
+        for ch in "https://open.spotify.com/playlist/abc123".chars() {
+            handle_key(
+                &mut app,
+                &mut player,
+                make_key(KeyCode::Char(ch)),
+                &search_tx,
+                &player_tx,
+                &resolve_tx,
+            );
+            assert_eq!(
+                app.mode,
+                Mode::Type,
+                "typing URL char '{ch}' must stay in Mode::Type"
+            );
+        }
+        assert_eq!(app.query, "https://open.spotify.com/playlist/abc123");
+
+        let ctrl_u = KeyEvent {
+            code: KeyCode::Char('u'),
+            modifiers: KeyModifiers::CONTROL,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::empty(),
+        };
+        handle_key(
+            &mut app,
+            &mut player,
+            ctrl_u,
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.query.is_empty());
+    }
+
+    #[test]
+    fn test_handle_paste_routes_urls_into_search_box_from_nav_or_type() {
+        let mut app = App::new();
+        app.mode = Mode::Nav;
+        app.query = "stale query".into();
+
+        handle_paste(
+            &mut app,
+            "  https://music.youtube.com/playlist?list=PL123\r\n",
+        );
+        assert_eq!(app.mode, Mode::Type);
+        assert_eq!(app.query, "https://music.youtube.com/playlist?list=PL123");
+
+        // Regular pasted words append in Type mode
+        app.query = "hello ".into();
+        handle_paste(&mut app, "world\n");
+        assert_eq!(app.query, "hello world");
+
+        // Open modals ignore paste into search bar
+        app.about_open = true;
+        handle_paste(&mut app, "https://open.spotify.com/playlist/ignored");
+        assert_eq!(app.query, "hello world");
+    }
+
+    #[test]
+    fn test_single_track_url_replaces_stale_query_on_paste_and_fetches_track() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (search_tx, _search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+        let (playlist_tx, playlist_rx) = channel();
+        app.playlist_tx = Some(playlist_tx);
+
+        app.mode = Mode::Nav;
+        app.query = "stale query".into();
+        handle_paste(
+            &mut app,
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=abc",
+        );
+        assert_eq!(app.mode, Mode::Type);
+        assert_eq!(
+            app.query,
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=abc"
+        );
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Enter),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.loading);
+        assert_eq!(app.search_generation, 1);
+        assert_eq!(app.playlist_generation, 0);
+        assert!(app.status.contains("FETCHING TRACK"));
+        assert!(playlist_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn test_ctrl_v_and_paste_work_in_command_palette_even_over_settings() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (search_tx, _search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+        let (clipboard_tx, clipboard_rx) = channel();
+        app.clipboard_tx = Some(clipboard_tx);
+
+        // Open command palette from inside settings (both flags true)
+        app.settings_open = true;
+        app.open_command_palette();
+        app.command_palette_cursor = 2;
+
+        let ctrl_v = KeyEvent {
+            code: KeyCode::Char('v'),
+            modifiers: KeyModifiers::CONTROL,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::empty(),
+        };
+        handle_key(
+            &mut app,
+            &mut player,
+            ctrl_v,
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.clipboard_in_flight);
+        assert!(
+            clipboard_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .is_ok()
+        );
+
+        app.clipboard_in_flight = false;
+        handle_paste(&mut app, "  lyrics\n");
+        assert_eq!(app.command_palette_query, "lyrics");
+        assert_eq!(app.command_palette_cursor, 0);
+        assert!(app.query.is_empty());
+
+        let ctrl_u = KeyEvent {
+            code: KeyCode::Char('u'),
+            modifiers: KeyModifiers::CONTROL,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::empty(),
+        };
+        handle_key(
+            &mut app,
+            &mut player,
+            ctrl_u,
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.command_palette_query.is_empty());
+        assert_eq!(app.command_palette_cursor, 0);
+    }
+
+    #[test]
+    fn test_esc_in_nav_cancels_in_flight_loading_and_multiline_paste_preserves_spaces() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (search_tx, _search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+
+        app.mode = Mode::Nav;
+        app.loading = true;
+        app.playlist_generation = 3;
+        app.search_generation = 2;
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Esc),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(!app.loading);
+        assert_eq!(app.playlist_generation, 4);
+        assert_eq!(app.search_generation, 3);
+        assert_eq!(app.status, "REQUEST CANCELLED");
+
+        handle_paste(&mut app, "hello\r\nworld");
+        assert_eq!(app.query, "hello world");
     }
 }

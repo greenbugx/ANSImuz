@@ -1,6 +1,10 @@
 from providers.ytdlp.resolver import (
     configure,
+    normalize_youtube_playlist_url,
+    normalize_youtube_track_url,
+    resolve_playlist,
     resolve_stream,
+    resolve_track,
     ytdlp_status,
     ytdlp_warmup,
 )
@@ -16,7 +20,11 @@ __all__ = [
     "check_for_update",
     "configure",
     "install_overlay_update",
+    "normalize_youtube_playlist_url",
+    "normalize_youtube_track_url",
+    "resolve_playlist",
     "resolve_stream",
+    "resolve_track",
     "rollback_overlay",
     "run_self_test",
     "verify_active_overlay_on_startup",

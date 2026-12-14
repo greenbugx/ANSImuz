@@ -28,9 +28,12 @@ PLAYER_CLIENTS = [*TIER1_PLAYER_CLIENTS, *FALLBACK_PLAYER_CLIENTS]
 _ALLOWED_HOSTS = {
     "youtube.com",
     "www.youtube.com",
+    "m.youtube.com",
     "music.youtube.com",
     "youtu.be",
 }
+
+MAX_PLAYLIST_TRACKS = 500
 
 
 def _default_cache_dir() -> str:
@@ -131,3 +134,27 @@ def build_params(
         "remote_components": [],
         "allowed_extractors": [r"^youtube$"],
     }
+
+
+def build_playlist_params(
+    cache_dir: str | None = None,
+    data_dir: str | None = None,
+    log_path: Path | None = None,
+    max_tracks: int = MAX_PLAYLIST_TRACKS,
+) -> dict[str, Any]:
+    params = build_params(
+        cache_dir=cache_dir,
+        data_dir=data_dir,
+        player_clients=["web_music", "default"],
+        log_path=log_path,
+    )
+    params.update(
+        {
+            "noplaylist": False,
+            "extract_flat": "in_playlist",
+            "ignoreerrors": True,
+            "playlistend": max_tracks,
+            "allowed_extractors": [r"^youtube(?::(?:tab|playlist))?$"],
+        }
+    )
+    return params

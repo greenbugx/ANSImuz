@@ -1,11 +1,16 @@
 use std::{
     collections::VecDeque,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 pub const MAX_HISTORY_SIZE: usize = 100;
+pub const PREFETCH_REORDER_DEBOUNCE: Duration = Duration::from_millis(350);
 
 use crate::config::Settings;
-use crate::music::{PlaybackSource, PrefetchResolveResponse, Track};
+use crate::music::{PlaybackSource, PlaylistResponse, PrefetchResolveResponse, Track};
 use crate::playback::Repeat;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +118,14 @@ pub struct PrefetchSlot {
     pub direct_stream_url: Option<String>,
 }
 
+/// Anchors failure recovery to the queue item following a failed queued entry
+/// so failures in the middle of the queue never jump back to index `0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueueFailureFallback {
+    pub pos: usize,
+    pub next_entry_id: Option<u64>,
+}
+
 pub struct App {
     pub mode: Mode,
     pub list_focus: ListFocus,
@@ -142,10 +155,15 @@ pub struct App {
     pub resolve_generation: u64,
     pub playback_generation: u64,
     pub search_generation: u64,
+    pub playlist_generation: u64,
+    pub playlist_tx: Option<std::sync::mpsc::Sender<PlaylistResponse>>,
+    pub clipboard_tx: Option<std::sync::mpsc::Sender<String>>,
+    pub clipboard_in_flight: bool,
     pub queue: Vec<QueueEntry>,
     pub queue_selected: usize,
     pub next_queue_id: u64,
     pub pending_queue_entry_id: Option<u64>,
+    pub queue_failure_fallback: Option<QueueFailureFallback>,
     pub history: VecDeque<Track>,
     pub playback_state: PlaybackState,
     pub current_position: Option<Duration>,
@@ -157,7 +175,9 @@ pub struct App {
     pub lyrics_worker: Option<crate::lyrics::LyricsWorker>,
     pub prefetch_slot: Option<PrefetchSlot>,
     pub prefetch_generation: u64,
+    pub active_prefetch_gen: Arc<AtomicU64>,
     pub prefetch_in_flight: Option<u64>,
+    pub prefetch_due_at: Option<Instant>,
     pub prefetch_tx: Option<std::sync::mpsc::Sender<PrefetchResolveResponse>>,
     pub active_direct_retried: bool,
     pub resolver_status: Option<crate::ytdlp::ResolverStatus>,
@@ -201,11 +221,16 @@ impl App {
             resolve_generation: 0,
             playback_generation: 0,
             search_generation: 0,
+            playlist_generation: 0,
+            playlist_tx: None,
+            clipboard_tx: None,
+            clipboard_in_flight: false,
             queue: Vec::new(),
             queue_selected: 0,
             next_queue_id: 1,
             history: VecDeque::new(),
             pending_queue_entry_id: None,
+            queue_failure_fallback: None,
             playback_state: PlaybackState::Stopped,
             current_position: None,
             discord_worker: None,
@@ -216,7 +241,9 @@ impl App {
             lyrics_worker: None,
             prefetch_slot: None,
             prefetch_generation: 0,
+            active_prefetch_gen: Arc::new(AtomicU64::new(0)),
             prefetch_in_flight: None,
+            prefetch_due_at: None,
             prefetch_tx: None,
             active_direct_retried: false,
             resolver_status: None,
@@ -362,6 +389,14 @@ impl App {
                 .as_ref()
                 .map(|b| *b.clone())
                 .unwrap_or(PlaybackState::Stopped);
+        }
+    }
+
+    pub fn cancel_loading(&mut self) {
+        if self.loading {
+            self.loading = false;
+            self.search_generation = self.search_generation.wrapping_add(1);
+            self.playlist_generation = self.playlist_generation.wrapping_add(1);
         }
     }
 
@@ -689,7 +724,7 @@ impl App {
         }
 
         self.invalidate_prefetch();
-        if self.is_playing() {
+        if self.current_track().is_some() {
             self.maybe_prefetch_next();
         }
 
@@ -707,22 +742,46 @@ impl App {
         }
         self.queue_selected = 0;
         self.invalidate_prefetch();
-        if self.is_playing() {
+        if self.current_track().is_some() {
             self.maybe_prefetch_next();
         }
     }
 
-    pub fn enqueue(&mut self, track: Track) -> Option<u64> {
+    fn push_queue_entry(&mut self, track: Track) -> Option<u64> {
         if self.queue_contains(&track) {
             return None;
         }
         let id = self.next_queue_id;
         self.next_queue_id = self.next_queue_id.wrapping_add(1);
         self.queue.push(QueueEntry { id, track });
-        if self.queue.len() == 1 && self.is_playing() {
+        Some(id)
+    }
+
+    pub fn enqueue(&mut self, track: Track) -> Option<u64> {
+        let id = self.push_queue_entry(track)?;
+        if self.queue.len() == 1 && self.current_track().is_some() {
             self.maybe_prefetch_next();
         }
         Some(id)
+    }
+
+    pub fn enqueue_playlist(&mut self, tracks: Vec<Track>) -> usize {
+        let was_empty = self.queue.is_empty();
+        let mut added = 0;
+        for track in tracks {
+            if self.push_queue_entry(track).is_some() {
+                added += 1;
+            }
+        }
+        if added > 0 && self.shuffle {
+            self.shuffle_queue();
+        } else if was_empty && !self.queue.is_empty() {
+            self.queue_selected = 0;
+            if self.current_track().is_some() {
+                self.maybe_prefetch_next();
+            }
+        }
+        added
     }
 
     pub fn remove_queue_item(&mut self, index: usize) -> Option<QueueEntry> {
@@ -753,6 +812,9 @@ impl App {
             || self.prefetch_in_flight == Some(entry.id)
         {
             self.invalidate_prefetch();
+            if index == 0 {
+                self.schedule_prefetch();
+            }
         }
 
         Some(entry)
@@ -779,9 +841,7 @@ impl App {
 
         if from == 0 || to == 0 {
             self.invalidate_prefetch();
-            if self.is_playing() {
-                self.maybe_prefetch_next();
-            }
+            self.schedule_prefetch();
         }
 
         true
@@ -815,17 +875,37 @@ impl App {
 
     pub fn invalidate_prefetch(&mut self) {
         self.prefetch_generation = self.prefetch_generation.wrapping_add(1);
+        self.active_prefetch_gen
+            .store(self.prefetch_generation, Ordering::SeqCst);
         self.prefetch_slot = None;
         self.prefetch_in_flight = None;
+        self.prefetch_due_at = None;
+    }
+
+    pub fn schedule_prefetch(&mut self) {
+        if self.current_track().is_some() && !self.queue.is_empty() {
+            self.prefetch_due_at = Some(Instant::now() + PREFETCH_REORDER_DEBOUNCE);
+        } else {
+            self.prefetch_due_at = None;
+        }
+    }
+
+    pub fn flush_scheduled_prefetch(&mut self) {
+        if let Some(due) = self.prefetch_due_at
+            && Instant::now() >= due
+        {
+            self.prefetch_due_at = None;
+            if self.current_track().is_some() {
+                self.maybe_prefetch_next();
+            }
+        }
     }
 
     pub fn maybe_prefetch_next(&mut self) {
+        self.prefetch_due_at = None;
         if self.prefetch_slot.is_some() {
             return;
         }
-        let Some(prefetch_tx) = &self.prefetch_tx else {
-            return;
-        };
         let Some(next) = self.queue.first() else {
             return;
         };
@@ -834,12 +914,56 @@ impl App {
         }
 
         let entry_id = next.id;
-        self.prefetch_in_flight = Some(entry_id);
         let track = next.track.clone();
         let generation = self.prefetch_generation;
+
+        // Fast path: if metadata & stream/audio cache already have the head item,
+        // avoid spawning any background extraction or network load on reorder.
+        if let Some(cached_track) = crate::music::get_cached_track(&track)
+            && let Some(watch_url) = cached_track.stream_url.clone()
+        {
+            let disk_cached = crate::playback::AudioPlayer::cached_audio(&watch_url).is_some();
+            if disk_cached || !crate::ytdlp::is_youtube_watch_url(&watch_url) {
+                self.prefetch_slot = Some(PrefetchSlot {
+                    entry_id,
+                    track: cached_track,
+                    direct_stream_url: None,
+                });
+                return;
+            }
+            if let Some(cached_stream) = crate::ytdlp::get_cached_stream(&watch_url) {
+                if !self.settings.audio_cache {
+                    self.prefetch_slot = Some(PrefetchSlot {
+                        entry_id,
+                        track: cached_track,
+                        direct_stream_url: Some(cached_stream.url),
+                    });
+                    return;
+                }
+                if let Some(tx) = &self.prefetch_tx {
+                    let _ = tx.send(PrefetchResolveResponse {
+                        prefetch_generation: generation,
+                        entry_id,
+                        result: Ok((cached_track, Some(cached_stream.url))),
+                    });
+                    return;
+                }
+            }
+        }
+
+        let Some(prefetch_tx) = &self.prefetch_tx else {
+            return;
+        };
+
+        self.prefetch_in_flight = Some(entry_id);
         let tx = prefetch_tx.clone();
+        let active_gen = Arc::clone(&self.active_prefetch_gen);
 
         std::thread::spawn(move || {
+            if active_gen.load(Ordering::SeqCst) != generation {
+                return;
+            }
+
             let resolved_track = if !track.has_stream_url() {
                 match crate::music::resolve_playable(&track) {
                     Ok(t) => t,
@@ -855,6 +979,10 @@ impl App {
             } else {
                 track
             };
+
+            if active_gen.load(Ordering::SeqCst) != generation {
+                return;
+            }
 
             let Some(watch_url) = resolved_track.stream_url.clone() else {
                 let _ = tx.send(PrefetchResolveResponse {
@@ -1490,5 +1618,122 @@ mod tests {
             None,
         );
         assert!(app.status.contains("Restart ANSImuz to apply"));
+    }
+
+    #[test]
+    fn test_reorder_to_first_place_prefetches_without_extra_load_when_playing_or_paused() {
+        let mut app = App::new();
+        app.set_playing(sample_track("Now Playing"));
+
+        let id0 = app
+            .enqueue(sample_track("T0").with_stream_url("https://cdn.example.com/t0.mp3"))
+            .unwrap();
+        let _id1 = app
+            .enqueue(sample_track("T1").with_stream_url("https://cdn.example.com/t1.mp3"))
+            .unwrap();
+        let _id2 = app
+            .enqueue(sample_track("T2").with_stream_url("https://cdn.example.com/t2.mp3"))
+            .unwrap();
+        let id3 = app
+            .enqueue(sample_track("T3").with_stream_url("https://cdn.example.com/t3.mp3"))
+            .unwrap();
+
+        // Populate prefetch slot for T0 (index 0)
+        app.prefetch_slot = Some(PrefetchSlot {
+            entry_id: id0,
+            track: sample_track("T0").with_stream_url("https://cdn.example.com/t0.mp3"),
+            direct_stream_url: None,
+        });
+        let initial_gen = app.prefetch_generation;
+
+        // Intermediate reorders not touching index 0 must leave T0's prefetch untouched
+        assert!(app.move_queue_item(3, 2));
+        assert!(app.move_queue_item(2, 1));
+        assert_eq!(app.prefetch_generation, initial_gen);
+        assert_eq!(app.prefetch_slot.as_ref().map(|s| s.entry_id), Some(id0));
+        assert!(app.prefetch_due_at.is_none());
+
+        // Even when paused, moving T3 into index 0 invalidates T0 and schedules prefetch for T3
+        app.set_paused(true);
+        assert!(app.move_queue_item(1, 0));
+        assert_eq!(app.queue[0].id, id3);
+        assert!(app.prefetch_slot.is_none());
+        assert_eq!(app.prefetch_generation, initial_gen + 1);
+        assert_eq!(
+            app.active_prefetch_gen.load(Ordering::SeqCst),
+            app.prefetch_generation
+        );
+        assert!(app.prefetch_due_at.is_some());
+
+        // Flush once debounce expires: T3 is prefetched into prefetch_slot
+        app.prefetch_due_at = Some(Instant::now() - Duration::from_millis(1));
+        app.flush_scheduled_prefetch();
+        assert!(app.prefetch_due_at.is_none());
+        assert_eq!(app.prefetch_slot.as_ref().map(|s| s.entry_id), Some(id3));
+    }
+
+    #[test]
+    fn test_rapid_reorders_debounce_and_only_prefetch_settled_head() {
+        let mut app = App::new();
+        let (prefetch_tx, _prefetch_rx) = std::sync::mpsc::channel();
+        app.set_playing(sample_track("Now Playing"));
+
+        let s0 = Track::new("S0", "Artist")
+            .with_provider("spotify")
+            .with_spotify_id("sp_0");
+        let s1 = Track::new("S1", "Artist")
+            .with_provider("spotify")
+            .with_spotify_id("sp_1");
+        let s2 = Track::new("S2", "Artist")
+            .with_provider("spotify")
+            .with_spotify_id("sp_2");
+
+        let _id0 = app.enqueue(s0).unwrap();
+        let id1 = app.enqueue(s1).unwrap();
+        let id2 = app.enqueue(s2).unwrap();
+        app.prefetch_tx = Some(prefetch_tx);
+
+        // Simulate rapid reorders moving S2 then S1 to index 0
+        assert!(app.move_queue_item(2, 0));
+        assert_eq!(app.queue[0].id, id2);
+        assert!(app.prefetch_in_flight.is_none());
+        assert!(app.prefetch_due_at.is_some());
+
+        assert!(app.move_queue_item(2, 0));
+        assert_eq!(app.queue[0].id, id1);
+        assert!(app.prefetch_in_flight.is_none());
+        assert!(app.prefetch_due_at.is_some());
+
+        // Once settled, flush triggers prefetch only for the final head (id1)
+        app.prefetch_due_at = Some(Instant::now() - Duration::from_millis(1));
+        app.flush_scheduled_prefetch();
+        assert_eq!(app.prefetch_in_flight, Some(id1));
+    }
+
+    #[test]
+    fn test_remove_queue_head_schedules_prefetch_for_new_head() {
+        let mut app = App::new();
+        app.set_playing(sample_track("Now Playing"));
+
+        let id0 = app
+            .enqueue(sample_track("Q0").with_stream_url("https://cdn.example.com/q0.mp3"))
+            .unwrap();
+        let id1 = app
+            .enqueue(sample_track("Q1").with_stream_url("https://cdn.example.com/q1.mp3"))
+            .unwrap();
+
+        app.prefetch_slot = Some(PrefetchSlot {
+            entry_id: id0,
+            track: sample_track("Q0").with_stream_url("https://cdn.example.com/q0.mp3"),
+            direct_stream_url: None,
+        });
+
+        assert!(app.remove_queue_item(0).is_some());
+        assert!(app.prefetch_slot.is_none());
+        assert!(app.prefetch_due_at.is_some());
+
+        app.prefetch_due_at = Some(Instant::now() - Duration::from_millis(1));
+        app.flush_scheduled_prefetch();
+        assert_eq!(app.prefetch_slot.as_ref().map(|s| s.entry_id), Some(id1));
     }
 }

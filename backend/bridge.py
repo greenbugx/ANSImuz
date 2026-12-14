@@ -31,8 +31,11 @@ __all__ = [
     "StreamUnavailableError",
     "TrackNotFoundError",
     "check_ytdlp_update",
+    "classify_playlist_url",
+    "classify_track_url",
     "configure_ytdlp",
     "fetch_lyrics",
+    "fetch_playlist",
     "get_lyrics",
     "resolve_playable",
     "resolve_stream",
@@ -54,11 +57,34 @@ def configure_ytdlp(
     ytdlp.configure(cache_dir=cache_dir, data_dir=data_dir, log_path=log_path)
 
 
+def classify_track_url(url: str) -> str | None:
+    """Identifies supported single-track YouTube/YouTube Music or Spotify URLs."""
+    text = (url or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return None
+    try:
+        spotify.normalize_track_url(text)
+        return "spotify"
+    except (AuthenticationError, ValueError):
+        pass
+    try:
+        ytdlp.normalize_youtube_track_url(text)
+        return "youtube"
+    except ValueError:
+        return None
+
+
 def search_music(query: str, provider: str = "ytmusic") -> list[TrackDict]:
     """
     Main bridge function invoked directly by Rust via PyO3.
     """
     try:
+        track_kind = classify_track_url(query)
+        if track_kind == "spotify":
+            return [spotify.extract_track(query)]
+        if track_kind == "youtube":
+            return [ytdlp.resolve_track(query)]
+
         if provider == "spotify":
             return spotify.search(query)
         return ytmusic.search(query)
@@ -139,3 +165,37 @@ def update_ytdlp(overlay_dir: str, data_dir: str | None = None) -> dict[str, Any
 def verify_ytdlp_overlay(overlay_dir: str, data_dir: str | None = None) -> dict[str, Any]:
     """Verifies the active overlay on startup and rolls back if it fails."""
     return ytdlp.verify_active_overlay_on_startup(overlay_dir, data_dir=data_dir)
+
+
+def classify_playlist_url(url: str) -> str | None:
+    """Identifies supported YouTube/YouTube Music or Spotify playlist/album URLs."""
+    text = (url or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return None
+    try:
+        spotify.normalize_collection_url(text)
+        return "spotify"
+    except AuthenticationError:
+        return "spotify"
+    except ValueError:
+        pass
+    try:
+        ytdlp.normalize_youtube_playlist_url(text)
+        return "youtube"
+    except ValueError:
+        return None
+
+
+def fetch_playlist(url: str) -> dict[str, Any]:
+    """Fetches tracks from a YouTube/YouTube Music or Spotify playlist URL."""
+    kind = classify_playlist_url(url)
+    if kind is None:
+        raise ValueError("Only YouTube/YouTube Music and Spotify playlist links are supported.")
+    try:
+        if kind == "spotify":
+            return spotify.extract_playlist(url)
+        return ytdlp.resolve_playlist(url)
+    except (ProviderError, ValueError):
+        raise
+    except Exception as exc:
+        raise classify_error("Playlist fetch failed", exc) from exc

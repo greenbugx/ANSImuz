@@ -468,7 +468,10 @@ pub fn render_player_panel(
     let current = app
         .current_track()
         .or(app.pending_track())
-        .or_else(|| app.tracks.get(app.selected));
+        .or_else(|| match app.list_focus {
+            ListFocus::Queue => app.queue.get(app.queue_selected).map(|entry| &entry.track),
+            ListFocus::Search => app.tracks.get(app.selected),
+        });
 
     if panel.show_logo {
         let bitmap = logo_bitmap();
