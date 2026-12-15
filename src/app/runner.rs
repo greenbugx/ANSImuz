@@ -140,6 +140,20 @@ pub fn run(
             playback = None;
         }
 
+        let can_show_preview = app.settings.preview_window
+            && !app.settings_open
+            && !app.lyrics_open
+            && terminal.size().is_ok_and(|sz| {
+                crate::ui::screens::player::layout_player_with_preview(
+                    Rect::new(0, 0, sz.width, sz.height),
+                    true,
+                )
+                .preview_area
+                .width
+                    >= 8
+            });
+        app.sync_preview_artwork(can_show_preview);
+
         draw_frame_clean(terminal, &app, playback, &mut render_state)?;
 
         if event::poll(Duration::from_millis(80))? {

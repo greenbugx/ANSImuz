@@ -179,6 +179,36 @@ fn picker() -> Option<&'static Picker> {
     PICKER.get().and_then(|picker| picker.as_ref())
 }
 
+fn art_display_rect(area: Rect, title: &str, artist: &str) -> Rect {
+    let has_details = !title.is_empty() || !artist.is_empty();
+    let details_reserved: u16 = if has_details && area.height > 6 { 3 } else { 0 };
+    Rect {
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: area.height.saturating_sub(details_reserved),
+    }
+}
+
+/// Renders the animated loading indicator and track title/artist metadata without spawning downloads.
+pub fn render_art_loading(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    artist: &str,
+    accent: Option<Color>,
+) {
+    if area.width < 4 || area.height < 3 {
+        return;
+    }
+
+    let art_area = art_display_rect(area, title, artist);
+    render_loading(frame, art_area, accent.unwrap_or(Color::Green));
+    if area.height > 3 {
+        render_details(frame, area, title, artist, accent.unwrap_or(Color::Green));
+    }
+}
+
 pub fn render_art(
     frame: &mut Frame,
     area: Rect,
@@ -192,15 +222,7 @@ pub fn render_art(
         return;
     }
 
-    let has_details = !title.is_empty() || !artist.is_empty();
-    let details_reserved: u16 = if has_details && area.height > 6 { 3 } else { 0 };
-
-    let art_area = Rect {
-        x: area.x,
-        y: area.y,
-        width: area.width,
-        height: area.height.saturating_sub(details_reserved),
-    };
+    let art_area = art_display_rect(area, title, artist);
 
     let side = ((art_area.height as u32) * 2)
         .min(area.width as u32 * 2 / 5)
@@ -222,7 +244,7 @@ pub fn render_art(
         } else {
             let fallback = fallback_image(side);
             if !(hq && render_hq(frame, hq_area, &fallback, "fallback")) {
-                render_pixels(frame, art_area, fallback, side);
+                render_pixels(frame, art_area, &fallback, side);
             }
         }
     };
@@ -238,8 +260,9 @@ pub fn render_art(
                     let crop = width.min(height);
                     let cropped =
                         image.crop_imm((width - crop) / 2, (height - crop) / 2, crop, crop);
-                    let pixel_image = cropped.resize_exact(side, side, FilterType::Triangle);
-                    render_pixels(frame, art_area, pixel_image, side);
+                    let pixel_image =
+                        get_or_create_resized(&format!("{art_id}_px"), side, side, &cropped);
+                    render_pixels(frame, art_area, &pixel_image, side);
                 }
             }
             Err(message) if message == "loading" => {
@@ -343,7 +366,7 @@ pub fn render_static_image(frame: &mut Frame, area: Rect, image: &DynamicImage) 
     let y_offset = (side.saturating_sub(target_h)) / 2;
     image::imageops::overlay(&mut square, &resized, 0, y_offset as i64);
 
-    render_pixels(frame, area, square, side);
+    render_pixels(frame, area, &square, side);
 }
 
 fn render_animated_frame(frame: &mut Frame, art_area: Rect, image: &DynamicImage) {
@@ -400,7 +423,7 @@ fn render_animated_frame(frame: &mut Frame, art_area: Rect, image: &DynamicImage
         height: art_area.height.saturating_sub(y_shift),
     };
 
-    render_pixels(frame, adjusted_art_area, square, side);
+    render_pixels(frame, adjusted_art_area, &square, side);
 }
 
 fn fallback_image(side: u32) -> DynamicImage {
@@ -530,7 +553,7 @@ fn fit(text: &str, max: usize) -> String {
     )
 }
 
-fn render_pixels(frame: &mut Frame, area: Rect, image: DynamicImage, side: u32) {
+fn render_pixels(frame: &mut Frame, area: Rect, image: &DynamicImage, side: u32) {
     use ratatui::text::{Line, Span};
 
     let cols = side as u16;

@@ -14,4 +14,6 @@ pub use playback::{
 };
 pub use runner::run;
 pub use search::{handle_playlist_result, handle_search_result, refetch_if_needed};
-pub use state::{App, ListFocus, MAX_HISTORY_SIZE, Mode, PrefetchSlot, QueueEntry};
+pub use state::{
+    App, ListFocus, MAX_HISTORY_SIZE, Mode, PrefetchSlot, QueueEntry, SearchPreviewState,
+};

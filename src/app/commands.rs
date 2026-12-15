@@ -27,6 +27,7 @@ pub enum Action {
     ClearCache,
     Quit,
     ToggleFocus,
+    TogglePreview,
     EnqueueTrack,
     RemoveQueueItem,
     MoveQueueUp,
@@ -156,6 +157,13 @@ pub const COMMANDS: &[CommandInfo] = &[
         category: "Navigation",
     },
     CommandInfo {
+        id: Action::TogglePreview,
+        name: "Toggle Preview Window",
+        description: "Show or hide focused Search/Queue track preview below queue",
+        shortcut: "Shift+P",
+        category: "Navigation",
+    },
+    CommandInfo {
         id: Action::EnqueueTrack,
         name: "Enqueue Track",
         description: "Add highlighted search track to queue",
@@ -200,6 +208,7 @@ pub const PANEL_KEYBINDS: &[(&str, &str)] = &[
     ("L", "LYRICS"),
     (":", "COMMANDS"),
     ("?", "ABOUT"),
+    ("SHIFT+P", "PREVIEW"),
     ("Q", "QUIT"),
 ];
 
@@ -250,6 +259,10 @@ pub fn action_for_nav_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('l') | KeyCode::Char('L') => Some(Action::ToggleLyrics),
         KeyCode::Char('?') => Some(Action::ToggleAbout),
         KeyCode::Char(':') => Some(Action::OpenCommandPalette),
+        KeyCode::Char('P') => Some(Action::TogglePreview),
+        KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::SHIFT) => {
+            Some(Action::TogglePreview)
+        }
         KeyCode::Tab | KeyCode::BackTab => Some(Action::ToggleFocus),
         KeyCode::Char('a') | KeyCode::Char('A') => Some(Action::EnqueueTrack),
         KeyCode::Delete => Some(Action::RemoveQueueItem),
@@ -411,6 +424,9 @@ pub fn dispatch_action(
         }
         Action::ToggleFocus => {
             app.toggle_focus();
+        }
+        Action::TogglePreview => {
+            app.toggle_preview_window(true);
         }
         Action::EnqueueTrack => {
             if app.list_focus == ListFocus::Search {

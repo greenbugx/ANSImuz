@@ -270,7 +270,10 @@ pub fn handle_key(
     if app.settings_open {
         match key.code {
             KeyCode::Up => app.settings_cursor = app.settings_cursor.saturating_sub(1),
-            KeyCode::Down => app.settings_cursor = (app.settings_cursor + 1).min(6),
+            KeyCode::Down => {
+                app.settings_cursor =
+                    (app.settings_cursor + 1).min(crate::ui::screens::settings::SETTINGS_COUNT - 1)
+            }
             KeyCode::Char(' ') | KeyCode::Enter => {
                 let old_provider = app.settings.provider;
                 app.apply_setting();
@@ -438,6 +441,22 @@ pub fn handle_key(
                 KeyCode::Down => match app.list_focus {
                     ListFocus::Search => app.move_selection(1),
                     ListFocus::Queue => app.move_queue_selection(1),
+                },
+                KeyCode::PageUp => match app.list_focus {
+                    ListFocus::Search => app.page_selection(-8),
+                    ListFocus::Queue => app.page_queue_selection(-8),
+                },
+                KeyCode::PageDown => match app.list_focus {
+                    ListFocus::Search => app.page_selection(8),
+                    ListFocus::Queue => app.page_queue_selection(8),
+                },
+                KeyCode::Home => match app.list_focus {
+                    ListFocus::Search => app.jump_selection(false),
+                    ListFocus::Queue => app.jump_queue_selection(false),
+                },
+                KeyCode::End => match app.list_focus {
+                    ListFocus::Search => app.jump_selection(true),
+                    ListFocus::Queue => app.jump_queue_selection(true),
                 },
                 KeyCode::Enter => match app.list_focus {
                     ListFocus::Search => {
@@ -1045,5 +1064,213 @@ mod tests {
 
         handle_paste(&mut app, "hello\r\nworld");
         assert_eq!(app.query, "hello world");
+    }
+
+    #[test]
+    fn test_shift_p_command_palette_and_settings_toggle_preview_window() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (search_tx, _search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+
+        app.settings.preview_window = true;
+        app.mode = Mode::Nav;
+
+        // Plain lowercase 'p' must NOT toggle Shift+P shortcut
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Char('p')),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.settings.preview_window);
+
+        // Shift+P (uppercase 'P' with SHIFT or NONE, or 'p' with SHIFT) toggles preview window
+        let shift_p = KeyEvent {
+            code: KeyCode::Char('P'),
+            modifiers: KeyModifiers::SHIFT,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::empty(),
+        };
+        handle_key(
+            &mut app,
+            &mut player,
+            shift_p,
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(!app.settings.preview_window);
+        assert_eq!(app.status, "PREVIEW: OFF");
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Char('P')),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.settings.preview_window);
+        assert_eq!(app.status, "PREVIEW: ON");
+
+        // Command palette lists Toggle Preview Window and executing it toggles setting
+        let matches = filtered_commands("preview");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, Action::TogglePreview);
+        assert_eq!(matches[0].shortcut, "Shift+P");
+
+        app.open_command_palette();
+        app.command_palette_query = "preview".into();
+        app.command_palette_cursor = 0;
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Enter),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(!app.command_palette_open);
+        assert!(!app.settings.preview_window);
+        assert_eq!(app.status, "PREVIEW: OFF");
+
+        // Ctrl+P still opens command palette
+        let ctrl_p = KeyEvent {
+            code: KeyCode::Char('p'),
+            modifiers: KeyModifiers::CONTROL,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::empty(),
+        };
+        handle_key(
+            &mut app,
+            &mut player,
+            ctrl_p,
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.command_palette_open);
+        app.close_command_palette();
+
+        // Settings menu allows navigating down to Clear Caches and toggling Preview Window (index 4)
+        app.settings_open = true;
+        app.settings_cursor = 0;
+        for _ in 0..10 {
+            handle_key(
+                &mut app,
+                &mut player,
+                make_key(KeyCode::Down),
+                &search_tx,
+                &player_tx,
+                &resolve_tx,
+            );
+        }
+        assert_eq!(
+            app.settings_cursor,
+            crate::ui::screens::settings::SETTINGS_COUNT - 1
+        );
+
+        app.settings_cursor = 4;
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Char(' ')),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.settings.preview_window);
+    }
+
+    #[test]
+    fn test_queue_page_navigation_does_not_interfere_with_playback() {
+        use crate::music::Track;
+
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (search_tx, _search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+
+        let playing =
+            Track::new("Playing Now", "Artist").with_stream_url("https://stream.example.com/cur");
+        app.tracks = vec![playing.clone()];
+        crate::app::playback::play_search_result(
+            &mut app,
+            &mut player,
+            player_tx.clone(),
+            resolve_tx.clone(),
+            0,
+        );
+
+        for i in 0..25 {
+            app.enqueue(
+                Track::new(format!("Queued {i}"), "Artist")
+                    .with_stream_url(format!("https://stream.example.com/q/{i}")),
+            );
+        }
+        app.mode = Mode::Nav;
+        app.list_focus = ListFocus::Queue;
+        app.queue_selected = 0;
+
+        // PageDown / End / PageUp / Home scroll selection cleanly without affecting queue or playback
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::PageDown),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.queue_selected, 8);
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::End),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.queue_selected, 24);
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::PageUp),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.queue_selected, 16);
+
+        // Head-of-queue order and currently playing song remain untouched
+        assert_eq!(app.queue.len(), 25);
+        assert_eq!(app.queue[0].track.title, "Queued 0");
+        assert_eq!(
+            app.now_playing().map(|t| t.title.as_str()),
+            Some("Playing Now")
+        );
+
+        // Advancing playback with Right still plays index 0 ("Queued 0"), not scrolled cursor
+        app.queue_scroll_offset.set(10);
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Right),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(
+            app.now_playing().map(|t| t.title.as_str()),
+            Some("Queued 0")
+        );
+        assert_eq!(app.queue_selected, 15);
+        assert_eq!(app.queue_scroll_offset.get(), 9);
     }
 }

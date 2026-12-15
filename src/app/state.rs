@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::VecDeque,
     sync::{
         Arc,
@@ -8,6 +9,7 @@ use std::{
 };
 pub const MAX_HISTORY_SIZE: usize = 100;
 pub const PREFETCH_REORDER_DEBOUNCE: Duration = Duration::from_millis(350);
+pub const PREVIEW_ARTWORK_DEBOUNCE: Duration = Duration::from_millis(180);
 
 use crate::config::Settings;
 use crate::music::{PlaybackSource, PlaylistResponse, PrefetchResolveResponse, Track};
@@ -118,6 +120,18 @@ pub struct PrefetchSlot {
     pub direct_stream_url: Option<String>,
 }
 
+/// What the bottom-right preview panel should render for the focused list (`Search` or `Queue`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchPreviewState<'a> {
+    Disabled,
+    Idle,
+    NoResults,
+    QueueEmpty,
+    Searching,
+    SameAsActive(&'a Track),
+    Track(&'a Track),
+}
+
 /// Anchors failure recovery to the queue item following a failed queued entry
 /// so failures in the middle of the queue never jump back to index `0`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +175,7 @@ pub struct App {
     pub clipboard_in_flight: bool,
     pub queue: Vec<QueueEntry>,
     pub queue_selected: usize,
+    pub queue_scroll_offset: Cell<usize>,
     pub next_queue_id: u64,
     pub pending_queue_entry_id: Option<u64>,
     pub queue_failure_fallback: Option<QueueFailureFallback>,
@@ -179,6 +194,9 @@ pub struct App {
     pub prefetch_in_flight: Option<u64>,
     pub prefetch_due_at: Option<Instant>,
     pub prefetch_tx: Option<std::sync::mpsc::Sender<PrefetchResolveResponse>>,
+    pub preview_pending_url: Option<String>,
+    pub preview_settled_url: Option<String>,
+    pub preview_due_at: Option<Instant>,
     pub active_direct_retried: bool,
     pub resolver_status: Option<crate::ytdlp::ResolverStatus>,
     pub limited_js_mode: bool,
@@ -227,6 +245,7 @@ impl App {
             clipboard_in_flight: false,
             queue: Vec::new(),
             queue_selected: 0,
+            queue_scroll_offset: Cell::new(0),
             next_queue_id: 1,
             history: VecDeque::new(),
             pending_queue_entry_id: None,
@@ -245,6 +264,9 @@ impl App {
             prefetch_in_flight: None,
             prefetch_due_at: None,
             prefetch_tx: None,
+            preview_pending_url: None,
+            preview_settled_url: None,
+            preview_due_at: None,
             active_direct_retried: false,
             resolver_status: None,
             limited_js_mode: false,
@@ -530,6 +552,124 @@ impl App {
         self.lyrics_open = false;
     }
 
+    pub fn clear_preview_state(&mut self) {
+        self.preview_pending_url = None;
+        self.preview_settled_url = None;
+        self.preview_due_at = None;
+    }
+
+    pub fn toggle_preview_window(&mut self, show_status: bool) {
+        self.settings.preview_window = !self.settings.preview_window;
+        if !self.settings.preview_window {
+            self.clear_preview_state();
+        }
+        if let Err(error) = self.settings.save() {
+            self.set_status(format!("SETTINGS ERROR: {error}"));
+        } else if show_status {
+            self.set_status(if self.settings.preview_window {
+                "PREVIEW: ON"
+            } else {
+                "PREVIEW: OFF"
+            });
+        }
+    }
+
+    pub fn search_preview_state(&self) -> SearchPreviewState<'_> {
+        if !self.settings.preview_window {
+            return SearchPreviewState::Disabled;
+        }
+        let current = self.current_track();
+        let pending = self.pending_track();
+        if current.is_none() && pending.is_none() {
+            return SearchPreviewState::Idle;
+        }
+        let selected = match self.list_focus {
+            ListFocus::Search => match self.tracks.get(self.selected) {
+                Some(track) => track,
+                None => {
+                    return if self.loading {
+                        SearchPreviewState::Searching
+                    } else {
+                        SearchPreviewState::NoResults
+                    };
+                }
+            },
+            ListFocus::Queue => match self.queue.get(self.queue_selected) {
+                Some(entry) => &entry.track,
+                None => return SearchPreviewState::QueueEmpty,
+            },
+        };
+        if current.is_some_and(|t| selected.same_identity(t))
+            || pending.is_some_and(|t| selected.same_identity(t))
+        {
+            SearchPreviewState::SameAsActive(selected)
+        } else {
+            SearchPreviewState::Track(selected)
+        }
+    }
+
+    pub fn sync_preview_artwork(&mut self, can_show_preview: bool) {
+        if !can_show_preview || !self.settings.preview_window {
+            self.clear_preview_state();
+            return;
+        }
+
+        let target_url = match self.search_preview_state() {
+            SearchPreviewState::Track(track) => track
+                .art_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_string),
+            _ => None,
+        };
+
+        let Some(url) = target_url else {
+            self.clear_preview_state();
+            return;
+        };
+
+        let cached_or_failed = matches!(
+            crate::artwork::artwork_status(&url, crate::artwork::decode::HQ_SOURCE_SIDE),
+            Some(crate::artwork::CacheEntry::Ready(_) | crate::artwork::CacheEntry::Failed { .. })
+        );
+        if cached_or_failed {
+            self.preview_settled_url = Some(url);
+            self.preview_pending_url = None;
+            self.preview_due_at = None;
+            return;
+        }
+
+        if self.preview_settled_url.as_deref() == Some(url.as_str()) {
+            return;
+        }
+
+        if self.preview_pending_url.as_deref() != Some(url.as_str()) {
+            self.preview_pending_url = Some(url);
+            self.preview_due_at = Some(Instant::now() + PREVIEW_ARTWORK_DEBOUNCE);
+            self.preview_settled_url = None;
+            return;
+        }
+
+        if self.preview_due_at.is_some_and(|due| Instant::now() >= due) {
+            self.preview_settled_url = self.preview_pending_url.take();
+            self.preview_due_at = None;
+        }
+    }
+
+    pub fn is_preview_artwork_ready(&self, url: &str) -> bool {
+        if !self.settings.preview_window || url.trim().is_empty() {
+            return false;
+        }
+        if self.preview_settled_url.as_deref() == Some(url) {
+            return true;
+        }
+        matches!(
+            crate::artwork::artwork_status(url, crate::artwork::decode::HQ_SOURCE_SIDE),
+            Some(crate::artwork::CacheEntry::Ready(_) | crate::artwork::CacheEntry::Failed { .. })
+        )
+    }
+
     pub fn close_quit_dialog(&mut self) {
         self.quit_dialog_open = false;
     }
@@ -540,8 +680,15 @@ impl App {
             1 => self.settings.audio_cache = !self.settings.audio_cache,
             2 => self.settings.art_hq = !self.settings.art_hq,
             3 => self.settings.art_palette = !self.settings.art_palette,
-            4 => self.toggle_discord_rpc(),
-            5 => self.settings.auto_update_ytdlp = self.settings.auto_update_ytdlp.cycle(),
+            4 => {
+                self.toggle_preview_window(false);
+                return;
+            }
+            5 => {
+                self.toggle_discord_rpc();
+                return;
+            }
+            6 => self.settings.auto_update_ytdlp = self.settings.auto_update_ytdlp.cycle(),
             _ => {
                 match crate::config::clear_caches() {
                     Ok(()) => self.set_status("CACHES CLEARED"),
@@ -635,6 +782,18 @@ impl App {
         self.selected = (self.selected as isize + delta).rem_euclid(len) as usize;
     }
 
+    pub fn page_selection(&mut self, delta: isize) {
+        self.selected = step_index_clamped(self.selected, self.tracks.len(), delta);
+    }
+
+    pub fn jump_selection(&mut self, to_end: bool) {
+        self.selected = if to_end {
+            self.tracks.len().saturating_sub(1)
+        } else {
+            0
+        };
+    }
+
     pub fn toggle_focus(&mut self) {
         self.list_focus = match self.list_focus {
             ListFocus::Search => ListFocus::Queue,
@@ -650,6 +809,18 @@ impl App {
 
         let len = self.queue.len() as isize;
         self.queue_selected = (self.queue_selected as isize + delta).rem_euclid(len) as usize;
+    }
+
+    pub fn page_queue_selection(&mut self, delta: isize) {
+        self.queue_selected = step_index_clamped(self.queue_selected, self.queue.len(), delta);
+    }
+
+    pub fn jump_queue_selection(&mut self, to_end: bool) {
+        self.queue_selected = if to_end {
+            self.queue.len().saturating_sub(1)
+        } else {
+            0
+        };
     }
 
     pub fn move_selected_queue_item(&mut self, delta: isize) -> bool {
@@ -722,6 +893,11 @@ impl App {
         } else {
             self.queue_selected = 0;
         }
+        let prev_offset = self.queue_scroll_offset.get();
+        if prev_offset > 0 {
+            self.queue_scroll_offset
+                .set((prev_offset + 1).min(self.queue.len().saturating_sub(1)));
+        }
 
         self.invalidate_prefetch();
         if self.current_track().is_some() {
@@ -741,6 +917,7 @@ impl App {
             self.queue.swap(i, j);
         }
         self.queue_selected = 0;
+        self.queue_scroll_offset.set(0);
         self.invalidate_prefetch();
         if self.current_track().is_some() {
             self.maybe_prefetch_next();
@@ -793,10 +970,19 @@ impl App {
 
         if self.queue.is_empty() {
             self.queue_selected = 0;
-        } else if index < self.queue_selected {
-            self.queue_selected -= 1;
-        } else if self.queue_selected >= self.queue.len() {
-            self.queue_selected = self.queue.len() - 1;
+            self.queue_scroll_offset.set(0);
+        } else {
+            if index < self.queue_selected {
+                self.queue_selected -= 1;
+            } else if self.queue_selected >= self.queue.len() {
+                self.queue_selected = self.queue.len() - 1;
+            }
+            let cur_offset = self.queue_scroll_offset.get();
+            if index < cur_offset {
+                self.queue_scroll_offset.set(cur_offset.saturating_sub(1));
+            } else if cur_offset >= self.queue.len() {
+                self.queue_scroll_offset.set(self.queue.len() - 1);
+            }
         }
 
         if self.is_resolving() && self.pending_queue_entry_id == Some(entry.id) {
@@ -858,6 +1044,7 @@ impl App {
     pub fn clear_queue(&mut self) {
         self.queue.clear();
         self.queue_selected = 0;
+        self.queue_scroll_offset.set(0);
         self.invalidate_prefetch();
     }
 
@@ -1026,6 +1213,15 @@ impl Default for App {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn step_index_clamped(current: usize, len: usize, delta: isize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let last = len - 1;
+    let next = current.min(last) as isize + delta;
+    next.clamp(0, last as isize) as usize
 }
 
 #[cfg(test)]
@@ -1735,5 +1931,197 @@ mod tests {
         app.prefetch_due_at = Some(Instant::now() - Duration::from_millis(1));
         app.flush_scheduled_prefetch();
         assert_eq!(app.prefetch_slot.as_ref().map(|s| s.entry_id), Some(id1));
+    }
+
+    #[test]
+    fn test_preview_state_skips_active_track_and_clears_when_disabled() {
+        let mut app = App::new();
+        app.settings.preview_window = true;
+
+        let track_a = sample_track("Song A")
+            .with_stream_url("https://cdn.example.com/a.mp3")
+            .with_art_url("https://img.example.com/a.jpg");
+        let track_b = sample_track("Song B")
+            .with_stream_url("https://cdn.example.com/b.mp3")
+            .with_art_url("https://img.example.com/b.jpg");
+        app.tracks = vec![track_a.clone(), track_b.clone()];
+        app.selected = 0;
+
+        // Idle: preview stays inactive rather than duplicating main panel
+        assert_eq!(app.search_preview_state(), SearchPreviewState::Idle);
+
+        // Playing Track A while selecting Track A in search -> SameAsActive message
+        app.set_playing(track_a.clone());
+        assert_eq!(
+            app.search_preview_state(),
+            SearchPreviewState::SameAsActive(&track_a)
+        );
+        app.sync_preview_artwork(true);
+        assert!(app.preview_pending_url.is_none());
+        assert!(app.preview_settled_url.is_none());
+
+        // Selecting Track B in search while Track A plays -> Track(Track B)
+        app.selected = 1;
+        assert_eq!(
+            app.search_preview_state(),
+            SearchPreviewState::Track(&track_b)
+        );
+
+        // Disabling preview clears all state and disables preview work completely
+        app.preview_pending_url = Some("https://img.example.com/b.jpg".into());
+        app.preview_settled_url = Some("https://img.example.com/b.jpg".into());
+        app.preview_due_at = Some(Instant::now() + PREVIEW_ARTWORK_DEBOUNCE);
+        app.toggle_preview_window(true);
+        assert!(!app.settings.preview_window);
+        assert_eq!(app.status, "PREVIEW: OFF");
+        assert_eq!(app.search_preview_state(), SearchPreviewState::Disabled);
+        assert!(app.preview_pending_url.is_none());
+        assert!(app.preview_settled_url.is_none());
+        assert!(app.preview_due_at.is_none());
+        assert!(!app.is_preview_artwork_ready("https://img.example.com/b.jpg"));
+    }
+
+    #[test]
+    fn test_preview_artwork_debounce_and_cache_reuse() {
+        let _guard = crate::artwork::ARTWORK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::artwork::clear_memory_cache();
+
+        let mut app = App::new();
+        app.settings.preview_window = true;
+
+        let active = sample_track("Active").with_stream_url("https://cdn.example.com/active.mp3");
+        let t1 = sample_track("Result 1")
+            .with_stream_url("https://cdn.example.com/r1.mp3")
+            .with_art_url("https://img.example.com/r1_uncached.jpg");
+        let t2 = sample_track("Result 2")
+            .with_stream_url("https://cdn.example.com/r2.mp3")
+            .with_art_url("https://img.example.com/r2_uncached.jpg");
+        let cached_url = "https://img.example.com/r3_cached.jpg";
+        let t3 = sample_track("Result 3")
+            .with_stream_url("https://cdn.example.com/r3.mp3")
+            .with_art_url(cached_url);
+
+        app.set_playing(active);
+        app.tracks = vec![t1, t2, t3];
+
+        // Scrolling rapidly to t1 then t2 must NOT trigger immediate download before debounce settles
+        app.selected = 0;
+        app.sync_preview_artwork(true);
+        assert_eq!(
+            app.preview_pending_url.as_deref(),
+            Some("https://img.example.com/r1_uncached.jpg")
+        );
+        assert!(app.preview_settled_url.is_none());
+
+        app.selected = 1;
+        app.sync_preview_artwork(true);
+        assert_eq!(
+            app.preview_pending_url.as_deref(),
+            Some("https://img.example.com/r2_uncached.jpg")
+        );
+        assert!(!app.is_preview_artwork_ready("https://img.example.com/r2_uncached.jpg"));
+
+        // Settling debounce unlocks fetch for only the final selection
+        app.preview_due_at = Some(Instant::now() - Duration::from_millis(1));
+        app.sync_preview_artwork(true);
+        assert!(app.is_preview_artwork_ready("https://img.example.com/r2_uncached.jpg"));
+
+        // Pre-cached artwork in ART_CACHE becomes ready immediately without waiting on debounce
+        {
+            let mut cache = crate::artwork::art_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.insert(
+                (
+                    cached_url.to_string(),
+                    crate::artwork::decode::HQ_SOURCE_SIDE,
+                ),
+                crate::artwork::CacheEntry::Ready(Arc::new(image::DynamicImage::new_rgb8(32, 32))),
+            );
+        }
+        app.selected = 2;
+        app.sync_preview_artwork(true);
+        assert!(app.preview_pending_url.is_none());
+        assert_eq!(app.preview_settled_url.as_deref(), Some(cached_url));
+        assert!(app.is_preview_artwork_ready(cached_url));
+
+        crate::artwork::clear_memory_cache();
+    }
+
+    #[test]
+    fn test_preview_follows_tab_focus_between_search_and_queue_and_handles_edge_cases() {
+        let mut app = App::new();
+        app.settings.preview_window = true;
+
+        let track_a = sample_track("Active Track")
+            .with_stream_url("https://cdn.example.com/a.mp3")
+            .with_art_url("https://img.example.com/a.jpg");
+        let track_b = sample_track("Search Track")
+            .with_stream_url("https://cdn.example.com/b.mp3")
+            .with_art_url("https://img.example.com/b.jpg");
+        let track_q = sample_track("Queued Track")
+            .with_stream_url("https://cdn.example.com/q.mp3")
+            .with_art_url("https://img.example.com/q.jpg");
+
+        app.tracks = vec![track_a.clone(), track_b.clone()];
+        app.selected = 1;
+        app.set_playing(track_a.clone());
+
+        // Search focus previews Track B
+        assert_eq!(
+            app.search_preview_state(),
+            SearchPreviewState::Track(&track_b)
+        );
+        app.sync_preview_artwork(true);
+        assert_eq!(
+            app.preview_pending_url.as_deref(),
+            Some("https://img.example.com/b.jpg")
+        );
+
+        // Tab to empty Queue -> QueueEmpty state and clears Search's pending preview debounce
+        app.toggle_focus();
+        assert_eq!(app.list_focus, ListFocus::Queue);
+        assert_eq!(app.search_preview_state(), SearchPreviewState::QueueEmpty);
+        app.sync_preview_artwork(true);
+        assert!(app.preview_pending_url.is_none());
+        assert!(app.preview_settled_url.is_none());
+
+        // Enqueue Track A (same as active) and Track Q
+        app.enqueue(track_a.clone());
+        let q_id = app.enqueue(track_q.clone()).unwrap();
+
+        app.queue_selected = 0;
+        assert_eq!(
+            app.search_preview_state(),
+            SearchPreviewState::SameAsActive(&track_a)
+        );
+
+        app.queue_selected = 1;
+        assert_eq!(
+            app.search_preview_state(),
+            SearchPreviewState::Track(&track_q)
+        );
+        app.sync_preview_artwork(true);
+        assert_eq!(
+            app.preview_pending_url.as_deref(),
+            Some("https://img.example.com/q.jpg")
+        );
+
+        // If Track Q becomes the resolving track while still in queue -> SameAsActive (LOADING IN PLAYER)
+        app.set_resolving(track_q.clone(), PlaybackSource::Queue { entry_id: q_id });
+        assert_eq!(
+            app.search_preview_state(),
+            SearchPreviewState::SameAsActive(&track_q)
+        );
+
+        // Tab back to Search restores Search track preview
+        app.toggle_focus();
+        assert_eq!(app.list_focus, ListFocus::Search);
+        assert_eq!(
+            app.search_preview_state(),
+            SearchPreviewState::Track(&track_b)
+        );
     }
 }

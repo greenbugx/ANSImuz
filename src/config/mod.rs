@@ -242,6 +242,8 @@ pub struct Settings {
     pub art_hq: bool,
     #[serde(default)]
     pub art_palette: bool,
+    #[serde(default = "default_true")]
+    pub preview_window: bool,
     #[serde(default)]
     pub provider: Provider,
     #[serde(default)]
@@ -282,6 +284,8 @@ struct SettingsDeser {
     art_hq: bool,
     #[serde(default)]
     art_palette: bool,
+    #[serde(default = "default_true")]
+    preview_window: bool,
     #[serde(default)]
     provider: Provider,
     #[serde(default)]
@@ -308,6 +312,7 @@ impl<'de> Deserialize<'de> for Settings {
             audio_cache: raw.audio_cache,
             art_hq: raw.art_hq,
             art_palette: raw.art_palette,
+            preview_window: raw.preview_window,
             provider: raw.provider,
             discord: DiscordConfig {
                 enabled,
@@ -327,6 +332,7 @@ impl Default for Settings {
             audio_cache: false,
             art_hq: true,
             art_palette: false,
+            preview_window: true,
             provider: Provider::YtMusic,
             discord: DiscordConfig::default(),
             backend: Backend::Native,
@@ -360,6 +366,7 @@ impl Settings {
                 "audio_cache" => settings.audio_cache = value.trim() == "true",
                 "art_hq" => settings.art_hq = value.trim() == "true",
                 "art_palette" => settings.art_palette = value.trim() == "true",
+                "preview_window" => settings.preview_window = value.trim() == "true",
                 "provider" => {
                     settings.provider = match value.trim().trim_matches('"').to_lowercase().as_str()
                     {
@@ -399,6 +406,9 @@ impl Settings {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        if cfg!(test) {
+            return Ok(());
+        }
         let path = config_path();
 
         if let Some(parent) = path.parent() {
@@ -671,6 +681,7 @@ mod tests {
             audio_cache: true,
             art_hq: false,
             art_palette: true,
+            preview_window: false,
             provider: Provider::Spotify,
             discord: DiscordConfig {
                 enabled: true,
@@ -686,6 +697,7 @@ mod tests {
         assert!(toml_str.contains("audio_cache = true"));
         assert!(toml_str.contains("art_hq = false"));
         assert!(toml_str.contains("art_palette = true"));
+        assert!(toml_str.contains("preview_window = false"));
         assert!(toml_str.contains("provider = \"spotify\""));
         assert!(toml_str.contains("backend = \"cli\""));
         assert!(toml_str.contains("auto_update_ytdlp = \"on\""));
@@ -806,6 +818,10 @@ litterbox_expiry = "72h"
         assert!(
             !loaded.discord.enabled,
             "Existing config without discord setting must default to false"
+        );
+        assert!(
+            loaded.preview_window,
+            "Existing config without preview_window setting must default to true"
         );
     }
 

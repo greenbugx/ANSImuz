@@ -10,7 +10,7 @@ use crate::ui::components::{
     controls::render_controls,
     logo::{bitmap_lines, logo_bitmap, scale_bitmap},
     progress::render_progress_bar,
-    queue_list::render_queue_list,
+    queue_list::render_queue_list_with_scroll,
     search_box::render_search_box,
     track_list::render_track_list,
     volume_timer::render_volume_timer,
@@ -38,6 +38,8 @@ pub struct PlayerLayout {
     pub col_left: Rect,
     pub col_player: Rect,
     pub col_queue: Rect,
+    pub queue_area: Rect,
+    pub preview_area: Rect,
     pub search_area: Rect,
     pub keybinds_area: Rect,
     pub show_logo: bool,
@@ -73,6 +75,10 @@ impl PlayerLayout {
 }
 
 pub fn layout_player(area: Rect) -> PlayerLayout {
+    layout_player_with_preview(area, crate::config::Settings::default().preview_window)
+}
+
+pub fn layout_player_with_preview(area: Rect, show_preview: bool) -> PlayerLayout {
     let (col_left, col_player, col_queue) = if area.width >= 120 {
         // Wide (>= 120 cols):
         //Balanced proportional three-panel layout
@@ -137,12 +143,26 @@ pub fn layout_player(area: Rect) -> PlayerLayout {
     let search_area = left_sections[0];
     let keybinds_area = left_sections[1];
 
+    let (queue_area, preview_area) =
+        if show_preview && col_queue.width >= 8 && col_queue.height >= 12 {
+            let top_h = col_queue.height / 2;
+            let bottom_h = col_queue.height.saturating_sub(top_h);
+            let sections =
+                Layout::vertical([Constraint::Length(top_h), Constraint::Length(bottom_h)])
+                    .split(col_queue);
+            (sections[0], sections[1])
+        } else {
+            (col_queue, Rect::default())
+        };
+
     let panel = layout_player_panel(col_player, true);
 
     PlayerLayout {
         col_left,
         col_player,
         col_queue,
+        queue_area,
+        preview_area,
         search_area,
         keybinds_area,
         show_logo: panel.show_logo,
@@ -270,7 +290,7 @@ pub fn render_player(
     playback: Option<(f64, Option<f64>)>,
     theme: &Theme,
 ) {
-    let layout = layout_player(area);
+    let layout = layout_player_with_preview(area, app.settings.preview_window);
     let has_queue_panel = layout.col_queue.width >= 8;
     let is_search_focused = app.list_focus == ListFocus::Search;
     let is_queue_focused = app.list_focus == ListFocus::Queue;
@@ -296,11 +316,12 @@ pub fn render_player(
         let queue_inner = queue_block.inner(layout.search_area);
         frame.render_widget(queue_block, layout.search_area);
 
-        render_queue_list(
+        render_queue_list_with_scroll(
             frame,
             queue_inner,
             &app.queue,
             app.queue_selected,
+            &app.queue_scroll_offset,
             true,
             theme,
         );
@@ -403,13 +424,13 @@ pub fn render_player(
     let panel = layout.panel_layout();
     render_player_panel(frame, &panel, layout.col_player, app, playback, theme);
 
-    // RIGHT SECTION: Queue
+    // RIGHT SECTION: Queue + optional Preview
     // only rendered when wide enough for 3-panel layout
     if has_queue_panel {
         let count = app.queue.len();
-        let queue_title = if layout.col_queue.width >= 16 {
+        let queue_title = if layout.queue_area.width >= 16 {
             format!(" UP NEXT ({count}) ")
-        } else if layout.col_queue.width >= 10 {
+        } else if layout.queue_area.width >= 10 {
             format!(" Q ({count}) ")
         } else {
             " Q ".to_string()
@@ -434,17 +455,175 @@ pub fn render_player(
                 queue_title,
                 queue_title_style,
             )]));
-        let queue_inner = queue_block.inner(layout.col_queue);
-        frame.render_widget(queue_block, layout.col_queue);
+        let queue_inner = queue_block.inner(layout.queue_area);
+        frame.render_widget(queue_block, layout.queue_area);
 
-        render_queue_list(
+        render_queue_list_with_scroll(
             frame,
             queue_inner,
             &app.queue,
             app.queue_selected,
+            &app.queue_scroll_offset,
             is_queue_focused,
             theme,
         );
+
+        if app.settings.preview_window
+            && layout.preview_area.width >= 8
+            && layout.preview_area.height >= 3
+        {
+            render_preview_panel(frame, layout.preview_area, app, theme);
+        }
+    }
+}
+
+fn render_preview_centered_message(
+    frame: &mut Frame,
+    inner: Rect,
+    lines: &[(String, ratatui::style::Style)],
+) {
+    if inner.width == 0 || inner.height == 0 || lines.is_empty() {
+        return;
+    }
+
+    let visible: Vec<Line<'_>> = lines
+        .iter()
+        .take(inner.height as usize)
+        .map(|(text, style)| {
+            Line::from(Span::styled(truncate(text, inner.width as usize), *style)).centered()
+        })
+        .collect();
+    let y_offset = inner.height.saturating_sub(visible.len() as u16) / 2;
+    let centered = Rect {
+        x: inner.x,
+        y: inner.y + y_offset,
+        width: inner.width,
+        height: inner.height.saturating_sub(y_offset),
+    };
+    frame.render_widget(
+        Paragraph::new(visible).alignment(Alignment::Center),
+        centered,
+    );
+}
+
+fn render_preview_panel(frame: &mut Frame, area: Rect, app: &App, theme: &Theme) {
+    let title_text = if area.width >= 20 {
+        match app.list_focus {
+            ListFocus::Search => " PREVIEW (SEARCH) ",
+            ListFocus::Queue => " PREVIEW (QUEUE) ",
+        }
+    } else if area.width >= 13 {
+        " PREVIEW "
+    } else if area.width >= 8 {
+        " PREV "
+    } else {
+        " P "
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.dim)
+        .title(Line::from(vec![Span::styled(title_text, theme.primary)]));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    if inner.width < 4 || inner.height < 2 {
+        return;
+    }
+
+    match app.search_preview_state() {
+        crate::app::SearchPreviewState::Disabled => {}
+        crate::app::SearchPreviewState::Idle => {
+            let hint = match app.list_focus {
+                ListFocus::Search => "other search results",
+                ListFocus::Queue => "queued songs",
+            };
+            render_preview_centered_message(
+                frame,
+                inner,
+                &[
+                    ("NOTHING PLAYING".to_string(), theme.primary),
+                    ("Play a song to preview".to_string(), theme.dim),
+                    (hint.to_string(), theme.dim),
+                ],
+            );
+        }
+        crate::app::SearchPreviewState::Searching => {
+            render_preview_centered_message(
+                frame,
+                inner,
+                &[("Searching...".to_string(), theme.dim)],
+            );
+        }
+        crate::app::SearchPreviewState::NoResults => {
+            let msg = if app.last_query.is_empty() {
+                "Search a song to preview"
+            } else {
+                "No search results"
+            };
+            render_preview_centered_message(frame, inner, &[(msg.to_string(), theme.dim)]);
+        }
+        crate::app::SearchPreviewState::QueueEmpty => {
+            render_preview_centered_message(
+                frame,
+                inner,
+                &[
+                    ("Queue is empty".to_string(), theme.primary),
+                    ("Add songs to preview".to_string(), theme.dim),
+                ],
+            );
+        }
+        crate::app::SearchPreviewState::SameAsActive(track) => {
+            let label = if app
+                .current_track()
+                .is_some_and(|cur| track.same_identity(cur))
+            {
+                "CURRENTLY PLAYING"
+            } else {
+                "LOADING IN PLAYER"
+            };
+            let mut lines = vec![(label.to_string(), theme.bold_primary)];
+            if inner.height >= 4 {
+                lines.push((String::new(), theme.dim));
+            }
+            lines.push((track.title.clone(), theme.primary));
+            if !track.artist.trim().is_empty() {
+                lines.push((track.artist.clone(), theme.dim));
+            }
+            render_preview_centered_message(frame, inner, &lines);
+        }
+        crate::app::SearchPreviewState::Track(track) => {
+            let url = track.art_url.as_deref().unwrap_or("").trim();
+            if inner.height < 7 || url.is_empty() {
+                let mut lines = Vec::new();
+                if url.is_empty() && inner.height >= 4 {
+                    lines.push(("NO ARTWORK".to_string(), theme.dim));
+                }
+                lines.push((track.title.clone(), theme.bold_primary));
+                if !track.artist.trim().is_empty() {
+                    lines.push((track.artist.clone(), theme.dim));
+                }
+                render_preview_centered_message(frame, inner, &lines);
+            } else if app.is_preview_artwork_ready(url) {
+                crate::artwork::render_art(
+                    frame,
+                    inner,
+                    url,
+                    &track.title,
+                    &track.artist,
+                    app.settings.art_hq,
+                    Some(theme.accent),
+                );
+            } else {
+                crate::artwork::render_art_loading(
+                    frame,
+                    inner,
+                    &track.title,
+                    &track.artist,
+                    Some(theme.accent),
+                );
+            }
+        }
     }
 }
 
@@ -1087,5 +1266,221 @@ mod tests {
             found_lyrics,
             "Keybinds panel must display 'L' and 'LYRICS' on wide display"
         );
+    }
+
+    #[test]
+    fn test_layout_preview_window_half_split_and_full_queue_when_off() {
+        let area = Rect::new(0, 0, 140, 30);
+
+        let with_preview = layout_player_with_preview(area, true);
+        assert_eq!(with_preview.queue_area.width, with_preview.col_queue.width);
+        assert_eq!(with_preview.queue_area.height, 15);
+        assert_eq!(with_preview.preview_area.height, 15);
+        assert_eq!(
+            with_preview.preview_area.y,
+            with_preview.queue_area.y + with_preview.queue_area.height
+        );
+
+        let without_preview = layout_player_with_preview(area, false);
+        assert_eq!(without_preview.queue_area, without_preview.col_queue);
+        assert_eq!(without_preview.queue_area.height, 30);
+        assert_eq!(without_preview.preview_area, Rect::default());
+    }
+
+    #[test]
+    fn test_render_preview_panel_states_and_cached_artwork() {
+        use crate::music::Track;
+        use std::sync::Arc;
+
+        let _guard = crate::artwork::ARTWORK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::artwork::clear_memory_cache();
+
+        let mut app = App::new();
+        app.settings.art_hq = false;
+        let theme = Theme::new(None);
+        let area = Rect::new(0, 0, 140, 30);
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        let active =
+            Track::new("Current Song", "Artist A").with_stream_url("https://stream.example.com/a");
+        let matching_search_art = "https://img.example.com/same_track_art.jpg";
+        let matching_search = Track::new("Current Song", "Artist A")
+            .with_stream_url("https://stream.example.com/a")
+            .with_art_url(matching_search_art);
+        let preview_url = "https://img.example.com/preview_cached.jpg";
+        let other = Track::new("Candidate Song", "Artist B")
+            .with_stream_url("https://stream.example.com/b")
+            .with_art_url(preview_url);
+
+        app.tracks = vec![matching_search, other];
+        app.set_playing(active);
+
+        // 1. When preview_window is OFF: queue extends full height and no PREVIEW box appears
+        app.settings.preview_window = false;
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        let off_buf = terminal.backend().buffer();
+        let off_layout = layout_player_with_preview(area, false);
+        let off_text: String = (off_layout.col_queue.y
+            ..off_layout.col_queue.y + off_layout.col_queue.height)
+            .map(|y| {
+                (off_layout.col_queue.x..off_layout.col_queue.x + off_layout.col_queue.width)
+                    .map(|x| off_buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect();
+        assert!(!off_text.contains("PREVIEW"));
+
+        // 2. When ON and hovered track matches active track: meaningful message, no duplicate art
+        app.settings.preview_window = true;
+        app.selected = 0;
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        let same_buf = terminal.backend().buffer();
+        let on_layout = layout_player_with_preview(area, true);
+        let preview_text = |buf: &ratatui::buffer::Buffer| -> String {
+            (on_layout.preview_area.y..on_layout.preview_area.y + on_layout.preview_area.height)
+                .map(|y| {
+                    (on_layout.preview_area.x
+                        ..on_layout.preview_area.x + on_layout.preview_area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect()
+        };
+        let same_rendered = preview_text(same_buf);
+        assert!(same_rendered.contains("PREVIEW"));
+        assert!(same_rendered.contains("CURRENTLY PLAYING"));
+        assert!(same_rendered.contains("Current Song"));
+        assert!(!same_rendered.contains("Select another result"));
+        assert!(
+            crate::artwork::artwork_status(matching_search_art, 0).is_none(),
+            "Preview must not fetch artwork when selected search track matches active track"
+        );
+
+        // 3. When ON and hovered track differs + artwork cached: displays art & title/artist cleanly
+        {
+            let mut cache = crate::artwork::art_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.insert(
+                (
+                    preview_url.to_string(),
+                    crate::artwork::decode::HQ_SOURCE_SIDE,
+                ),
+                crate::artwork::CacheEntry::Ready(Arc::new(image::DynamicImage::new_rgb8(40, 40))),
+            );
+        }
+        app.selected = 1;
+        app.sync_preview_artwork(true);
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        let other_buf = terminal.backend().buffer();
+        let other_rendered = preview_text(other_buf);
+        assert!(other_rendered.contains("PREVIEW (SEARCH)"));
+        assert!(other_rendered.contains("Candidate Song"));
+        assert!(other_rendered.contains("Artist B"));
+        assert!(
+            other_rendered.contains('▀'),
+            "Cached artwork must render pixel blocks inside preview window"
+        );
+
+        crate::artwork::clear_memory_cache();
+    }
+
+    #[test]
+    fn test_render_preview_switches_between_search_and_queue_with_tab() {
+        use crate::music::Track;
+        use std::sync::Arc;
+
+        let _guard = crate::artwork::ARTWORK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::artwork::clear_memory_cache();
+
+        let mut app = App::new();
+        app.settings.preview_window = true;
+        app.settings.art_hq = false;
+        let theme = Theme::new(None);
+        let area = Rect::new(0, 0, 140, 30);
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let layout = layout_player_with_preview(area, true);
+        let preview_text = |buf: &ratatui::buffer::Buffer| -> String {
+            (layout.preview_area.y..layout.preview_area.y + layout.preview_area.height)
+                .map(|y| {
+                    (layout.preview_area.x..layout.preview_area.x + layout.preview_area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect()
+        };
+
+        let active =
+            Track::new("Active Song", "Artist A").with_stream_url("https://stream.example.com/a");
+        let search_other = Track::new("Search Result", "Search Artist")
+            .with_stream_url("https://stream.example.com/s");
+        let queue_art = "https://img.example.com/queue_cached.jpg";
+        let queue_other = Track::new("Queue Preview Song", "Queue Artist")
+            .with_stream_url("https://stream.example.com/q")
+            .with_art_url(queue_art);
+
+        {
+            let mut cache = crate::artwork::art_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.insert(
+                (
+                    queue_art.to_string(),
+                    crate::artwork::decode::HQ_SOURCE_SIDE,
+                ),
+                crate::artwork::CacheEntry::Ready(Arc::new(image::DynamicImage::new_rgb8(40, 40))),
+            );
+        }
+
+        app.tracks = vec![search_other];
+        app.selected = 0;
+        app.set_playing(active);
+
+        // Initially focused on Search -> PREVIEW (SEARCH)
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        let s_text = preview_text(terminal.backend().buffer());
+        assert!(s_text.contains("PREVIEW (SEARCH)"));
+        assert!(s_text.contains("Search Result"));
+
+        // Tab to empty Queue -> PREVIEW (QUEUE) shows Queue is empty
+        app.toggle_focus();
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        let q_empty = preview_text(terminal.backend().buffer());
+        assert!(q_empty.contains("PREVIEW (QUEUE)"));
+        assert!(q_empty.contains("Queue is empty"));
+
+        // Enqueue song and preview it in Queue mode
+        app.enqueue(queue_other);
+        app.queue_selected = 0;
+        app.sync_preview_artwork(true);
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        let q_filled = preview_text(terminal.backend().buffer());
+        assert!(q_filled.contains("PREVIEW (QUEUE)"));
+        assert!(q_filled.contains("Queue Preview Song"));
+        assert!(q_filled.contains("Queue Artist"));
+        assert!(
+            q_filled.contains('▀'),
+            "Queue preview must render cached artwork when focused via Tab"
+        );
+
+        crate::artwork::clear_memory_cache();
     }
 }

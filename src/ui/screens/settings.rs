@@ -9,6 +9,8 @@ use ratatui::{
 use crate::config::{Provider, Settings};
 use crate::ui::theme::Theme;
 
+pub const SETTINGS_COUNT: usize = 8;
+
 pub fn render_settings(
     frame: &mut Frame,
     area: Rect,
@@ -29,6 +31,12 @@ pub fn render_settings(
 
     let palette_state = if settings.art_palette { "ON" } else { "OFF" };
     let palette_style = if settings.art_palette {
+        bold_primary
+    } else {
+        dim
+    };
+    let preview_state = if settings.preview_window { "ON" } else { "OFF" };
+    let preview_style = if settings.preview_window {
         bold_primary
     } else {
         dim
@@ -83,6 +91,12 @@ pub fn render_settings(
             palette_state.to_string(),
             palette_style,
             "Tint the selected track with the artwork colors".to_string(),
+        ),
+        (
+            "Preview Window:".to_string(),
+            preview_state.to_string(),
+            preview_style,
+            "Preview focused Search/Queue artwork below queue while playing".to_string(),
         ),
         (
             "Discord RPC:".to_string(),
