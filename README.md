@@ -40,10 +40,14 @@ ANSImuz is built with Rust, Ratatui, Python, [`ytmusicapi`](https://github.com/s
 ## Features
 
 - **Multi-Source Streaming**: Search and stream high-quality music directly from YouTube Music and Spotify.
+- **Direct URL & Playlist Import**: Paste Spotify or YouTube/YouTube Music song, album, or playlist links directly into the search bar to queue playlists or resolve single tracks immediately.
+> [!WARNING]
+> Private playlist(s) are not supported and will not add any songs to the queue!
 - **Zero-Dependency Playback**: Bundles its embedded `yt-dlp` resolver, QuickJS runtime, and native `libmpv` playback engine, so no separate `yt-dlp` or `mpv` executable is required.
 - **In-App Resolver Updates**: Check for and install verified `yt-dlp` updates from the Command Palette (`:update-ytdlp`) or automatically via **Settings** (**`S`**), with active status shown on the **About** (**`?`**) screen.
 - **Synchronized Karaoke Lyrics**: Real-time line and syllable-synchronized lyrics with duet alignment and background vocal streams.
-- **Queue Management**: Add songs, remove them, or reorder upcoming tracks with intuitive keyboard shortcuts.
+- **Queue Management**: Add, remove, reorder, and smoothly scroll long queues (`PageUp` / `PageDown` / `Home` / `End` with scrollbar).
+- **Search & Queue Preview Window**: Configurable preview panel below the queue (`Shift+P` or **Settings**) displaying cached album artwork and details for highlighted Search or Queue tracks without interrupting active playback.
 - **Session History**: Jump back to previously played songs from your current listening session.
 - **Terminal Album Artwork**: High-resolution album covers rendered directly in your terminal using adaptive block art.
 - **Adaptive Terminal Layout**: Dynamic interface that resizes gracefully to fit any terminal size.
@@ -223,19 +227,24 @@ Or add it to a NixOS / Home Manager flake:
 
 | Key | Context | Action |
 |---|---|---|
-| `Tab` | Navigation | Switch focus between Search Results and Queue |
+| `Tab` | Navigation | Switch focus between Search Results and Queue (also updates Preview Window target) |
 | `↑` / `↓` | Navigation | Select track in focused list |
+| `PageUp` / `PageDown` | Navigation | Scroll focused Search or Queue list by page |
+| `Home` / `End` | Navigation | Jump to top or bottom of focused Search or Queue list |
 | `Enter` | Navigation | Play selected track from focused list |
 | `A` | Navigation (Search) | Add highlighted search track to queue |
 | `Delete` | Navigation (Queue) | Remove highlighted track from queue |
 | `Alt+↑` / `Alt+↓` | Navigation (Queue) | Move highlighted queue track up / down |
+| `Shift+P` | Navigation | Toggle Preview Window (`ON` / `OFF`) |
+| `Ctrl+V` | Search / Palette | Paste search query, track URL, or playlist URL from clipboard |
+| `Ctrl+U` | Search / Palette | Clear search or command palette input |
 | `Space` | Global | Play / Pause playback |
 | `←` | Global | Play previously played track (session history) |
 | `→` | Global | Play next track in queue |
 | `X` | Global | Toggle queue shuffle |
 | `R` | Global | Cycle repeat mode (Off → All → One) |
 | `+` / `-` | Global | Adjust volume (±5%) |
-| `/` | Navigation | Focus search bar |
+| `/` | Navigation | Focus search bar (queries and track/playlist URLs) |
 | `L` | Global | Toggle synchronized lyrics view |
 | `S` | Global | Open settings screen |
 | `:` | Global | Open command palette |

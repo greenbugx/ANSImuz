@@ -193,11 +193,11 @@ ANSImuz/
 ├── src/
 │   ├── app/              # Application loop, state machine, and orchestration
 │   │   ├── runner.rs         # Main event loop, warmup status, and terminal drawing
-│   │   ├── playback.rs       # Playback lifecycle, queue sequencing, direct URL retry
-│   │   ├── search.rs         # Search result handling, refetching, and pagination
-│   │   ├── events.rs         # Raw key event handling and input routing
+│   │   ├── playback.rs       # Playback lifecycle, queue sequencing & recovery, direct URL retry
+│   │   ├── search.rs         # Search/playlist/URL result handling, refetching, and pagination
+│   │   ├── events.rs         # Key/paste/clipboard event handling and input routing
 │   │   ├── commands.rs       # Command palette actions and dispatch
-│   │   ├── state.rs          # Authoritative PlaybackState and application state
+│   │   ├── state.rs          # PlaybackState, debounced reorder prefetch, preview & scroll state
 │   │   └── mod.rs            # App module re-exports
 │   ├── artwork/          # Terminal image decoding, memory cache, resize cache, renderer
 │   ├── config/           # Settings persistence (TOML), platform cache dirs, atomic writes
@@ -232,11 +232,12 @@ ANSImuz/
 │   │   └── mod.rs            # ytdlp module exports
 │   ├── terminal/         # Terminal raw mode setup and clean teardown
 │   ├── ui/               # Ratatui components, screens, and themes
+│   │   ├── components/       # Reusable UI widgets (scrollable queue list, search box, controls)
 │   │   ├── screens/
 │   │   │   ├── about.rs          # About screen with resolver/yt-dlp status
 │   │   │   ├── command_palette.rs # Command palette overlay
 │   │   │   ├── lyrics.rs         # Karaoke display, duet alignment, zero-alloc word views
-│   │   │   ├── player.rs         # Active playback display and visualizer
+│   │   │   ├── player.rs         # Active playback display, half-split queue/preview, visualizer
 │   │   │   ├── quit_dialog.rs    # Quit confirmation overlay
 │   │   │   ├── settings.rs       # In-app settings configuration
 │   │   │   └── search.rs         # Track search list and queue view
@@ -295,6 +296,8 @@ ANSImuz/
 - **Non-blocking TUI**: Never block the main TUI rendering thread. Long-running tasks (network fetches, PyO3 queries, stream resolutions) must execute asynchronously on background worker threads and communicate via channels.
 - **Queue & Playback Separation**: Search results (`app.tracks`) are strictly for track discovery. Playback sequencing (`Next`, `Previous`, `Shuffle`, `Repeat`) operates exclusively on the playback queue (`app.queue`) and session history (`app.history`), never cycling through search results.
 - **Queue Deduplication**: Use `app.enqueue()` or `app.queue_contains()` to prevent duplicate tracks from being enqueued.
+- **Queue Failure Recovery**: Preserve `QueueFailureFallback { pos, next_entry_id }` when removing or resolving queued entries so failures advance forward from the failed position instead of jumping back to queue index `0`.
+- **Preview & UI Scroll Isolation**: Keep `SearchPreviewState`, preview artwork debouncing (`PREVIEW_ARTWORK_DEBOUNCE`), and `queue_scroll_offset` purely UI-scoped so they never mutate queue playback order or prefetcher state, and clear/skip preview work completely when `settings.preview_window` is disabled.
 - **Unicode Safety**: Never slice strings by raw byte offsets when displaying text in the TUI. Use character-based bounds or the project's `truncate` helper (`crate::ui::theme::truncate`) to prevent panics on multibyte characters.
 - **Runtime Data Paths**: Locate `backend/` and `assets/` only through `crate::paths::data_dir()`. Never use `env!("CARGO_MANIFEST_DIR")` or other compile-time paths for runtime assets, because that bakes the build directory into release binaries and breaks packaged installs. Use `option_env!` only for optional build-time overrides such as `ANSIMUZ_DATA_DIR`.
 - **Cross-Platform IPC**: MPV communication uses `IpcEndpoint` and `IpcStream` (`crate::playback::ipc`). On Unix, endpoints use filesystem paths (`.sock`), and on Windows, endpoints use named pipes (`\\.\pipe\...`). Never invoke filesystem existence checks or deletions (`Path::exists()`, `fs::remove_file()`) on Windows named pipes.
@@ -366,10 +369,11 @@ The Discord Rich Presence subsystem (`src/discord/`) integrates real-time playba
 
 3. **Background Worker Actor (`src/discord/worker.rs`)**:
    - Supervised background thread receiving `DiscordCommand` events.
+   - Delays initial presence publication briefly (`ARTWORK_GRACE_PERIOD`) for unresolved artwork before falling back to the default logo, syncing position cleanly afterward.
    - Auto-reconnection with exponential backoff: 10s → 20s → 40s → capped at 60s. Backoff resets immediately upon successful handshake.
    
 4. **Artwork Pipeline (`src/discord/artwork/`)**:
-   - Format detection, dimensions checks, multipart uploaders (Imgdb, Catbox, Litterbox), SSRF validation, and persistent disk caching with LRU pruning.
+   - Format detection, dimension checks, 1:1 square center-cropping + `Lanczos3` JPEG normalization (`JPEG_QUALITY = 92`), YouTube `maxresdefault` → `hqdefault` fallback, multipart uploaders (Imgdb, Catbox, Litterbox), SSRF validation, and persistent disk caching with LRU pruning.
 
 ---
 
