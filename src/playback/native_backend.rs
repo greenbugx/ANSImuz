@@ -413,6 +413,25 @@ impl NativeBackend {
         }
     }
 
+    pub fn seek(&mut self, seconds: f64) -> Result<(), String> {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err("Invalid seek position".into());
+        }
+        if self.is_mock {
+            return Ok(());
+        }
+        if !self.playing {
+            return Err("Nothing is playing.".into());
+        }
+        if let Some(ref mut mpv) = self.mpv {
+            mpv.seek(seconds)?;
+            self.translator.reset_last_pos();
+            Ok(())
+        } else {
+            Err("Native player instance not initialized".into())
+        }
+    }
+
     pub fn set_volume(&mut self, volume: u8) -> Result<(), String> {
         if self.is_mock {
             return Ok(());
@@ -483,6 +502,9 @@ mod tests {
         assert!(res.is_ok());
         assert!(backend.is_playing());
         assert_eq!(backend.generation(), 1);
+        assert!(backend.seek(12.0).is_ok());
+        assert!(backend.seek(-1.0).is_err());
+        assert!(backend.seek(f64::NAN).is_err());
 
         backend.prefetch_later("https://example.com/track", 1);
         backend.stop();

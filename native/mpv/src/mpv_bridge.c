@@ -608,7 +608,7 @@ int ansimuz_mpv_stop(ansimuz_mpv *player) {
  * Guard checks against negative values to fail fast before hitting the core.
  */
 int ansimuz_mpv_seek(ansimuz_mpv *player, double seconds) {
-    if (!player || !player->handle || seconds < 0.0) {
+    if (!player || !player->handle || !isfinite(seconds) || seconds < 0.0) {
         return MPV_ERROR_INVALID_PARAMETER;
     }
 

@@ -37,6 +37,10 @@ impl Translator {
         self.paused = paused;
     }
 
+    pub fn reset_last_pos(&mut self) {
+        self.last_pos_sent = -1.0;
+    }
+
     pub fn translate(
         &mut self,
         ev: NativeEventData,
@@ -293,5 +297,42 @@ mod tests {
             error_code: 0,
         };
         assert_eq!(t.translate(file_loaded, &|c| format!("err {c}")), None);
+    }
+
+    #[test]
+    fn test_reset_last_pos_allows_small_seek_timepos_event() {
+        let mut t = Translator::new();
+        t.begin(1, 5);
+
+        let initial = NativeEventData {
+            event_type: NativeEventType::PropertyChange,
+            load_id: 1,
+            property: NativeProperty::TimePos,
+            value: 0.15,
+            end_reason: NativeEndReason::Unknown,
+            error_code: 0,
+        };
+        assert!(t.translate(initial, &|c| format!("err {c}")).is_some());
+
+        let seek_to_zero = NativeEventData {
+            event_type: NativeEventType::PropertyChange,
+            load_id: 1,
+            property: NativeProperty::TimePos,
+            value: 0.0,
+            end_reason: NativeEndReason::Unknown,
+            error_code: 0,
+        };
+        // Without reset, 0.15 to 0.0 delta is below the 0.25s coalesce threshold
+        assert_eq!(t.translate(seek_to_zero, &|c| format!("err {c}")), None);
+
+        t.reset_last_pos();
+        assert_eq!(
+            t.translate(seek_to_zero, &|c| format!("err {c}")),
+            Some(PlayerEvent::Position {
+                generation: 5,
+                elapsed: 0.0,
+                duration: None,
+            })
+        );
     }
 }

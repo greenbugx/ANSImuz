@@ -182,6 +182,7 @@ pub struct App {
     pub history: VecDeque<Track>,
     pub playback_state: PlaybackState,
     pub current_position: Option<Duration>,
+    pub seek_sync: Option<(Instant, f64, f64)>,
     pub discord_worker: Option<crate::discord::DiscordWorker>,
     pub lyrics_state: crate::lyrics::LyricsState,
     pub lyrics_synchronizer: crate::lyrics::LyricsSynchronizer,
@@ -252,6 +253,7 @@ impl App {
             queue_failure_fallback: None,
             playback_state: PlaybackState::Stopped,
             current_position: None,
+            seek_sync: None,
             discord_worker: None,
             lyrics_state: crate::lyrics::LyricsState::new(),
             lyrics_synchronizer: crate::lyrics::LyricsSynchronizer::new(),
@@ -379,6 +381,7 @@ impl App {
     pub fn set_stopped(&mut self) {
         self.playback_state = PlaybackState::Stopped;
         self.current_position = None;
+        self.seek_sync = None;
         self.pending_queue_entry_id = None;
         self.playing = None;
     }
@@ -437,12 +440,14 @@ impl App {
         if let PlaybackState::Resolving { active, .. } = &mut self.playback_state {
             *active = None;
             self.playing = None;
+            self.seek_sync = None;
         }
     }
 
     pub fn set_playing(&mut self, track: Track) {
         self.playback_state = PlaybackState::Playing { track };
         self.current_position = Some(Duration::ZERO);
+        self.seek_sync = None;
         self.pending_queue_entry_id = None;
     }
 

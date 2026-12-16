@@ -1,5 +1,5 @@
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::state::{App, QueueFailureFallback};
 use crate::music::{PlaybackSource, ResolveResponse, Track};
@@ -256,6 +256,78 @@ pub fn recover_queue_failure(
     false
 }
 
+pub fn seek_playback(
+    app: &mut App,
+    player: &mut AudioPlayer,
+    player_tx: &Sender<PlayerEvent>,
+    delta_secs: f64,
+) {
+    if !delta_secs.is_finite() {
+        return;
+    }
+    let Some(duration_secs) = app.current_track().map(|t| {
+        t.duration_ms
+            .filter(|&ms| ms > 0)
+            .map(|ms| ms as f64 / 1000.0)
+    }) else {
+        return;
+    };
+
+    let current_secs = app.current_position.map_or(0.0, |d| d.as_secs_f64());
+    let mut target_secs = (current_secs + delta_secs).max(0.0);
+    if let Some(dur) = duration_secs {
+        target_secs = target_secs.min(dur);
+    }
+    if (target_secs - current_secs).abs() < 0.05 && app.seek_sync.is_none() {
+        return;
+    }
+
+    if let Err(error) = player.seek(target_secs) {
+        app.set_status(format!("SEEK ERROR: {error}"));
+        return;
+    }
+
+    // Preserve earlier origin only when stepping further in the same direction
+    let origin_secs = match app.seek_sync {
+        Some((_, prev, prev_target))
+            if (target_secs - current_secs) * (prev_target - prev) > 0.0 =>
+        {
+            prev
+        }
+        _ => current_secs,
+    };
+    if (target_secs - origin_secs).abs() >= 0.1 {
+        app.seek_sync = Some((
+            Instant::now() + Duration::from_millis(1500),
+            origin_secs,
+            target_secs,
+        ));
+    } else {
+        app.seek_sync = None;
+    }
+
+    let generation = player.generation();
+    app.playback_generation = generation;
+    let pos_dur = Duration::from_secs_f64(target_secs);
+    let dur_opt = duration_secs.map(Duration::from_secs_f64);
+    app.current_position = Some(pos_dur);
+
+    if let Some(lyrics) = &app.lyrics_state.lyrics {
+        app.lyrics_synchronizer
+            .sync_position(generation, target_secs, duration_secs, lyrics);
+    }
+
+    if let Some(worker) = &app.discord_worker {
+        worker.seek(pos_dur, dur_opt);
+    }
+
+    let _ = player_tx.send(PlayerEvent::Position {
+        generation,
+        elapsed: target_secs,
+        duration: duration_secs,
+    });
+}
+
 pub fn handle_player_event(
     app: &mut App,
     player: &mut AudioPlayer,
@@ -273,6 +345,19 @@ pub fn handle_player_event(
         } => {
             if generation != current {
                 return false;
+            }
+            if let Some((until, prev_secs, target_secs)) = app.seek_sync {
+                if Instant::now() >= until {
+                    app.seek_sync = None;
+                } else {
+                    let jump = (target_secs - prev_secs).abs();
+                    let target_dist = (elapsed - target_secs).abs();
+                    let prev_dist = (elapsed - prev_secs).abs();
+                    if jump > 0.1 && target_dist > (jump * 0.4).min(1.5) && prev_dist < target_dist
+                    {
+                        return false;
+                    }
+                }
             }
             app.playback_generation = generation;
             let pos_dur = Duration::from_secs_f64(elapsed);
@@ -1541,5 +1626,131 @@ mod tests {
             app.current_track().map(|t| t.title.as_str()),
             Some("Queued YT")
         );
+    }
+
+    #[test]
+    fn test_seek_playback_clamps_to_duration_and_drops_stale_pre_seek_position() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, player_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+        let (worker, discord_rx) = crate::discord::DiscordWorker::spawn_test_recorder();
+        app.discord_worker = Some(worker);
+
+        let track = Track::new("Bounded", "Artist")
+            .with_stream_url("https://stream.example.com/bounded")
+            .with_duration_ms(100_000);
+        player
+            .play("https://stream.example.com/bounded", 70, player_tx.clone())
+            .expect("mock play");
+        let generation = player.generation();
+        app.set_playing(track);
+        app.playback_generation = generation;
+        app.current_position = Some(Duration::from_secs(95));
+
+        seek_playback(&mut app, &mut player, &player_tx, 10.0);
+
+        assert_eq!(app.current_position, Some(Duration::from_secs(100)));
+        assert!(matches!(
+            discord_rx.try_recv(),
+            Ok(crate::discord::worker::DiscordCommand::Seeked { position, duration })
+                if position == Duration::from_secs(100)
+                    && duration == Some(Duration::from_secs(100))
+        ));
+
+        let emitted = player_rx.try_recv().expect("optimistic position event");
+        assert!(matches!(
+            emitted,
+            PlayerEvent::Position { elapsed, .. } if (elapsed - 100.0).abs() < 0.01
+        ));
+
+        // Stale pre-seek tick from before seek landed must be ignored
+        let mut playback = Some((95.0, Some(100.0)));
+        let stale_handled = handle_player_event(
+            &mut app,
+            &mut player,
+            &player_tx,
+            &resolve_tx,
+            PlayerEvent::Position {
+                generation,
+                elapsed: 95.2,
+                duration: Some(100.0),
+            },
+            &mut playback,
+        );
+        assert!(!stale_handled);
+        assert_eq!(app.current_position, Some(Duration::from_secs(100)));
+        assert_eq!(playback, Some((95.0, Some(100.0))));
+
+        // Post-seek event near target updates playback cleanly
+        let fresh_handled = handle_player_event(
+            &mut app,
+            &mut player,
+            &player_tx,
+            &resolve_tx,
+            emitted,
+            &mut playback,
+        );
+        assert!(fresh_handled);
+        assert_eq!(playback, Some((100.0, Some(100.0))));
+
+        // Reversing seek direction resets origin to current position and accepts return ticks
+        seek_playback(&mut app, &mut player, &player_tx, -10.0);
+        assert_eq!(app.current_position, Some(Duration::from_secs(90)));
+        assert!(matches!(
+            app.seek_sync,
+            Some((_, prev, target)) if (prev - 100.0).abs() < 0.01 && (target - 90.0).abs() < 0.01
+        ));
+        let rev_stale = handle_player_event(
+            &mut app,
+            &mut player,
+            &player_tx,
+            &resolve_tx,
+            PlayerEvent::Position {
+                generation,
+                elapsed: 99.8,
+                duration: Some(100.0),
+            },
+            &mut playback,
+        );
+        assert!(!rev_stale);
+        let rev_fresh = handle_player_event(
+            &mut app,
+            &mut player,
+            &player_tx,
+            &resolve_tx,
+            PlayerEvent::Position {
+                generation,
+                elapsed: 90.2,
+                duration: Some(100.0),
+            },
+            &mut playback,
+        );
+        assert!(rev_fresh);
+
+        // Seeking backward at 0s must not engage seek_sync lockout or emit redundant Discord sync
+        while discord_rx.try_recv().is_ok() {}
+        app.current_position = Some(Duration::ZERO);
+        app.seek_sync = None;
+        seek_playback(&mut app, &mut player, &player_tx, -10.0);
+        assert!(app.seek_sync.is_none());
+        assert!(matches!(
+            discord_rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        let tick_after_zero = handle_player_event(
+            &mut app,
+            &mut player,
+            &player_tx,
+            &resolve_tx,
+            PlayerEvent::Position {
+                generation,
+                elapsed: 0.5,
+                duration: Some(100.0),
+            },
+            &mut playback,
+        );
+        assert!(tick_after_zero);
+        assert_eq!(playback, Some((0.5, Some(100.0))));
     }
 }

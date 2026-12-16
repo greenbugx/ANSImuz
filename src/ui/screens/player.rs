@@ -1250,6 +1250,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
 
         let mut found_lyrics = false;
+        let mut found_seek = false;
         for y in
             layout.keybinds_area.y + 1..layout.keybinds_area.y + layout.keybinds_area.height - 1
         {
@@ -1259,12 +1260,18 @@ mod tests {
                 .collect::<String>();
             if row.contains("L") && row.contains("LYRICS") {
                 found_lyrics = true;
-                break;
+            }
+            if row.contains("CTRL+←→") && row.contains("SEEK ±10s") {
+                found_seek = true;
             }
         }
         assert!(
             found_lyrics,
             "Keybinds panel must display 'L' and 'LYRICS' on wide display"
+        );
+        assert!(
+            found_seek,
+            "Keybinds panel must display 'CTRL+←→' and 'SEEK ±10s' on wide display"
         );
     }
 

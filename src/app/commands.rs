@@ -33,6 +33,8 @@ pub enum Action {
     MoveQueueUp,
     MoveQueueDown,
     UpdateYtdlp,
+    SeekBackward,
+    SeekForward,
 }
 
 pub struct CommandInfo {
@@ -198,6 +200,7 @@ pub const PANEL_KEYBINDS: &[(&str, &str)] = &[
     ("ENTER", "PLAY"),
     ("SPACE", "PAUSE"),
     ("←→", "TRACK"),
+    ("CTRL+←→", "SEEK ±10s"),
     ("TAB", "FOCUS"),
     ("/", "SEARCH"),
     ("A", "QUEUE"),
@@ -241,6 +244,8 @@ pub fn action_for_nav_key(key: KeyEvent) -> Option<Action> {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
         return match key.code {
             KeyCode::Char('p') | KeyCode::Char('P') => Some(Action::OpenCommandPalette),
+            KeyCode::Left => Some(Action::SeekBackward),
+            KeyCode::Right => Some(Action::SeekForward),
             _ => None,
         };
     }
@@ -333,6 +338,14 @@ pub fn dispatch_action(
 
         Action::PreviousTrack => {
             play_previous(app, player, player_tx.clone(), resolve_tx.clone());
+        }
+
+        Action::SeekBackward => {
+            super::playback::seek_playback(app, player, player_tx, -10.0);
+        }
+
+        Action::SeekForward => {
+            super::playback::seek_playback(app, player, player_tx, 10.0);
         }
 
         Action::ToggleShuffle => {

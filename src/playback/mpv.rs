@@ -332,6 +332,20 @@ impl CliPlayer {
         Ok(())
     }
 
+    pub fn seek(&mut self, seconds: f64) -> Result<(), String> {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err("Invalid seek position".into());
+        }
+        if self.is_mock {
+            return Ok(());
+        }
+        let cmd = serde_json::json!({
+            "command": ["set_property", "time-pos", seconds],
+        });
+        self.send(&cmd.to_string())?;
+        Ok(())
+    }
+
     pub fn set_volume(&mut self, volume: u8) -> Result<(), String> {
         if self.is_mock {
             return Ok(());

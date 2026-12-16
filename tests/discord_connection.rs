@@ -96,6 +96,13 @@ fn test_discord_client_abstraction() {
 
     sleep(Duration::from_millis(300));
 
+    // Seek forward on the same track updates timestamps cleanly
+    let track1_seeked = track1.clone().with_position(Duration::from_secs(45));
+    let activity1_seeked = build_activity(&track1_seeked);
+    assert!(client.set_activity(&activity1_seeked).is_ok());
+
+    sleep(Duration::from_millis(300));
+
     // Update activity
     let track2 = PlaybackInfo::new("Track 2", "Artist 2").with_paused(true);
     let activity2 = build_activity(&track2);

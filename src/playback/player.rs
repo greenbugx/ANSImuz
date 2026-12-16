@@ -236,6 +236,14 @@ impl AudioPlayer {
         }
     }
 
+    pub fn seek(&mut self, seconds: f64) -> Result<(), String> {
+        match &mut self.inner {
+            Inner::Cli(p) => p.seek(seconds),
+            #[cfg(feature = "native-mpv")]
+            Inner::Native(p) => p.seek(seconds),
+        }
+    }
+
     pub fn set_volume(&mut self, volume: u8) -> Result<(), String> {
         match &mut self.inner {
             Inner::Cli(p) => p.set_volume(volume),
@@ -316,5 +324,15 @@ mod tests {
         if player.backend_name() == "cli" {
             assert!(player.startup_message().is_some());
         }
+    }
+
+    #[test]
+    fn test_facade_seek_validation_and_mock() {
+        let mut player = AudioPlayer::new_mock();
+        assert!(player.seek(0.0).is_ok());
+        assert!(player.seek(25.5).is_ok());
+        assert!(player.seek(-0.5).is_err());
+        assert!(player.seek(f64::NAN).is_err());
+        assert!(player.seek(f64::INFINITY).is_err());
     }
 }

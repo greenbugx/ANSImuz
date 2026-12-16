@@ -41,13 +41,26 @@ pub fn render(app: &App, frame: &mut Frame, playback: Option<(f64, Option<f64>)>
 
     let palette = current_palette_color(app);
     let theme = theme::Theme::new(palette);
+    let effective_playback = if app.seek_sync.is_some()
+        && let Some(pos) = app.current_position
+    {
+        let dur = playback.and_then(|(_, d)| d).or_else(|| {
+            app.current_track()
+                .and_then(|t| t.duration_ms)
+                .filter(|&ms| ms > 0)
+                .map(|ms| ms as f64 / 1000.0)
+        });
+        Some((pos.as_secs_f64(), dur))
+    } else {
+        playback
+    };
 
     if app.settings_open {
         render_settings(frame, area, &app.settings, app.settings_cursor, &theme);
     } else if app.lyrics_open {
-        render_lyrics(frame, area, app, playback, &theme);
+        render_lyrics(frame, area, app, effective_playback, &theme);
     } else {
-        render_player(frame, area, app, playback, &theme);
+        render_player(frame, area, app, effective_playback, &theme);
     }
 
     if app.quit_dialog_open {

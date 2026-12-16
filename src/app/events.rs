@@ -339,6 +339,8 @@ pub fn handle_key(
                 Action::PlayPause
                 | Action::NextTrack
                 | Action::PreviousTrack
+                | Action::SeekBackward
+                | Action::SeekForward
                 | Action::ToggleShuffle
                 | Action::CycleRepeat
                 | Action::VolumeUp
@@ -1272,5 +1274,126 @@ mod tests {
         );
         assert_eq!(app.queue_selected, 15);
         assert_eq!(app.queue_scroll_offset.get(), 9);
+    }
+
+    #[test]
+    fn test_ctrl_left_right_seeks_ten_seconds_and_not_in_command_palette() {
+        use crate::discord::DiscordWorker;
+        use crate::discord::worker::DiscordCommand;
+        use crate::music::Track;
+        use std::sync::mpsc::TryRecvError;
+        use std::time::Duration;
+
+        assert_eq!(
+            action_for_nav_key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL)),
+            Some(Action::SeekBackward)
+        );
+        assert_eq!(
+            action_for_nav_key(KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL)),
+            Some(Action::SeekForward)
+        );
+        assert!(
+            crate::app::commands::PANEL_KEYBINDS
+                .iter()
+                .any(|(k, l)| *k == "CTRL+←→" && *l == "SEEK ±10s")
+        );
+        assert!(
+            !crate::app::commands::COMMANDS
+                .iter()
+                .any(|c| matches!(c.id, Action::SeekBackward | Action::SeekForward))
+        );
+
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, player_rx) = channel();
+        let (search_tx, _search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+        let (worker, discord_rx) = DiscordWorker::spawn_test_recorder();
+        app.discord_worker = Some(worker);
+
+        // Seeking while stopped is a no-op
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.current_position, None);
+        assert!(matches!(player_rx.try_recv(), Err(TryRecvError::Empty)));
+        assert!(matches!(discord_rx.try_recv(), Err(TryRecvError::Empty)));
+
+        let track = Track::new("Seekable Track", "Artist")
+            .with_stream_url("https://stream.example.com/seekable")
+            .with_duration_ms(180_000);
+        app.set_playing(track);
+        app.current_position = Some(Duration::from_secs(25));
+
+        // Ctrl+Right advances +10s and updates Discord RPC
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.current_position, Some(Duration::from_secs(35)));
+        assert!(matches!(
+            discord_rx.try_recv(),
+            Ok(DiscordCommand::Seeked { position, duration })
+                if position == Duration::from_secs(35)
+                    && duration == Some(Duration::from_secs(180))
+        ));
+
+        // Ctrl+Left rewinds -10s
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.current_position, Some(Duration::from_secs(25)));
+        assert!(matches!(
+            discord_rx.try_recv(),
+            Ok(DiscordCommand::Seeked { position, .. }) if position == Duration::from_secs(25)
+        ));
+
+        // Rewinding past 0s clamps cleanly to 0s
+        app.current_position = Some(Duration::from_secs(4));
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.current_position, Some(Duration::ZERO));
+        assert!(matches!(
+            discord_rx.try_recv(),
+            Ok(DiscordCommand::Seeked { position, .. }) if position == Duration::ZERO
+        ));
+
+        // Seeking while paused works and works in lyrics view as well
+        app.set_paused(true);
+        app.lyrics_open = true;
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.is_paused());
+        assert_eq!(app.current_position, Some(Duration::from_secs(10)));
+        assert!(matches!(
+            discord_rx.try_recv(),
+            Ok(DiscordCommand::Seeked { position, .. }) if position == Duration::from_secs(10)
+        ));
     }
 }

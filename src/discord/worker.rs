@@ -3,6 +3,7 @@ use crate::discord::activity::{PlaybackInfo, build_activity};
 use crate::discord::artwork::types::{ArtworkError, ArtworkRequest, ArtworkResult};
 use crate::discord::artwork::worker::{ArtworkEvent, ArtworkWorker};
 use crate::discord::client::DiscordClient;
+use std::collections::VecDeque;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::sync::Arc;
@@ -17,6 +18,73 @@ const MAX_RECONNECT_INTERVAL: Duration = Duration::from_secs(60);
 // receives one clean activity payload with album art on cold start instead of flickering
 // or getting throttled on back-to-back updates.
 const ARTWORK_GRACE_PERIOD: Duration = Duration::from_secs(4);
+// Coalesce rapid consecutive seeks so Discord Gateway rate limits never drop the final position.
+const SEEK_DEBOUNCE: Duration = Duration::from_millis(600);
+const MIN_SEEK_SYNC_INTERVAL: Duration = Duration::from_secs(3);
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(20);
+const MAX_IPC_UPDATES_PER_WINDOW: usize = 4;
+
+#[derive(Default)]
+struct SyncScheduler {
+    recent_sends: VecDeque<Instant>,
+    seek_ready_at: Option<Instant>,
+    pending_sync: bool,
+}
+
+impl SyncScheduler {
+    fn prune(&mut self, now: Instant) {
+        while let Some(&front) = self.recent_sends.front() {
+            if now.saturating_duration_since(front) >= RATE_LIMIT_WINDOW {
+                self.recent_sends.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn record_send(&mut self, now: Instant) {
+        self.prune(now);
+        self.recent_sends.push_back(now);
+        self.seek_ready_at = None;
+        self.pending_sync = false;
+    }
+
+    fn schedule_seek(&mut self, now: Instant) {
+        self.seek_ready_at = Some(now + SEEK_DEBOUNCE);
+        self.pending_sync = true;
+    }
+
+    fn mark_pending(&mut self) {
+        self.pending_sync = true;
+    }
+
+    fn cancel_pending(&mut self) {
+        self.seek_ready_at = None;
+        self.pending_sync = false;
+    }
+
+    fn next_sync_at(&mut self, now: Instant, min_interval: Duration) -> Option<Instant> {
+        if !self.pending_sync {
+            return None;
+        }
+        self.prune(now);
+        let mut ready_at = self.seek_ready_at.unwrap_or(now);
+        if let Some(&last) = self.recent_sends.back() {
+            ready_at = ready_at.max(last + min_interval);
+        }
+        if self.recent_sends.len() >= MAX_IPC_UPDATES_PER_WINDOW
+            && let Some(&oldest) = self.recent_sends.front()
+        {
+            ready_at = ready_at.max(oldest + RATE_LIMIT_WINDOW);
+        }
+        Some(ready_at)
+    }
+
+    fn can_send_now(&mut self, now: Instant, min_interval: Duration) -> bool {
+        self.next_sync_at(now, min_interval)
+            .is_some_and(|at| now >= at)
+    }
+}
 
 pub(crate) fn log_discord(msg: &str) {
     let log_dir = crate::config::cache_base_dir();
@@ -38,6 +106,10 @@ pub(crate) enum DiscordCommand {
         artwork: Option<ArtworkRequest>,
     },
     PositionChanged {
+        position: Duration,
+        duration: Option<Duration>,
+    },
+    Seeked {
         position: Duration,
         duration: Option<Duration>,
     },
@@ -116,6 +188,13 @@ impl DiscordWorker {
         });
     }
 
+    pub fn seek(&self, pos: Duration, duration: Option<Duration>) {
+        let _ = self.sender.send(DiscordCommand::Seeked {
+            position: pos,
+            duration,
+        });
+    }
+
     pub fn paused(&self) {
         let _ = self.sender.send(DiscordCommand::Paused);
     }
@@ -176,6 +255,7 @@ fn run_worker_loop(
     let mut current_generation: u64 = 0;
     let mut last_sync: Option<(Instant, Duration)> = None;
     let mut artwork_pending_until: Option<Instant> = None;
+    let mut sync_scheduler = SyncScheduler::default();
 
     // Dedicated artwork worker keeping network operations off the playback path
     let mut artwork_worker = if config.artwork_enabled {
@@ -234,9 +314,22 @@ fn run_worker_loop(
             timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
         }
 
+        if connected
+            && current_playback
+                .as_ref()
+                .is_some_and(|p| p.position.is_some() && !p.is_paused)
+            && (last_sync.is_some() || artwork_pending_until.is_none())
+        {
+            let now = Instant::now();
+            if let Some(sync_at) = sync_scheduler.next_sync_at(now, MIN_SEEK_SYNC_INTERVAL) {
+                timeout = timeout.min(sync_at.saturating_duration_since(now));
+            }
+        }
+
         match receiver.recv_timeout(timeout) {
             Ok(cmd) => match cmd {
                 DiscordCommand::TrackChanged { playback, artwork } => {
+                    sync_scheduler.cancel_pending();
                     // Generation tracking
                     current_generation += 1;
                     let generation = current_generation;
@@ -268,15 +361,17 @@ fn run_worker_loop(
                     // If position is None, the track is loading/buffering in MPV (yt-dlp client negotiation),
                     // so we defer publishing until the first position update arrives when audio actually starts playing.
                     if playback.position.is_some() {
-                        apply_playback(
+                        publish_playback_and_record(
                             &mut client,
                             &mut connected,
                             &connected_flag,
                             &mut next_reconnect_at,
                             &mut current_backoff,
+                            Some(&mut sync_scheduler),
+                            &mut last_sync,
                             &playback,
+                            playback.position.unwrap_or_default(),
                         );
-                        last_sync = Some((Instant::now(), playback.position.unwrap_or_default()));
                     } else if current_playback.is_some() && connected {
                         // Clear previous track's activity from Discord while the new track is buffering
                         if client.clear_activity().is_err() {
@@ -287,6 +382,8 @@ fn run_worker_loop(
                                 &mut next_reconnect_at,
                                 &mut current_backoff,
                             );
+                        } else {
+                            sync_scheduler.record_send(Instant::now());
                         }
                         last_sync = None;
                     } else {
@@ -304,7 +401,7 @@ fn run_worker_loop(
                         continue;
                     }
 
-                    handle_artwork_resolved(
+                    handle_artwork_resolved_with_scheduler(
                         &mut client,
                         &mut connected,
                         &connected_flag,
@@ -313,6 +410,7 @@ fn run_worker_loop(
                         &mut current_playback,
                         &mut last_sync,
                         &mut artwork_pending_until,
+                        Some(&mut sync_scheduler),
                         generation,
                         result,
                     );
@@ -321,7 +419,7 @@ fn run_worker_loop(
                     position: pos,
                     duration: maybe_dur,
                 } => {
-                    handle_position_changed(
+                    handle_position_update(
                         &mut client,
                         &mut connected,
                         &connected_flag,
@@ -330,43 +428,71 @@ fn run_worker_loop(
                         &mut current_playback,
                         &mut last_sync,
                         &mut artwork_pending_until,
+                        Some(&mut sync_scheduler),
                         pos,
                         maybe_dur,
+                        false,
+                    );
+                }
+                DiscordCommand::Seeked {
+                    position: pos,
+                    duration: maybe_dur,
+                } => {
+                    handle_position_update(
+                        &mut client,
+                        &mut connected,
+                        &connected_flag,
+                        &mut next_reconnect_at,
+                        &mut current_backoff,
+                        &mut current_playback,
+                        &mut last_sync,
+                        &mut artwork_pending_until,
+                        Some(&mut sync_scheduler),
+                        pos,
+                        maybe_dur,
+                        true,
                     );
                 }
                 DiscordCommand::Paused => {
                     artwork_pending_until = None;
+                    sync_scheduler.cancel_pending();
                     if let Some(info) = &mut current_playback
                         && !info.is_paused
                     {
                         info.is_paused = true;
                         last_sync = None;
-                        apply_playback(
+                        if apply_playback(
                             &mut client,
                             &mut connected,
                             &connected_flag,
                             &mut next_reconnect_at,
                             &mut current_backoff,
                             info,
-                        );
+                        ) {
+                            sync_scheduler.record_send(Instant::now());
+                        }
                     }
                 }
                 DiscordCommand::Resumed(pos) => {
                     artwork_pending_until = None;
+                    sync_scheduler.cancel_pending();
                     if let Some(info) = &mut current_playback {
                         info.is_paused = false;
                         if pos > Duration::ZERO {
                             info.position = Some(pos);
                         }
-                        apply_playback(
+                        let synced_pos = info.position.unwrap_or(pos);
+                        publish_playback_and_record(
                             &mut client,
                             &mut connected,
                             &connected_flag,
                             &mut next_reconnect_at,
                             &mut current_backoff,
+                            Some(&mut sync_scheduler),
+                            &mut last_sync,
                             info,
+                            synced_pos,
                         );
-                        last_sync = Some((Instant::now(), info.position.unwrap_or(pos)));
                     }
                 }
                 DiscordCommand::Clear => {
@@ -374,14 +500,19 @@ fn run_worker_loop(
                     current_playback = None;
                     last_sync = None;
                     artwork_pending_until = None;
-                    if connected && client.clear_activity().is_err() {
-                        mark_disconnected(
-                            &mut client,
-                            &mut connected,
-                            &connected_flag,
-                            &mut next_reconnect_at,
-                            &mut current_backoff,
-                        );
+                    sync_scheduler.cancel_pending();
+                    if connected {
+                        if client.clear_activity().is_err() {
+                            mark_disconnected(
+                                &mut client,
+                                &mut connected,
+                                &connected_flag,
+                                &mut next_reconnect_at,
+                                &mut current_backoff,
+                            );
+                        } else {
+                            sync_scheduler.record_send(Instant::now());
+                        }
                     }
                 }
                 DiscordCommand::Shutdown => {
@@ -406,24 +537,49 @@ fn run_worker_loop(
                         &mut current_backoff,
                         current_playback.as_ref(),
                     );
-                } else if let Some(deadline) = artwork_pending_until
-                    && Instant::now() >= deadline
-                {
-                    artwork_pending_until = None;
-                    if last_sync.is_none()
+                } else {
+                    if let Some(deadline) = artwork_pending_until
+                        && Instant::now() >= deadline
+                    {
+                        artwork_pending_until = None;
+                        if last_sync.is_none()
+                            && let Some(info) = &current_playback
+                            && info.position.is_some()
+                            && !info.is_paused
+                        {
+                            publish_playback_and_record(
+                                &mut client,
+                                &mut connected,
+                                &connected_flag,
+                                &mut next_reconnect_at,
+                                &mut current_backoff,
+                                Some(&mut sync_scheduler),
+                                &mut last_sync,
+                                info,
+                                info.position.unwrap_or_default(),
+                            );
+                        }
+                    }
+
+                    if connected
+                        && artwork_pending_until.is_none()
+                        && sync_scheduler.can_send_now(Instant::now(), MIN_SEEK_SYNC_INTERVAL)
                         && let Some(info) = &current_playback
                         && info.position.is_some()
                         && !info.is_paused
                     {
-                        apply_playback(
+                        let pos = info.position.unwrap_or_default();
+                        publish_playback_and_record(
                             &mut client,
                             &mut connected,
                             &connected_flag,
                             &mut next_reconnect_at,
                             &mut current_backoff,
+                            Some(&mut sync_scheduler),
+                            &mut last_sync,
                             info,
+                            pos,
                         );
-                        last_sync = Some((Instant::now(), info.position.unwrap_or_default()));
                     }
                 }
             }
@@ -442,6 +598,7 @@ fn run_worker_loop(
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 fn handle_artwork_resolved(
     client: &mut DiscordClient,
@@ -452,6 +609,35 @@ fn handle_artwork_resolved(
     current_playback: &mut Option<PlaybackInfo>,
     last_sync: &mut Option<(Instant, Duration)>,
     artwork_pending_until: &mut Option<Instant>,
+    generation: u64,
+    result: Result<ArtworkResult, ArtworkError>,
+) {
+    handle_artwork_resolved_with_scheduler(
+        client,
+        connected,
+        connected_flag,
+        next_reconnect_at,
+        current_backoff,
+        current_playback,
+        last_sync,
+        artwork_pending_until,
+        None,
+        generation,
+        result,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_artwork_resolved_with_scheduler(
+    client: &mut DiscordClient,
+    connected: &mut bool,
+    connected_flag: &Arc<AtomicBool>,
+    next_reconnect_at: &mut Option<Instant>,
+    current_backoff: &mut Duration,
+    current_playback: &mut Option<PlaybackInfo>,
+    last_sync: &mut Option<(Instant, Duration)>,
+    artwork_pending_until: &mut Option<Instant>,
+    sync_scheduler: Option<&mut SyncScheduler>,
     generation: u64,
     result: Result<ArtworkResult, ArtworkError>,
 ) {
@@ -467,15 +653,17 @@ fn handle_artwork_resolved(
                 // Publish immediately if playback has already started (has position)
                 // otherwise it will publish with artwork on the first position tick.
                 if info.position.is_some() {
-                    apply_playback(
+                    publish_playback_and_record(
                         client,
                         connected,
                         connected_flag,
                         next_reconnect_at,
                         current_backoff,
+                        sync_scheduler,
+                        last_sync,
                         info,
+                        info.position.unwrap_or_default(),
                     );
-                    *last_sync = Some((Instant::now(), info.position.unwrap_or_default()));
                 }
             }
         }
@@ -488,20 +676,23 @@ fn handle_artwork_resolved(
                 && info.position.is_some()
                 && !info.is_paused
             {
-                apply_playback(
+                publish_playback_and_record(
                     client,
                     connected,
                     connected_flag,
                     next_reconnect_at,
                     current_backoff,
+                    sync_scheduler,
+                    last_sync,
                     info,
+                    info.position.unwrap_or_default(),
                 );
-                *last_sync = Some((Instant::now(), info.position.unwrap_or_default()));
             }
         }
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 fn handle_position_changed(
     client: &mut DiscordClient,
@@ -514,6 +705,37 @@ fn handle_position_changed(
     artwork_pending_until: &mut Option<Instant>,
     pos: Duration,
     maybe_dur: Option<Duration>,
+) {
+    handle_position_update(
+        client,
+        connected,
+        connected_flag,
+        next_reconnect_at,
+        current_backoff,
+        current_playback,
+        last_sync,
+        artwork_pending_until,
+        None,
+        pos,
+        maybe_dur,
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_position_update(
+    client: &mut DiscordClient,
+    connected: &mut bool,
+    connected_flag: &Arc<AtomicBool>,
+    next_reconnect_at: &mut Option<Instant>,
+    current_backoff: &mut Duration,
+    current_playback: &mut Option<PlaybackInfo>,
+    last_sync: &mut Option<(Instant, Duration)>,
+    artwork_pending_until: &mut Option<Instant>,
+    mut sync_scheduler: Option<&mut SyncScheduler>,
+    pos: Duration,
+    maybe_dur: Option<Duration>,
+    force_sync: bool,
 ) {
     let mut reconnected = false;
     if let Some(info) = current_playback {
@@ -541,9 +763,20 @@ fn handle_position_changed(
                 Some(info),
             );
             reconnected = *connected;
-            if reconnected {
+            if reconnected && !info.is_paused {
                 *last_sync = Some((Instant::now(), pos));
+                if let Some(s) = sync_scheduler.as_deref_mut() {
+                    s.record_send(Instant::now());
+                }
             }
+        }
+
+        if force_sync
+            && !info.is_paused
+            && !reconnected
+            && let Some(s) = sync_scheduler.as_deref_mut()
+        {
+            s.schedule_seek(Instant::now());
         }
 
         // Wait for pending artwork resolution within the grace window before the very first
@@ -561,7 +794,8 @@ fn handle_position_changed(
         // 1) First position event after track changed or after grace window elapsed
         // 2) Duration was newly discovered from player
         // 3) Significant drift between Discord's client-side interpolated position and actual audio (> 2s)
-        let needs_sync = if was_unstarted || duration_updated {
+        let has_pending = sync_scheduler.as_ref().is_some_and(|s| s.pending_sync);
+        let needs_sync = if force_sync || has_pending || was_unstarted || duration_updated {
             true
         } else if let Some((last_instant, last_pos)) = *last_sync {
             let elapsed_real = last_instant.elapsed();
@@ -572,15 +806,31 @@ fn handle_position_changed(
         };
 
         if needs_sync && !info.is_paused && !reconnected {
-            apply_playback(
-                client,
-                connected,
-                connected_flag,
-                next_reconnect_at,
-                current_backoff,
-                info,
-            );
-            *last_sync = Some((Instant::now(), pos));
+            let allow_immediate = match sync_scheduler.as_deref_mut() {
+                Some(scheduler) => {
+                    if was_unstarted && last_sync.is_none() && !scheduler.pending_sync {
+                        true
+                    } else {
+                        scheduler.mark_pending();
+                        scheduler.can_send_now(Instant::now(), MIN_SEEK_SYNC_INTERVAL)
+                    }
+                }
+                None => true,
+            };
+
+            if allow_immediate {
+                publish_playback_and_record(
+                    client,
+                    connected,
+                    connected_flag,
+                    next_reconnect_at,
+                    current_backoff,
+                    sync_scheduler,
+                    last_sync,
+                    info,
+                    pos,
+                );
+            }
         }
     } else if !*connected
         && let Some(next_at) = *next_reconnect_at
@@ -597,6 +847,37 @@ fn handle_position_changed(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn publish_playback_and_record(
+    client: &mut DiscordClient,
+    connected: &mut bool,
+    connected_flag: &Arc<AtomicBool>,
+    next_reconnect_at: &mut Option<Instant>,
+    current_backoff: &mut Duration,
+    sync_scheduler: Option<&mut SyncScheduler>,
+    last_sync: &mut Option<(Instant, Duration)>,
+    info: &PlaybackInfo,
+    pos: Duration,
+) {
+    let was_connected = *connected;
+    let sent = apply_playback(
+        client,
+        connected,
+        connected_flag,
+        next_reconnect_at,
+        current_backoff,
+        info,
+    );
+    if sent && let Some(scheduler) = sync_scheduler {
+        scheduler.record_send(Instant::now());
+    }
+    *last_sync = if info.is_paused || (was_connected && !sent) {
+        None
+    } else {
+        Some((Instant::now(), pos))
+    };
+}
+
 fn apply_playback(
     client: &mut DiscordClient,
     connected: &mut bool,
@@ -604,9 +885,9 @@ fn apply_playback(
     next_reconnect_at: &mut Option<Instant>,
     current_backoff: &mut Duration,
     playback: &PlaybackInfo,
-) {
+) -> bool {
     if !*connected {
-        return;
+        return false;
     }
 
     let activity = build_activity(playback);
@@ -619,6 +900,15 @@ fn apply_playback(
             next_reconnect_at,
             current_backoff,
         );
+        false
+    } else {
+        let pos_secs = playback.position.map_or(0, |d| d.as_secs());
+        let dur_secs = playback.duration.map_or(0, |d| d.as_secs());
+        log_discord(&format!(
+            "[Discord RPC] Set activity (pos={pos_secs}s/{dur_secs}s, paused={})",
+            playback.is_paused
+        ));
+        true
     }
 }
 
@@ -1045,5 +1335,118 @@ mod tests {
         );
         assert!(artwork_pending_until.is_none());
         assert!(last_sync.is_some());
+    }
+
+    #[test]
+    fn test_worker_explicit_seek_updates_paused_and_small_backward_delta() {
+        let (worker, rx) = DiscordWorker::spawn_test_recorder();
+        worker.seek(Duration::from_secs(42), Some(Duration::from_secs(200)));
+        match rx.try_recv() {
+            Ok(DiscordCommand::Seeked { position, duration }) => {
+                assert_eq!(position, Duration::from_secs(42));
+                assert_eq!(duration, Some(Duration::from_secs(200)));
+            }
+            other => panic!("Expected Seeked command, got {other:?}"),
+        }
+
+        let mut client = DiscordClient::new("dummy");
+        let mut connected = false;
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut next_at = None;
+        let mut backoff = Duration::from_secs(10);
+        let mut current_playback = Some(
+            PlaybackInfo::new("Song", "Artist")
+                .with_position(Duration::from_secs(1))
+                .with_duration(Duration::from_secs(200))
+                .with_paused(true),
+        );
+        let mut last_sync = None;
+        let mut artwork_pending_until = None;
+
+        // While paused, seeking still updates position without starting timestamps
+        handle_position_update(
+            &mut client,
+            &mut connected,
+            &flag,
+            &mut next_at,
+            &mut backoff,
+            &mut current_playback,
+            &mut last_sync,
+            &mut artwork_pending_until,
+            None,
+            Duration::from_secs(30),
+            Some(Duration::from_secs(200)),
+            true,
+        );
+        assert_eq!(
+            current_playback.as_ref().unwrap().position,
+            Some(Duration::from_secs(30))
+        );
+        assert!(current_playback.as_ref().unwrap().is_paused);
+        assert!(last_sync.is_none());
+
+        // Forced seek back to zero also updates position even when delta is under 2s
+        if let Some(info) = current_playback.as_mut() {
+            info.is_paused = false;
+            info.position = Some(Duration::from_secs(1));
+        }
+        handle_position_update(
+            &mut client,
+            &mut connected,
+            &flag,
+            &mut next_at,
+            &mut backoff,
+            &mut current_playback,
+            &mut last_sync,
+            &mut artwork_pending_until,
+            None,
+            Duration::ZERO,
+            Some(Duration::from_secs(200)),
+            true,
+        );
+        assert_eq!(
+            current_playback.as_ref().unwrap().position,
+            Some(Duration::ZERO)
+        );
+        assert_eq!(last_sync.unwrap().1, Duration::ZERO);
+    }
+
+    #[test]
+    fn test_sync_scheduler_coalesces_rapid_seeks_and_respects_rate_limit_window() {
+        let base = Instant::now();
+        let mut scheduler = SyncScheduler::default();
+        scheduler.record_send(base);
+
+        // Consecutive seeks within debounce window push out the flush deadline
+        scheduler.schedule_seek(base + Duration::from_secs(4));
+        assert!(!scheduler.can_send_now(
+            base + Duration::from_secs(4) + Duration::from_millis(200),
+            MIN_SEEK_SYNC_INTERVAL
+        ));
+        scheduler.schedule_seek(base + Duration::from_secs(4) + Duration::from_millis(300));
+        let expected_ready =
+            base + Duration::from_secs(4) + Duration::from_millis(300) + SEEK_DEBOUNCE;
+        assert_eq!(
+            scheduler.next_sync_at(
+                base + Duration::from_secs(4) + Duration::from_millis(300),
+                MIN_SEEK_SYNC_INTERVAL
+            ),
+            Some(expected_ready)
+        );
+        assert!(scheduler.can_send_now(expected_ready, MIN_SEEK_SYNC_INTERVAL));
+
+        // Exhaust the 20s IPC budget and confirm the 5th seek waits cleanly for the oldest slot
+        let mut scheduler2 = SyncScheduler::default();
+        for i in 0..MAX_IPC_UPDATES_PER_WINDOW {
+            scheduler2.record_send(base + Duration::from_secs(i as u64));
+        }
+        let burst_time = base + Duration::from_secs(4);
+        scheduler2.schedule_seek(burst_time);
+        assert_eq!(
+            scheduler2.next_sync_at(burst_time, MIN_SEEK_SYNC_INTERVAL),
+            Some(base + RATE_LIMIT_WINDOW)
+        );
+        assert!(!scheduler2.can_send_now(base + Duration::from_secs(19), MIN_SEEK_SYNC_INTERVAL));
+        assert!(scheduler2.can_send_now(base + RATE_LIMIT_WINDOW, MIN_SEEK_SYNC_INTERVAL));
     }
 }
