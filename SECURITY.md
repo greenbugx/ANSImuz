@@ -2,7 +2,7 @@
 
 ## Scope
 
-This policy describes the reporting guidance and implemented security controls in **ANSImuz** (`ansimuz` version `0.1.3` in [Cargo.toml](Cargo.toml), licensed under [LICENSE](LICENSE)).
+This policy describes the reporting guidance and implemented security controls in **ANSImuz** (`ansimuz` version `0.2.0-beta.1` in [Cargo.toml](Cargo.toml), licensed under [LICENSE](LICENSE)).
 
 ANSImuz is a Rust terminal application built on the 2024 edition with a C FFI bridge to `libmpv`, a PyO3 (`abi3-py311`) bridge to an embedded Python backend (`backend/`), and a vendored Discord IPC crate (`vendor/presenceforge`).
 

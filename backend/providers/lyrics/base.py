@@ -29,7 +29,7 @@ from providers.lyrics.timestamps import (
 
 # Default API User-Agent identifying the app and contact according to API TOS
 DEFAULT_USER_AGENT = (
-    "ANSImuz/0.1.3 (+https://github.com/greenbugx/ANSImuz; contact: greenbugx@proton.me)"
+    "ANSImuz/0.2.0-beta.1 (+https://github.com/greenbugx/ANSImuz; contact: greenbugx@proton.me)"
 )
 DEFAULT_ATTRIBUTION = "Lyrics provided by lrc.red"
 DEFAULT_TIMEOUT = 15.0
