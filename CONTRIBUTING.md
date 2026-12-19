@@ -305,7 +305,7 @@ ANSImuz/
 - **Cross-Platform IPC**: MPV communication uses `IpcEndpoint` and `IpcStream` (`crate::playback::ipc`). On Unix, endpoints use filesystem paths (`.sock`), and on Windows, endpoints use named pipes (`\\.\pipe\...`). Never invoke filesystem existence checks or deletions (`Path::exists()`, `fs::remove_file()`) on Windows named pipes.
 - **Native libmpv Safety**: Never allocate dynamic heap structures or parse recursive property nodes across FFI in high-frequency event loops. All track transitions must use direct O(1) state correlation. Always disable internal script engines (`load-scripts=no`, `osc=no`, `input-default-bindings=no`) to ensure libmpv never corrupts terminal TUI drawing.
 - **Observer Thread Concurrency & Reaping**: Decouple periodic query writing from continuous response reading. Background writer threads must always be wrapped in a RAII guard (`WriterThreadGuard`) and joined when the observer exits, and `AudioPlayer::stop()` must join the observer thread.
-- **Test Concurrency & State Isolation**: Tests that mutate shared global caches (such as `RESIZE_CACHE`, `art_cache()`, or `lyrics::cache`) must acquire their respective test locks (`ARTWORK_TEST_LOCK` or `LYRICS_CACHE_TEST_LOCK`) to prevent race conditions during parallel test runs. Self-contained data structure tests must instantiate local, isolated instances.
+- **Test Concurrency & State Isolation**: Tests that mutate shared global caches (such as `RESIZE_CACHE`, `art_cache()`, or `lyrics::cache`) must acquire their respective test locks (`ARTWORK_TEST_LOCK` or `LYRICS_CACHE_TEST_LOCK`) to prevent race conditions during parallel test runs. Self-contained data structure tests must instantiate local, isolated instances. `Settings::load()` returns `Settings::default()` under `cfg!(test)` (matching `Settings::save()`) so local user config never breaks unit tests.
 
 ---
 
@@ -438,7 +438,7 @@ ANSImuz resolves YouTube watch URLs in-process through PyO3 instead of spawning 
 ## Packaging
 
 ### Arch Linux (`packaging/arch/`)
-The `PKGBUILD` builds the latest `main` (or `ANSIMUZ_RELEASE_TAG`) as `ansimuz-git`. It verifies and extracts `yt-dlp` and `yt-dlp-ejs` wheels into `vendor/`, sets up pinned QuickJS in `runtime/`, installs the binary to `/usr/bin/ansimuz`, and installs `backend/`, `assets/`, `runtime/`, and `vendor/` into `/usr/share/ansimuz/` with `ANSIMUZ_DATA_DIR=/usr/share/ansimuz`.
+The `PKGBUILD` builds the latest `main` (or `ANSIMUZ_RELEASE_TAG`) as `ansimuz-git`. It verifies and extracts `yt-dlp` and `yt-dlp-ejs` wheels into `vendor/`, sets up pinned QuickJS in `runtime/`, installs the binary to `/usr/bin/ansimuz`, and installs `backend/`, `assets/`, `runtime/`, and `vendor/` into `/usr/share/ansimuz/` with `ANSIMUZ_DATA_DIR=/usr/share/ansimuz`. Keep `'!strip'` in `options=('!lto' '!debug' '!strip')` so `makepkg` preserves the pinned SHA-256 of `runtime/qjs`.
 
 To test:
 ```bash
@@ -450,9 +450,11 @@ cd /tmp && ansimuz
 ```
 
 ### Fedora / COPR (`packaging/rpm/`)
-`packaging/rpm/` contains two RPM specs built in the [`greenbugx/ansimuz`](https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz/) COPR project:
+`packaging/rpm/` contains two RPM specs built in the [`greenbugx/ansimuz`](https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz/) COPR project (beta SRPMs are built separately in [`greenbugx/ansimuz-beta`](https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz-beta/)):
 - `ansimuz.spec`: Builds ANSImuz from a pinned commit with `python3dist(yt-dlp)`, `python3dist(yt-dlp-ejs)`, and `Recommends: (quickjs or nodejs)`.
 - `python-spotifyscraper.spec`: Packages `spotifyscraper` for Fedora.
+
+In `.github/workflows/release.yml`, stable tags validate strictly against `ansimuz.spec`, while SemVer prerelease tags (e.g. `v0.2.0-beta.1`) patch a temporary spec copy with an RPM tilde version (`0.2.0~beta.1`) and the tagged commit without modifying `ansimuz.spec` on `main`. Built RPMs on COPR are downloaded from the **Pulp results** link on each build directory page.
 
 To test locally with `mock`:
 ```bash

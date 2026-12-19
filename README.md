@@ -182,10 +182,17 @@ sudo dnf copr enable greenbugx/ansimuz
 sudo dnf install ansimuz
 ```
 
+For pre-release **beta** builds, use the separate [`greenbugx/ansimuz-beta`](https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz-beta/) repository:
+
+```bash
+sudo dnf copr enable greenbugx/ansimuz-beta
+sudo dnf install ansimuz
+```
+
 To remove:
 ```bash
 sudo dnf remove ansimuz
-sudo dnf copr remove greenbugx/ansimuz
+sudo dnf copr remove greenbugx/ansimuz   # or greenbugx/ansimuz-beta
 ```
 
 ### Nix / NixOS (flake)
