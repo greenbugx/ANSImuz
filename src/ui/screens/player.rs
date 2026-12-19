@@ -12,7 +12,7 @@ use crate::ui::components::{
     progress::render_progress_bar,
     queue_list::render_queue_list_with_scroll,
     search_box::render_search_box,
-    track_list::render_track_list,
+    track_list::render_track_list_with_scroll,
     volume_timer::render_volume_timer,
 };
 use crate::ui::theme::{Theme, truncate};
@@ -75,10 +75,23 @@ impl PlayerLayout {
 }
 
 pub fn layout_player(area: Rect) -> PlayerLayout {
-    layout_player_with_preview(area, crate::config::Settings::default().preview_window)
+    let defaults = crate::config::Settings::default();
+    layout_player_with_options(area, defaults.preview_window, defaults.keybinds_window)
 }
 
 pub fn layout_player_with_preview(area: Rect, show_preview: bool) -> PlayerLayout {
+    layout_player_with_options(
+        area,
+        show_preview,
+        crate::config::Settings::default().keybinds_window,
+    )
+}
+
+pub fn layout_player_with_options(
+    area: Rect,
+    show_preview: bool,
+    show_keybinds: bool,
+) -> PlayerLayout {
     let (col_left, col_player, col_queue) = if area.width >= 120 {
         // Wide (>= 120 cols):
         //Balanced proportional three-panel layout
@@ -129,7 +142,9 @@ pub fn layout_player_with_preview(area: Rect, show_preview: bool) -> PlayerLayou
         (rows[1], rows[0], Rect::default())
     };
 
-    let keybinds_height = if col_left.height >= 16 {
+    let keybinds_height = if !show_keybinds {
+        0
+    } else if col_left.height >= 16 {
         (crate::app::commands::PANEL_KEYBINDS.len() as u16 + 2)
             .min(col_left.height.saturating_sub(4))
     } else if col_left.height >= 8 {
@@ -290,7 +305,11 @@ pub fn render_player(
     playback: Option<(f64, Option<f64>)>,
     theme: &Theme,
 ) {
-    let layout = layout_player_with_preview(area, app.settings.preview_window);
+    let layout = layout_player_with_options(
+        area,
+        app.settings.preview_window,
+        app.settings.keybinds_window,
+    );
     let has_queue_panel = layout.col_queue.width >= 8;
     let is_search_focused = app.list_focus == ListFocus::Search;
     let is_queue_focused = app.list_focus == ListFocus::Queue;
@@ -359,18 +378,19 @@ pub fn render_player(
         frame.render_widget(search_block, layout.search_area);
 
         let empty_msg = (!app.loading && !app.last_query.is_empty()).then_some("NO RESULTS");
-        render_track_list(
+        render_track_list_with_scroll(
             frame,
             search_inner,
             &app.tracks,
             app.selected,
+            &app.search_scroll_offset,
             empty_msg,
             is_search_focused,
             theme,
         );
     }
 
-    if layout.keybinds_area.height >= 3 {
+    if app.settings.keybinds_window && layout.keybinds_area.height >= 3 {
         let keybinds_block = Block::default()
             .borders(Borders::ALL)
             .border_style(theme.primary)
@@ -1251,6 +1271,7 @@ mod tests {
 
         let mut found_lyrics = false;
         let mut found_seek = false;
+        let mut found_keybinds_toggle = false;
         for y in
             layout.keybinds_area.y + 1..layout.keybinds_area.y + layout.keybinds_area.height - 1
         {
@@ -1261,8 +1282,11 @@ mod tests {
             if row.contains("L") && row.contains("LYRICS") {
                 found_lyrics = true;
             }
-            if row.contains("CTRL+←→") && row.contains("SEEK ±10s") {
+            if row.contains("CTRL+←→") && row.contains("SEEK ±5s") {
                 found_seek = true;
+            }
+            if row.contains("SHIFT+K") && row.contains("KEYBINDS") {
+                found_keybinds_toggle = true;
             }
         }
         assert!(
@@ -1271,8 +1295,85 @@ mod tests {
         );
         assert!(
             found_seek,
-            "Keybinds panel must display 'CTRL+←→' and 'SEEK ±10s' on wide display"
+            "Keybinds panel must display 'CTRL+←→' and 'SEEK ±5s' on wide display"
         );
+        assert!(
+            found_keybinds_toggle,
+            "Keybinds panel must display 'SHIFT+K' and 'KEYBINDS' on wide display"
+        );
+    }
+
+    #[test]
+    fn test_layout_and_render_keybinds_window_collapsible_expands_scrollable_search() {
+        use crate::music::Track;
+
+        let area = Rect::new(0, 0, 140, 30);
+
+        let with_keybinds = layout_player_with_options(area, true, true);
+        assert!(with_keybinds.keybinds_area.height >= 3);
+        assert!(with_keybinds.search_area.height < with_keybinds.col_left.height);
+
+        let without_keybinds = layout_player_with_options(area, true, false);
+        assert_eq!(without_keybinds.keybinds_area.height, 0);
+        assert_eq!(without_keybinds.search_area, without_keybinds.col_left);
+        assert_eq!(without_keybinds.search_area.height, 30);
+
+        let mut app = App::new();
+        app.tracks = (1..=50)
+            .map(|i| Track::new(format!("Track {i}"), format!("Artist {i}")))
+            .collect();
+        app.list_focus = ListFocus::Search;
+        app.selected = 25;
+        app.settings.keybinds_window = true;
+
+        let theme = Theme::new(None);
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        // Draw with keybinds panel open: item 26 visible and scrolled
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        let viewport_open = with_keybinds.search_area.height.saturating_sub(2) as usize;
+        assert_eq!(
+            app.search_scroll_offset.get(),
+            25 + 1 - viewport_open,
+            "Scroll offset must track selected result when keybinds panel is open"
+        );
+
+        // Collapse keybinds panel: search list expands to full column and clamps offset cleanly
+        app.settings.keybinds_window = false;
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let col_left_text: String = (0..area.height)
+            .map(|y| {
+                (without_keybinds.col_left.x
+                    ..without_keybinds.col_left.x + without_keybinds.col_left.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect();
+        assert!(
+            !col_left_text.contains("KEYBINDS"),
+            "Collapsed keybinds window must not render KEYBINDS box"
+        );
+        assert!(
+            col_left_text.contains("26.") && col_left_text.contains("TRACK 26"),
+            "Selected item 26 must remain visible in expanded search list"
+        );
+        let viewport_closed = without_keybinds.search_area.height.saturating_sub(2) as usize;
+        let expected_offset = (25 + 1 - viewport_open).min(50 - viewport_closed);
+        assert_eq!(app.search_scroll_offset.get(), expected_offset);
+
+        // Move selection to last result and reopen keybinds panel: scroll adjusts cleanly
+        app.selected = 49;
+        app.settings.keybinds_window = true;
+        terminal
+            .draw(|frame| render_player(frame, area, &app, None, &theme))
+            .unwrap();
+        assert_eq!(app.search_scroll_offset.get(), 50 - viewport_open);
     }
 
     #[test]

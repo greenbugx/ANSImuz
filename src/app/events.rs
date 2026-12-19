@@ -1277,7 +1277,7 @@ mod tests {
     }
 
     #[test]
-    fn test_ctrl_left_right_seeks_ten_seconds_and_not_in_command_palette() {
+    fn test_ctrl_left_right_seeks_five_seconds_and_not_in_command_palette() {
         use crate::discord::DiscordWorker;
         use crate::discord::worker::DiscordCommand;
         use crate::music::Track;
@@ -1295,7 +1295,7 @@ mod tests {
         assert!(
             crate::app::commands::PANEL_KEYBINDS
                 .iter()
-                .any(|(k, l)| *k == "CTRL+←→" && *l == "SEEK ±10s")
+                .any(|(k, l)| *k == "CTRL+←→" && *l == "SEEK ±5s")
         );
         assert!(
             !crate::app::commands::COMMANDS
@@ -1330,7 +1330,7 @@ mod tests {
         app.set_playing(track);
         app.current_position = Some(Duration::from_secs(25));
 
-        // Ctrl+Right advances +10s and updates Discord RPC
+        // Ctrl+Right advances +5s and updates Discord RPC
         handle_key(
             &mut app,
             &mut player,
@@ -1339,15 +1339,15 @@ mod tests {
             &player_tx,
             &resolve_tx,
         );
-        assert_eq!(app.current_position, Some(Duration::from_secs(35)));
+        assert_eq!(app.current_position, Some(Duration::from_secs(30)));
         assert!(matches!(
             discord_rx.try_recv(),
             Ok(DiscordCommand::Seeked { position, duration })
-                if position == Duration::from_secs(35)
+                if position == Duration::from_secs(30)
                     && duration == Some(Duration::from_secs(180))
         ));
 
-        // Ctrl+Left rewinds -10s
+        // Ctrl+Left rewinds -5s
         handle_key(
             &mut app,
             &mut player,
@@ -1390,10 +1390,221 @@ mod tests {
             &resolve_tx,
         );
         assert!(app.is_paused());
-        assert_eq!(app.current_position, Some(Duration::from_secs(10)));
+        assert_eq!(app.current_position, Some(Duration::from_secs(5)));
         assert!(matches!(
             discord_rx.try_recv(),
-            Ok(DiscordCommand::Seeked { position, .. }) if position == Duration::from_secs(10)
+            Ok(DiscordCommand::Seeked { position, .. }) if position == Duration::from_secs(5)
         ));
+    }
+
+    #[test]
+    fn test_search_results_50_items_scroll_and_page_navigation() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (search_tx, _search_rx) = channel();
+        let (player_tx, _player_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+
+        app.tracks = (0..50)
+            .map(|i| crate::music::Track::new(format!("Result {i}"), "Artist"))
+            .collect();
+        app.mode = Mode::Nav;
+        app.list_focus = ListFocus::Search;
+        app.selected = 0;
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::PageDown),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.selected, 8);
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::End),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.selected, 49);
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::PageUp),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.selected, 41);
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Home),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.selected, 0);
+
+        // Up from 0 wraps cleanly to the 50th result
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Up),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.selected, 49);
+    }
+
+    #[test]
+    fn test_shift_k_command_palette_and_settings_toggle_keybinds_window() {
+        let mut app = App::new();
+        let mut player = AudioPlayer::new_mock();
+        let (player_tx, _player_rx) = channel();
+        let (search_tx, _search_rx) = channel();
+        let (resolve_tx, _resolve_rx) = channel();
+
+        app.settings.keybinds_window = true;
+        app.mode = Mode::Nav;
+
+        // Plain lowercase 'k' must NOT toggle Shift+K shortcut
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Char('k')),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.settings.keybinds_window);
+
+        // Ctrl+K and Alt+K must NOT trigger ToggleKeybinds either
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(
+                KeyCode::Char('K'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.settings.keybinds_window);
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Char('K'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.settings.keybinds_window);
+
+        // Shift+K ('K' with SHIFT, 'K' with NONE, or 'k' with SHIFT for CapsLock) toggles keybinds window
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(!app.settings.keybinds_window);
+        assert_eq!(app.status, "KEYBINDS: OFF");
+
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Char('K')),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(app.settings.keybinds_window);
+        assert_eq!(app.status, "KEYBINDS: ON");
+
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Char('k'), KeyModifiers::SHIFT),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(!app.settings.keybinds_window);
+        assert_eq!(app.status, "KEYBINDS: OFF");
+
+        // Typing 'K' in Type mode types into query instead of toggling keybinds window
+        app.mode = Mode::Type;
+        handle_key(
+            &mut app,
+            &mut player,
+            KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert_eq!(app.query, "K");
+        assert!(!app.settings.keybinds_window);
+        app.mode = Mode::Nav;
+
+        // Command palette lists Toggle Keybinds Window and executing it toggles setting
+        let matches = filtered_commands("keybinds");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, Action::ToggleKeybinds);
+        assert_eq!(matches[0].shortcut, "Shift+K");
+
+        app.open_command_palette();
+        app.command_palette_query = "keybinds".into();
+        app.command_palette_cursor = 0;
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Enter),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(!app.command_palette_open);
+        assert!(app.settings.keybinds_window);
+        assert_eq!(app.status, "KEYBINDS: ON");
+
+        // Settings menu toggles Keybinds Window at index 5 and preserves scrolling to last row
+        app.settings_open = true;
+        app.settings_cursor = 0;
+        for _ in 0..12 {
+            handle_key(
+                &mut app,
+                &mut player,
+                make_key(KeyCode::Down),
+                &search_tx,
+                &player_tx,
+                &resolve_tx,
+            );
+        }
+        assert_eq!(
+            app.settings_cursor,
+            crate::ui::screens::settings::SETTINGS_COUNT - 1
+        );
+
+        app.settings_cursor = 5;
+        handle_key(
+            &mut app,
+            &mut player,
+            make_key(KeyCode::Char(' ')),
+            &search_tx,
+            &player_tx,
+            &resolve_tx,
+        );
+        assert!(!app.settings.keybinds_window);
     }
 }

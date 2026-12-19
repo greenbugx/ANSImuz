@@ -3,6 +3,7 @@ from ytmusicapi import YTMusic
 from artwork.thumbnails import prewarm_artwork_cache
 from exceptions import classify_error
 
+SEARCH_LIMIT = 50
 
 def _parse_duration(item):
     seconds = item.get("duration_seconds")
@@ -26,12 +27,12 @@ def _parse_duration(item):
 def search(query):
     try:
         yt = YTMusic()
-        search_results = yt.search(query, filter="songs")
+        search_results = yt.search(query, filter="songs", limit=SEARCH_LIMIT)
     except Exception as e:
         raise classify_error("YouTube Music search failed", e) from e
 
     tracks = []
-    for item in search_results[:10]:
+    for item in search_results[:SEARCH_LIMIT]:
         artists = [
             a["name"]
             for a in item.get("artists", [])

@@ -9,7 +9,7 @@ use ratatui::{
 use crate::config::{Provider, Settings};
 use crate::ui::theme::Theme;
 
-pub const SETTINGS_COUNT: usize = 8;
+pub const SETTINGS_COUNT: usize = 9;
 
 pub fn render_settings(
     frame: &mut Frame,
@@ -37,6 +37,16 @@ pub fn render_settings(
     };
     let preview_state = if settings.preview_window { "ON" } else { "OFF" };
     let preview_style = if settings.preview_window {
+        bold_primary
+    } else {
+        dim
+    };
+    let keybinds_state = if settings.keybinds_window {
+        "ON"
+    } else {
+        "OFF"
+    };
+    let keybinds_style = if settings.keybinds_window {
         bold_primary
     } else {
         dim
@@ -97,6 +107,12 @@ pub fn render_settings(
             preview_state.to_string(),
             preview_style,
             "Preview focused Search/Queue artwork below queue while playing".to_string(),
+        ),
+        (
+            "Keybinds Window:".to_string(),
+            keybinds_state.to_string(),
+            keybinds_style,
+            "Show or hide the keybinds panel below search results".to_string(),
         ),
         (
             "Discord RPC:".to_string(),
@@ -218,4 +234,41 @@ pub fn render_settings(
             height: 1,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    #[test]
+    fn test_render_settings_shows_keybinds_window_option() {
+        let settings = Settings {
+            keybinds_window: false,
+            ..Default::default()
+        };
+        let theme = Theme::new(None);
+        let area = Rect::new(0, 0, 100, 28);
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        terminal
+            .draw(|frame| {
+                render_settings(frame, area, &settings, 5, &theme);
+            })
+            .unwrap();
+
+        let buf = terminal.backend().buffer();
+        let text: String = (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect();
+        assert!(text.contains("Preview Window:"));
+        assert!(text.contains("Keybinds Window:"));
+        assert!(text.contains("OFF"));
+    }
 }

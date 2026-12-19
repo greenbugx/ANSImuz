@@ -723,6 +723,68 @@ class TestSingleTrackUrlExtraction(unittest.TestCase):
         self.assertEqual(res_text, [{"title": "Yt Search"}])
         mock_yt_search.assert_called_once_with("never gonna give you up")
 
+    @patch("providers.ytmusic.ytmusic.prewarm_artwork_cache")
+    @patch("providers.ytmusic.ytmusic.YTMusic")
+    def test_ytmusic_search_caps_at_50_results_and_prewarms_artwork(
+        self, mock_yt_cls, mock_prewarm
+    ):
+        from providers.ytmusic import ytmusic
+
+        mock_yt = MagicMock()
+        mock_yt_cls.return_value = mock_yt
+        mock_yt.search.return_value = [
+            {
+                "videoId": f"vid_{i}",
+                "title": f"Song {i}",
+                "artists": [{"name": f"Artist {i}"}],
+                "duration_seconds": 180,
+            }
+            for i in range(60)
+        ]
+
+        tracks = ytmusic.search("many songs")
+        mock_yt.search.assert_called_once_with("many songs", filter="songs", limit=50)
+        self.assertEqual(len(tracks), 50)
+        self.assertEqual(tracks[0]["track_id"], "vid_0")
+        self.assertEqual(tracks[49]["track_id"], "vid_49")
+        mock_prewarm.assert_called_once_with(tracks)
+
+    @patch("providers.spotify.spotify.SpotifyClient")
+    def test_spotify_search_caps_at_50_results(self, mock_client_cls):
+        from providers.spotify import spotify
+
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client_cls.return_value = mock_client
+
+        items = []
+        for i in range(60):
+            artist = MagicMock()
+            artist.name = f"Artist {i}"
+            item = MagicMock()
+            item.name = f"Spotify Track {i}"
+            item.id = f"sp_{i}"
+            item.url = f"https://open.spotify.com/track/sp_{i}"
+            item.duration_ms = 180000
+            item.artists = [artist]
+            item.album = None
+            item.images = []
+            items.append(item)
+
+        response = MagicMock()
+        response.tracks = items
+        mock_client.search.return_value = response
+
+        tracks = spotify.search("many spotify tracks")
+        mock_client.search.assert_called_once_with(
+            "many spotify tracks",
+            types=("track",),
+            limit=50,
+        )
+        self.assertEqual(len(tracks), 50)
+        self.assertEqual(tracks[0]["track_id"], "sp_0")
+        self.assertEqual(tracks[49]["track_id"], "sp_49")
+
 
 if __name__ == "__main__":
     unittest.main()

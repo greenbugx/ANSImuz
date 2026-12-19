@@ -9,7 +9,7 @@ from spotify_scraper import SpotifyClient
 from ytmusicapi import YTMusic
 
 from exceptions import AuthenticationError, TrackNotFoundError, classify_error
-SPOTIFY_LIMIT = 10
+SPOTIFY_LIMIT = 50
 SPOTIFY_PLAYLIST_MAX_TRACKS = 500
 YTMUSIC_LIMIT = 10
 MIN_MATCH_SCORE = 0.68 # higher the better, but may reduce matches

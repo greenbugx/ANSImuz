@@ -147,6 +147,7 @@ pub struct App {
     pub last_query: String,
     pub tracks: Vec<Track>,
     pub selected: usize,
+    pub search_scroll_offset: Cell<usize>,
     pub playing: Option<usize>,
     pub shuffle: bool,
     pub repeat: Repeat,
@@ -214,6 +215,7 @@ impl App {
             last_query: String::new(),
             tracks: Vec::new(),
             selected: 0,
+            search_scroll_offset: Cell::new(0),
             playing: None,
             shuffle: false,
             repeat: Repeat::Off,
@@ -579,6 +581,19 @@ impl App {
         }
     }
 
+    pub fn toggle_keybinds_window(&mut self, show_status: bool) {
+        self.settings.keybinds_window = !self.settings.keybinds_window;
+        if let Err(error) = self.settings.save() {
+            self.set_status(format!("SETTINGS ERROR: {error}"));
+        } else if show_status {
+            self.set_status(if self.settings.keybinds_window {
+                "KEYBINDS: ON"
+            } else {
+                "KEYBINDS: OFF"
+            });
+        }
+    }
+
     pub fn search_preview_state(&self) -> SearchPreviewState<'_> {
         if !self.settings.preview_window {
             return SearchPreviewState::Disabled;
@@ -690,10 +705,14 @@ impl App {
                 return;
             }
             5 => {
+                self.toggle_keybinds_window(false);
+                return;
+            }
+            6 => {
                 self.toggle_discord_rpc();
                 return;
             }
-            6 => self.settings.auto_update_ytdlp = self.settings.auto_update_ytdlp.cycle(),
+            7 => self.settings.auto_update_ytdlp = self.settings.auto_update_ytdlp.cycle(),
             _ => {
                 match crate::config::clear_caches() {
                     Ok(()) => self.set_status("CACHES CLEARED"),

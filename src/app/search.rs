@@ -26,6 +26,7 @@ pub fn handle_search_result(app: &mut App, response: SearchResponse) -> bool {
             }
 
             app.selected = app.playing.unwrap_or(0);
+            app.search_scroll_offset.set(0);
 
             app.set_status(if count == 0 {
                 "NO RESULTS".into()
@@ -220,5 +221,42 @@ mod tests {
         refetch_if_needed(&mut app, &search_tx);
         assert!(!app.loading);
         assert!(search_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn test_handle_search_result_accepts_50_tracks_resets_scroll_and_rejects_stale() {
+        let mut app = App::new();
+        app.loading = true;
+        app.search_generation = 3;
+        app.search_scroll_offset.set(17);
+        app.tracks = vec![sample_track("old", "Old Track")];
+
+        let stale = SearchResponse {
+            generation: 2,
+            query: "old query".into(),
+            result: Ok(vec![sample_track("stale", "Stale Track")]),
+        };
+        assert!(!handle_search_result(&mut app, stale));
+        assert!(app.loading);
+        assert_eq!(app.search_scroll_offset.get(), 17);
+        assert_eq!(app.tracks[0].title, "Old Track");
+
+        let fifty_tracks: Vec<Track> = (0..50)
+            .map(|i| sample_track(&format!("id_{i}"), &format!("Track {i}")))
+            .collect();
+        let fresh = SearchResponse {
+            generation: 3,
+            query: "fifty query".into(),
+            result: Ok(fifty_tracks),
+        };
+        assert!(handle_search_result(&mut app, fresh));
+        assert!(!app.loading);
+        assert_eq!(app.tracks.len(), 50);
+        assert_eq!(app.selected, 0);
+        assert_eq!(app.search_scroll_offset.get(), 0);
+        assert_eq!(
+            app.status,
+            format!("50 RESULTS ({})", app.settings.provider.label())
+        );
     }
 }

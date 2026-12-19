@@ -28,6 +28,7 @@ pub enum Action {
     Quit,
     ToggleFocus,
     TogglePreview,
+    ToggleKeybinds,
     EnqueueTrack,
     RemoveQueueItem,
     MoveQueueUp,
@@ -166,6 +167,13 @@ pub const COMMANDS: &[CommandInfo] = &[
         category: "Navigation",
     },
     CommandInfo {
+        id: Action::ToggleKeybinds,
+        name: "Toggle Keybinds Window",
+        description: "Show or hide the keybinds reference panel below results",
+        shortcut: "Shift+K",
+        category: "Navigation",
+    },
+    CommandInfo {
         id: Action::EnqueueTrack,
         name: "Enqueue Track",
         description: "Add highlighted search track to queue",
@@ -200,7 +208,7 @@ pub const PANEL_KEYBINDS: &[(&str, &str)] = &[
     ("ENTER", "PLAY"),
     ("SPACE", "PAUSE"),
     ("←→", "TRACK"),
-    ("CTRL+←→", "SEEK ±10s"),
+    ("CTRL+←→", "SEEK ±5s"),
     ("TAB", "FOCUS"),
     ("/", "SEARCH"),
     ("A", "QUEUE"),
@@ -212,6 +220,7 @@ pub const PANEL_KEYBINDS: &[(&str, &str)] = &[
     (":", "COMMANDS"),
     ("?", "ABOUT"),
     ("SHIFT+P", "PREVIEW"),
+    ("SHIFT+K", "KEYBINDS"),
     ("Q", "QUIT"),
 ];
 
@@ -267,6 +276,10 @@ pub fn action_for_nav_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('P') => Some(Action::TogglePreview),
         KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::SHIFT) => {
             Some(Action::TogglePreview)
+        }
+        KeyCode::Char('K') => Some(Action::ToggleKeybinds),
+        KeyCode::Char('k') if key.modifiers.contains(KeyModifiers::SHIFT) => {
+            Some(Action::ToggleKeybinds)
         }
         KeyCode::Tab | KeyCode::BackTab => Some(Action::ToggleFocus),
         KeyCode::Char('a') | KeyCode::Char('A') => Some(Action::EnqueueTrack),
@@ -341,11 +354,11 @@ pub fn dispatch_action(
         }
 
         Action::SeekBackward => {
-            super::playback::seek_playback(app, player, player_tx, -10.0);
+            super::playback::seek_playback(app, player, player_tx, -5.0);
         }
 
         Action::SeekForward => {
-            super::playback::seek_playback(app, player, player_tx, 10.0);
+            super::playback::seek_playback(app, player, player_tx, 5.0);
         }
 
         Action::ToggleShuffle => {
@@ -440,6 +453,9 @@ pub fn dispatch_action(
         }
         Action::TogglePreview => {
             app.toggle_preview_window(true);
+        }
+        Action::ToggleKeybinds => {
+            app.toggle_keybinds_window(true);
         }
         Action::EnqueueTrack => {
             if app.list_focus == ListFocus::Search {
