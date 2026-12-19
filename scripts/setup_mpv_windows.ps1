@@ -51,6 +51,9 @@ if ($actual -ne $Sha256.ToUpper()) {
 
 Write-Host "Extracting archive..."
 7z x $archive "-o$tmp" -y | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "7z extraction failed with exit code $LASTEXITCODE"
+}
 
 # Copy runtime DLL files to the native lib directory
 Copy-Item (Join-Path $tmp '*.dll') $lib -Force
@@ -104,6 +107,9 @@ if (-not $libExe) {
 
 Write-Host "Generating import library $out..."
 & $libExe /def:$def /name:$dll /out:$out /MACHINE:X64 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "MSVC lib.exe failed with exit code $LASTEXITCODE"
+}
 
 # Clean up temporary archive directory
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

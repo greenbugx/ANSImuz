@@ -103,6 +103,7 @@ check_or_queue() {
 check_or_queue "mpv" "mpv" "mpv" "mpv"
 check_or_queue "pkg-config" "pkg-config" "pkgconf" "pkgconf-pkg-config"
 check_or_queue "python3" "python3" "python" "python3"
+check_or_queue "curl" "curl" "curl" "curl"
 
 check_dev_pkg() {
     local pkg="$1"
@@ -136,7 +137,9 @@ if [ ${#MISSING_PACKAGES[@]} -gt 0 ]; then
     fi
 fi
 
-command -v mpv >/dev/null 2>&1 || error_exit "mpv is required for audio playback. Please install mpv manually."
+if ! command -v mpv >/dev/null 2>&1 && ! { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists mpv >/dev/null 2>&1; }; then
+    error_exit "libmpv development libraries (or mpv) are required for audio playback. Please install libmpv-dev / mpv-libs-devel / mpv manually."
+fi
 
 info "Setting up pinned QuickJS runtime..."
 bash "${SCRIPT_DIR}/setup_qjs_linux.sh"

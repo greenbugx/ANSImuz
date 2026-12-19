@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 
 if ($GenerateWsb) {
     $pkgFolder = (Resolve-Path (Split-Path -Parent $ZipPath)).Path
+    $zipName = Split-Path -Leaf $ZipPath
     $wsb = @"
 <Configuration>
   <Networking>Enable</Networking>
@@ -30,7 +31,7 @@ if ($GenerateWsb) {
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell -ExecutionPolicy Bypass -Command "Expand-Archive C:\ANSImuzDist\ansimuz-windows-x64.zip -DestinationPath C:\ANSImuz -Force; \$env:PATH = \"\$env:SystemRoot\System32\"; C:\ANSImuz\ansimuz.exe --self-test"</Command>
+    <Command>powershell -ExecutionPolicy Bypass -Command "Expand-Archive C:\ANSImuzDist\$zipName -DestinationPath C:\ANSImuz -Force; \$env:PATH = \"\$env:SystemRoot\System32\"; C:\ANSImuz\ansimuz.exe --self-test"</Command>
   </LogonCommand>
 </Configuration>
 "@

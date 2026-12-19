@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Automated Windows installation script for ANSImuz.
 .DESCRIPTION
@@ -198,6 +198,9 @@ $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 if (-not (Test-Path $VenvPython)) {
     Write-Info "Creating virtual environment in $VenvDir..."
     & $PythonCmd.Source -m venv "$VenvDir"
+    if ($LASTEXITCODE -ne 0) {
+        Write-ErrorExit "Failed to create Python virtual environment at $VenvDir (exit code $LASTEXITCODE)."
+    }
 }
 
 if (-not (Test-Path $VenvPython)) {
@@ -212,8 +215,14 @@ Write-Success "Virtual environment ready at $VenvDir"
 Write-Step "5" "Installing Python dependencies from requirements.txt..."
 
 & $VenvPython -m pip install --upgrade pip --quiet
+if ($LASTEXITCODE -ne 0) {
+    Write-ErrorExit "Failed to upgrade pip in $VenvDir (exit code $LASTEXITCODE)."
+}
 $ReqFile = Join-Path $RepoRoot "requirements.txt"
 & $VenvPython -m pip install -r "$ReqFile" --quiet
+if ($LASTEXITCODE -ne 0) {
+    Write-ErrorExit "Failed to install Python dependencies from requirements.txt (exit code $LASTEXITCODE)."
+}
 
 Write-Success "Python packages installed (yt-dlp, yt-dlp-ejs, ytmusicapi, spotifyscraper, pillow, requests)."
 
@@ -223,6 +232,9 @@ Write-Success "Python packages installed (yt-dlp, yt-dlp-ejs, ytmusicapi, spotif
 Write-Step "6" "Building ANSImuz release binary with Cargo..."
 
 & cargo build --release
+if ($LASTEXITCODE -ne 0) {
+    Write-ErrorExit "cargo build --release failed (exit code $LASTEXITCODE)."
+}
 
 $BinPath = Join-Path $RepoRoot "target\release\ansimuz.exe"
 if (-not (Test-Path $BinPath)) {
