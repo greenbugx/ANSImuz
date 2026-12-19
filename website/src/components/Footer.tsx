@@ -53,6 +53,16 @@ export default function Footer() {
                     Contributing
                   </a>
                 </li>
+                <li>
+                  <a href={LINKS.accessibility} target="_blank" rel="noreferrer">
+                    Accessibility
+                  </a>
+                </li>
+                <li>
+                  <a href={LINKS.security} target="_blank" rel="noreferrer">
+                    Security
+                  </a>
+                </li>
               </ul>
             </div>
             <div className="footer-column">

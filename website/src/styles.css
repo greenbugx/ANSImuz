@@ -567,8 +567,9 @@ main:focus {
 
 .hero-platform-logos {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   min-height: 20px;
 }
 
@@ -582,12 +583,6 @@ main:focus {
 
 .platform-badge:hover {
   color: var(--bone);
-}
-
-.platform-sep {
-  font-size: 12px;
-  color: var(--muted-2);
-  line-height: 1;
 }
 
 .hero-screenshots {
@@ -1173,18 +1168,17 @@ kbd {
   border-top: 1px solid var(--line);
 }
 
-.faq-item summary {
+.faq-trigger {
   display: grid;
   grid-template-columns: 40px 1fr 24px;
   gap: 16px;
   align-items: center;
+  width: 100%;
   padding: 22px 0;
-  list-style: none;
+  border: 0;
+  background: transparent;
+  text-align: left;
   cursor: pointer;
-}
-
-.faq-item summary::-webkit-details-marker {
-  display: none;
 }
 
 .faq-index {
@@ -1206,16 +1200,34 @@ kbd {
   font-size: 18px;
   line-height: 1;
   color: var(--muted);
-  transition: transform var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: transform 320ms var(--ease), color var(--dur) var(--ease);
 }
 
-.faq-item summary:hover .faq-question {
+.faq-trigger:hover .faq-question {
   color: var(--accent-bright);
 }
 
-.faq-item[open] .faq-marker {
+.faq-item.is-open .faq-marker {
   transform: rotate(45deg);
   color: var(--accent-bright);
+}
+
+.faq-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 360ms var(--ease), opacity 240ms var(--ease);
+}
+
+.faq-item.is-open .faq-panel {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 420ms var(--ease), opacity 320ms var(--ease) 60ms;
+}
+
+.faq-panel-inner {
+  overflow: hidden;
+  min-height: 0;
 }
 
 .faq-answer {
@@ -1224,6 +1236,12 @@ kbd {
   font-size: 0.86rem;
   line-height: 1.8;
   color: var(--muted);
+  transform: translateY(-6px);
+  transition: transform 380ms var(--ease);
+}
+
+.faq-item.is-open .faq-answer {
+  transform: translateY(0);
 }
 
 .sponsor-section {
@@ -1686,7 +1704,7 @@ html.lenis body {
     gap: 6px;
   }
 
-  .faq-item summary {
+  .faq-trigger {
     grid-template-columns: 24px 1fr 20px;
     gap: 10px;
     padding: 16px 0;

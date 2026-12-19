@@ -1,19 +1,23 @@
 import type { ReactNode } from 'react';
 
-export const VERSION = '0.1.3';
+export const VERSION = '0.2.0-beta.1';
 
 export const REPO = 'https://github.com/greenbugx/ANSImuz';
 
 export const LINKS = {
   repo: REPO,
-  releases: `${REPO}/releases/latest`,
+  release: `${REPO}/releases/tag/v${VERSION}`,
+  releases: `${REPO}/releases`,
   issues: `${REPO}/issues`,
   readme: `${REPO}#readme`,
   contributing: `${REPO}/blob/main/CONTRIBUTING.md`,
   license: `${REPO}/blob/main/LICENSE`,
   thirdParty: `${REPO}/blob/main/THIRD-PARTY-LICENSES.md`,
   conduct: `${REPO}/blob/main/CODE_OF_CONDUCT.md`,
+  accessibility: `${REPO}/blob/main/ACCESSIBILITY.md`,
+  security: `${REPO}/blob/main/SECURITY.md`,
   copr: 'https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz/',
+  coprBeta: 'https://copr.fedorainfracloud.org/coprs/greenbugx/ansimuz-beta/',
   sourceforge: 'https://sourceforge.net/projects/ansimuz/files/latest/download',
   mpv: 'https://mpv.io/',
 };
@@ -35,12 +39,13 @@ export type Feature = {
 export const FEATURES: Feature[] = [
   {
     title: 'Multi-source streaming',
-    description: 'Search YouTube Music and Spotify, then play both from a single unified queue.',
+    description:
+      'Search YouTube Music and Spotify, or paste public track, album, and playlist links into one unified queue.',
   },
   {
     title: 'Native libmpv engine',
     description:
-      'In-process audio via native libmpv with headless stream prefetching and zero external player windows.',
+      'In-process audio via native libmpv with headless stream prefetching and zero external mpv or yt-dlp binaries.',
   },
   {
     title: 'Synchronized lyrics',
@@ -53,14 +58,22 @@ export const FEATURES: Feature[] = [
       'Covers render in adaptive Unicode pixel blocks or HQ terminal graphics, including monochrome artwork.',
   },
   {
-    title: 'Queue & history',
-    description:
-      'Add, remove, and reorder upcoming tracks, or jump back through anything played in your session.',
+    title: 'Queue, preview & search',
+    description: (
+      <>
+        Browse 50 scrollable results, reorder or page through queues, and toggle Preview (
+        <kbd>Shift+P</kbd>) or Keybinds (<kbd>Shift+K</kbd>).
+      </>
+    ),
   },
   {
-    title: 'Offline cache',
-    description:
-      'Audio streams, album covers, and lyrics save locally for instant replay even when offline.',
+    title: 'Offline cache & updates',
+    description: (
+      <>
+        Audio, covers, and lyrics cache locally for offline replay, with verified in-app{' '}
+        <kbd>yt-dlp</kbd> updates via <kbd>:update-ytdlp</kbd>.
+      </>
+    ),
   },
   {
     title: 'Color themes',
@@ -76,7 +89,8 @@ export const FEATURES: Feature[] = [
     title: 'Command palette',
     description: (
       <>
-        Press <kbd>:</kbd> to search and trigger every command, mode, and setting from one place.
+        Press <kbd>:</kbd> or <kbd>Ctrl+P</kbd> to search and trigger every command, mode, and
+        setting from one place.
       </>
     ),
   },
@@ -88,13 +102,18 @@ export type Control = {
 };
 
 export const CONTROLS: Control[] = [
-  { key: 'space', action: 'Play or pause the current track' },
+  { key: 'Space', action: 'Play or pause the current track' },
   { key: '← / →', action: 'Previous track or next in queue' },
+  { key: 'Ctrl+← / →', action: 'Seek backward or forward (±5s)' },
   { key: '+ / -', action: 'Adjust playback volume (±5%)' },
   { key: 'Tab', action: 'Switch focus between search and queue' },
+  { key: 'PgUp / PgDn', action: 'Scroll focused search or queue list by page' },
   { key: 'A / Del', action: 'Add search result or remove queued track' },
+  { key: 'Alt+↑ / ↓', action: 'Reorder highlighted track in queue' },
+  { key: 'Shift+P', action: 'Toggle the Preview Window' },
+  { key: 'Shift+K', action: 'Toggle the Keybinds panel' },
   { key: 'L', action: 'Open or close the lyrics view' },
-  { key: ':', action: 'Open the command palette' },
+  { key: ': / Ctrl+P', action: 'Open the command palette' },
   { key: 'S', action: 'Open settings' },
   { key: 'X', action: 'Toggle queue shuffle' },
   { key: 'R', action: 'Cycle repeat mode' },
@@ -119,14 +138,14 @@ export type Platform = {
 
 export const PLATFORMS: Platform[] = [
   {
-    name: 'Fedora',
+    name: 'Fedora (Stable)',
     meta: 'COPR repository',
     commandLabel: 'install',
     commands: ['sudo dnf copr enable greenbugx/ansimuz', 'sudo dnf install ansimuz'],
     note: (
       <>
-        Installs native libmpv and Python stream dependencies automatically. Or download the
-        prebuilt binary from{' '}
+        Installs native libmpv and Python stream dependencies automatically. For pre-release
+        builds, enable <kbd>greenbugx/ansimuz-beta</kbd> instead, or download packages from{' '}
         <a href={LINKS.releases} target="_blank" rel="noreferrer">
           GitHub Releases
         </a>
@@ -135,6 +154,10 @@ export const PLATFORMS: Platform[] = [
     ),
     action: 'Open COPR',
     href: LINKS.copr,
+    secondary: {
+      label: 'Beta COPR',
+      href: LINKS.coprBeta,
+    },
   },
   {
     name: 'Arch Linux',
@@ -159,17 +182,34 @@ export const PLATFORMS: Platform[] = [
     href: `${REPO}/tree/main/packaging/arch`,
   },
   {
+    name: 'Nix / NixOS',
+    meta: 'Flake',
+    commandLabel: 'run or install',
+    commands: [
+      'nix run github:greenbugx/ANSImuz',
+      'nix profile install github:greenbugx/ANSImuz',
+    ],
+    note: (
+      <>
+        Runs cleanly with native libmpv and Python dependencies wired up. Use{' '}
+        <kbd>nix develop</kbd> for a shell with the full Rust and backend toolchain.
+      </>
+    ),
+    action: 'View flake',
+    href: `${REPO}/blob/main/flake.nix`,
+  },
+  {
     name: 'Windows',
     meta: 'Portable x64 build',
     note: (
       <>
-        Bundles embedded Python, yt-dlp modules, pinned QuickJS, and native{' '}
-        <kbd>libmpv-2.dll</kbd> with no external tools needed. Extract the archive and run{' '}
-        <kbd>ansimuz.exe</kbd> on Windows 10 or 11.
+        Bundles embedded Python 3.14, yt-dlp modules, pinned QuickJS, and native{' '}
+        <kbd>libmpv-2.dll</kbd> with no external tools needed. Extract the <kbd>.zip</kbd>{' '}
+        archive and run <kbd>ansimuz.exe</kbd> on Windows 10 or 11.
       </>
     ),
-    action: 'Download .rar',
-    href: LINKS.releases,
+    action: 'Download .zip',
+    href: LINKS.release,
     primary: true,
     secondary: {
       label: 'SourceForge mirror',
@@ -213,7 +253,7 @@ export const FAQS: Faq[] = [
         No external <kbd>yt-dlp</kbd> or <kbd>mpv</kbd> CLI executable is needed.
         Stream extraction uses embedded Python <kbd>yt-dlp</kbd> with bundled QuickJS,
         and audio plays in-process through native <kbd>libmpv</kbd>. Windows portable
-        builds bundle everything, Fedora and Arch packages pull dependencies
+        builds bundle everything, Fedora, Arch, and Nix packages pull dependencies
         automatically, and Debian/Ubuntu users only need <kbd>libmpv2</kbd>.
       </>
     ),
@@ -251,11 +291,11 @@ export const FAQS: Faq[] = [
   },
 ];
 
-export const ASCII_LOGO = `   ▄████████ ███▄▄▄▄      ▄████████  ▄█    ▄▄▄▄███▄▄▄▄   ███    █▄   ▄███████▄  
-  ███    ███ ███▀▀▀██▄   ███    ███ ███  ▄██▀▀▀███▀▀▀██▄ ███    ███ ██▀     ▄██ 
-  ███    ███ ███   ███   ███    █▀  ███▌ ███   ███   ███ ███    ███       ▄███▀ 
-  ███    ███ ███   ███   ███        ███▌ ███   ███   ███ ███    ███  ▀█▀▄███▀▄▄ 
-▀███████████ ███   ███ ▀███████████ ███▌ ███   ███   ███ ███    ███   ▄███▀   ▀ 
-  ███    ███ ███   ███          ███ ███  ███   ███   ███ ███    ███ ▄███▀       
-  ███    ███ ███   ███    ▄█    ███ ███  ███   ███   ███ ███    ███ ███▄     ▄█ 
+export const ASCII_LOGO = `   ▄████████ ███▄▄▄▄      ▄████████  ▄█    ▄▄▄▄███▄▄▄▄   ███    █▄   ▄███████▄
+  ███    ███ ███▀▀▀██▄   ███    ███ ███  ▄██▀▀▀███▀▀▀██▄ ███    ███ ██▀     ▄██
+  ███    ███ ███   ███   ███    █▀  ███▌ ███   ███   ███ ███    ███       ▄███▀
+  ███    ███ ███   ███   ███        ███▌ ███   ███   ███ ███    ███  ▀█▀▄███▀▄▄
+▀███████████ ███   ███ ▀███████████ ███▌ ███   ███   ███ ███    ███   ▄███▀   ▀
+  ███    ███ ███   ███          ███ ███  ███   ███   ███ ███    ███ ▄███▀
+  ███    ███ ███   ███    ▄█    ███ ███  ███   ███   ███ ███    ███ ███▄     ▄█
   ███    █▀   ▀█   █▀   ▄████████▀  █▀    ▀█   ███   █▀  ████████▀   ▀████████▀ `;

@@ -5,7 +5,7 @@ const SCREENSHOTS = [
   {
     id: 'back',
     className: 'deck-card-back',
-    src: '/screenshots/2.webp',
+    src: '/screenshots/3.webp',
     alt: 'ANSImuz playing Without Me - Eminem with lyrics and album cover',
     width: 1881,
     height: 933,
@@ -13,7 +13,7 @@ const SCREENSHOTS = [
   {
     id: 'middle',
     className: 'deck-card-middle',
-    src: '/screenshots/3.webp',
+    src: '/screenshots/2.webp',
     alt: 'ANSImuz command palette',
     width: 1882,
     height: 933,
@@ -271,6 +271,73 @@ function LinuxIcon() {
   );
 }
 
+function FedoraIcon() {
+  return (
+    <svg
+      className="platform-logo platform-logo-fedora"
+      width="17"
+      height="17"
+      viewBox="0 0 256 256"
+      aria-hidden="true"
+    >
+      <path
+        fill="#294172"
+        d="M256 128.004C256 57.31 198.691 0 127.998 0C57.336 0 .05 57.262 0 127.914v99.054c.038 16.042 13.049 29.029 29.101 29.029h98.949C198.72 255.969 256 198.679 256 128.004"
+      />
+      <path
+        fill="#3c6eb4"
+        d="M165.58 30.307c-33.109 0-60.045 26.935-60.045 60.045v31.87H73.797c-33.109 0-60.045 26.937-60.045 60.046s26.936 60.045 60.045 60.045s60.045-26.937 60.045-60.045v-31.871h31.738c33.109 0 60.046-26.936 60.046-60.045s-26.937-60.045-60.046-60.045m-59.823 151.961c0 17.622-14.337 31.959-31.96 31.959s-31.96-14.337-31.96-31.959c0-17.623 14.337-31.96 31.96-31.96h31.738v.089h.222zm59.823-59.956h-31.738v-.09h-.221v-31.87c0-17.623 14.337-31.96 31.959-31.96s31.96 14.337 31.96 31.96s-14.338 31.96-31.96 31.96"
+      />
+      <path
+        fill="#fff"
+        d="M178.851 32.128c-4.66-1.218-8.238-1.786-13.271-1.786c-33.177 0-60.075 26.899-60.075 60.074v31.842h-25.16c-7.845 0-14.185 6.165-14.18 13.996c0 7.782 6.27 13.973 14.032 13.973l20.831.004c2.473 0 4.479 2 4.479 4.469v27.553c-.031 17.491-14.219 31.659-31.71 31.659c-5.925 0-7.392-.776-11.437-.776c-8.497 0-14.182 5.696-14.182 13.528c.002 6.479 5.554 12.049 12.348 13.827c4.66 1.218 8.238 1.787 13.271 1.787c33.177 0 60.075-26.899 60.075-60.075v-31.841h25.16c7.845 0 14.185-6.165 14.18-13.996c0-7.783-6.27-13.973-14.032-13.973l-20.831-.004a4.475 4.475 0 0 1-4.479-4.47V90.366c.031-17.491 14.219-31.659 31.71-31.659c5.925 0 7.392.777 11.437.777c8.497 0 14.182-5.697 14.182-13.528c-.002-6.48-5.554-12.05-12.348-13.828"
+      />
+    </svg>
+  );
+}
+
+function NixIcon() {
+  return (
+    <svg
+      className="platform-logo platform-logo-nix"
+      width="18"
+      height="18"
+      viewBox="0 0 128 128"
+      aria-hidden="true"
+    >
+      <path
+        fill="#7ebae4"
+        fillRule="evenodd"
+        d="M50.732 43.771L20.525 96.428l-7.052-12.033l8.14-14.103l-16.167-.042L2 64.237l3.519-6.15l23.013.073l8.27-14.352zm2.318 42.094l60.409.003l-6.827 12.164l-16.205-.045l8.047 14.115l-3.45 6.01l-7.05.008l-11.445-20.097l-16.483-.034zm35.16-23.074l-30.202-52.66L71.888 10l8.063 14.148l8.12-14.072l6.897.002l3.532 6.143l-11.57 20.024l8.213 14.386z"
+        clipRule="evenodd"
+      />
+      <path
+        fill="#5277c3"
+        fillRule="evenodd"
+        d="m39.831 65.463l30.202 52.66l-13.88.131l-8.063-14.148l-8.12 14.072l-6.897-.002l-3.532-6.143l11.57-20.024l-8.213-14.386zm35.08-23.207l-60.409-.003L21.33 30.09l16.204.045l-8.047-14.115l3.45-6.01l7.051-.01l11.444 20.097l16.484.034zm2.357 42.216l30.207-52.658l7.052 12.034l-8.141 14.102l16.168.043L126 64.006l-3.519 6.15l-23.013-.073l-8.27 14.352z"
+        clipRule="evenodd"
+      />
+    </svg>
+  );
+}
+
+function ArchIcon() {
+  return (
+    <svg
+      className="platform-logo platform-logo-arch"
+      width="17"
+      height="17"
+      viewBox="0 0 256 256"
+      aria-hidden="true"
+    >
+      <path
+        fill="#1793d1"
+        d="M127.976 0c-11.397 27.936-18.27 46.21-30.959 73.315c7.78 8.245 17.329 17.846 32.837 28.69c-16.673-6.859-28.045-13.746-36.544-20.892C77.07 114.992 51.63 163.25 0 256c40.579-23.422 72.035-37.863 101.35-43.373a74.3 74.3 0 0 1-1.926-17.378l.049-1.3c.644-25.992 14.168-45.98 30.188-44.624c16.02 1.357 28.473 23.542 27.83 49.535c-.122 4.89-.674 9.596-1.638 13.96C184.851 218.49 215.97 232.894 256 256c-7.893-14.529-14.938-27.626-21.666-40.1c-10.598-8.212-21.652-18.9-44.2-30.47c15.498 4.025 26.595 8.67 35.244 13.863C156.973 71.958 151.434 55.038 127.976 0"
+      />
+    </svg>
+  );
+}
+
 function Windows11Icon() {
   return (
     <svg
@@ -303,7 +370,7 @@ export default function Hero() {
         <div className="hero-top-actions">
           <a
             className="version-link"
-            href={LINKS.releases}
+            href={LINKS.release}
             target="_blank"
             rel="noreferrer"
           >
@@ -359,12 +426,21 @@ export default function Hero() {
             <dl className="hero-specs">
               <div>
                 <dt>Platform</dt>
-                <dd className="hero-platform-logos" aria-label="Linux and Windows 11">
+                <dd
+                  className="hero-platform-logos"
+                  aria-label="Linux (Fedora, NixOS, Arch Linux) and Windows 11"
+                >
                   <span className="platform-badge" title="Linux">
                     <LinuxIcon />
                   </span>
-                  <span className="platform-sep" aria-hidden="true">
-                    /
+                  <span className="platform-badge" title="Fedora">
+                    <FedoraIcon />
+                  </span>
+                  <span className="platform-badge" title="NixOS">
+                    <NixIcon />
+                  </span>
+                  <span className="platform-badge" title="Arch Linux">
+                    <ArchIcon />
                   </span>
                   <span className="platform-badge" title="Windows 11">
                     <Windows11Icon />

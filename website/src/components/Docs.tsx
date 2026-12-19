@@ -73,8 +73,8 @@ export default function Docs() {
                 <div>
                   <h3>Run it</h3>
                   <p>
-                    Type <code>ansimuz</code> in a terminal and press <kbd>:</kbd> for the
-                    command palette.
+                    Type <code>ansimuz</code> in a terminal and press <kbd>:</kbd> or{' '}
+                    <kbd>Ctrl+P</kbd> for the command palette.
                   </p>
                 </div>
               </li>
