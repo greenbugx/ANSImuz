@@ -29,6 +29,8 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      commit: ${{ steps.meta.outputs.commit }}
+      rpm_version: ${{ steps.meta.outputs.rpm_version }}
 
     steps:
       - name: Checkout packaging configuration
@@ -56,9 +58,16 @@ jobs:
             exit 1
           fi
 
-          IS_PRERELEASE="false"
-          if [[ -n "${BASH_REMATCH[2]:-}" ]]; then
+          BASE_VER="${BASH_REMATCH[1]}"
+          PRE_VER="${BASH_REMATCH[2]:-}"
+          if [[ -n "$PRE_VER" ]]; then
             IS_PRERELEASE="true"
+            PRE_CLEAN="${PRE_VER#-}"
+            PRE_CLEAN="${PRE_CLEAN//-/.}"
+            RPM_VERSION="${BASE_VER}~${PRE_CLEAN}"
+          else
+            IS_PRERELEASE="false"
+            RPM_VERSION="$BASE_VER"
           fi
 
           git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
@@ -146,7 +155,9 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "Validated ANSImuz $TAG ($TAG_COMMIT, prerelease=$IS_PRERELEASE)."
+          echo "commit=$TAG_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "rpm_version=$RPM_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Validated ANSImuz $TAG ($TAG_COMMIT, prerelease=$IS_PRERELEASE, rpm_version=$RPM_VERSION)."
           echo "The existing python-spotifyscraper package will not be rebuilt."
 
   arch:
@@ -229,7 +240,6 @@ jobs:
   fedora:
     name: Generate Fedora source RPM
     needs: prepare
-    if: needs.prepare.outputs.is_prerelease != 'true'
     runs-on: ubuntu-latest
 
     container:
@@ -252,6 +262,10 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
 
       - name: Generate ANSImuz source RPM
+        env:
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          RPM_VERSION: ${{ needs.prepare.outputs.rpm_version }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
 
@@ -261,6 +275,9 @@ jobs:
           runuser -u builder -- env \
             HOME=/home/builder \
             GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
+            IS_PRERELEASE="$IS_PRERELEASE" \
+            RPM_VERSION="$RPM_VERSION" \
+            RELEASE_COMMIT="$RELEASE_COMMIT" \
             bash -c '
               set -euo pipefail
 
@@ -269,6 +286,15 @@ jobs:
 
               cp packaging/rpm/ansimuz.spec \
                 "$HOME/rpmbuild/SPECS/ansimuz.spec"
+
+              if [[ "$IS_PRERELEASE" == "true" ]]; then
+                echo "Patching temporary RPM spec for prerelease: Version=$RPM_VERSION commit=$RELEASE_COMMIT"
+                sed -i -E \
+                  -e "s/^%global[[:space:]]+commit[[:space:]]+.*/%global commit ${RELEASE_COMMIT}/" \
+                  -e "s/^Version:[[:space:]]+.*/Version:        ${RPM_VERSION}/" \
+                  "$HOME/rpmbuild/SPECS/ansimuz.spec"
+                grep -E "^(%global[[:space:]]+commit|Version:)" "$HOME/rpmbuild/SPECS/ansimuz.spec"
+              fi
 
               # Fetch only the application source referenced by ansimuz.spec.
               # python-spotifyscraper.spec is intentionally not built here.
