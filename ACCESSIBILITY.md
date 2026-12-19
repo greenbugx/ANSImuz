@@ -6,7 +6,7 @@ We aim to keep plain language front and center so anyone hitting a barrier can d
 
 ## Priorities
 
-- **Full keyboard operation**: Every core feature in the TUI, including search (`/`), track and playlist URL input (`Ctrl+V`), queue navigation (`Tab`, `↑`/`↓`, `PageUp`/`PageDown`, `Home`/`End`, `Alt+↑`/`Alt+↓`), playback (`Enter`, `Space`, `←`, `→`), preview toggling (`Shift+P`), lyrics viewing (`L`), settings (`S`), and the command palette (`:` or `Ctrl+P`), works without requiring a mouse.
+- **Full keyboard operation**: Every core feature in the TUI, including search (`/`), track and playlist URL input (`Ctrl+V`), search and queue navigation (`Tab`, `↑`/`↓`, `PageUp`/`PageDown`, `Home`/`End`, `Alt+↑`/`Alt+↓`), playback and seeking (`Enter`, `Space`, `←`, `→`, `Ctrl+←`, `Ctrl+→`), preview and keybinds panel toggling (`Shift+P`, `Shift+K`), lyrics viewing (`L`), settings (`S`), and the command palette (`:` or `Ctrl+P`), works without requiring a mouse.
 - **Responsive terminal sizing**: Layouts adapt across wide, medium, and compact terminal sizes down to `40x24` cells, keeping core controls visible and avoiding clipped multibyte text.
 - **Readable visual states**: Album color tinting (`Art Palette`) and graphics protocol artwork (`Art Mode`) can be toggled in Settings (`S`), and terminal text selection remains uncaptured so users can copy text normally.
 

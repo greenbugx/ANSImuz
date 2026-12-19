@@ -46,6 +46,7 @@ ANSImuz is built with Rust, Ratatui, Python, [`ytmusicapi`](https://github.com/s
 - **Zero-Dependency Playback**: Bundles its embedded `yt-dlp` resolver, QuickJS runtime, and native `libmpv` playback engine, so no separate `yt-dlp` or `mpv` executable is required.
 - **In-App Resolver Updates**: Check for and install verified `yt-dlp` updates from the Command Palette (`:update-ytdlp`) or automatically via **Settings** (**`S`**), with active status shown on the **About** (**`?`**) screen.
 - **Synchronized Karaoke Lyrics**: Real-time line and syllable-synchronized lyrics with duet alignment and background vocal streams.
+- **Scrollable Search Results**: Browse up to 50 search results with smooth page scrolling (`PageUp` / `PageDown` / `Home` / `End` with scrollbar), and collapse the Keybinds panel (`Shift+K` or **Settings**) when you want more room for results.
 - **Queue Management**: Add, remove, reorder, and smoothly scroll long queues (`PageUp` / `PageDown` / `Home` / `End` with scrollbar).
 - **Search & Queue Preview Window**: Configurable preview panel below the queue (`Shift+P` or **Settings**) displaying cached album artwork and details for highlighted Search or Queue tracks without interrupting active playback.
 - **Session History**: Jump back to previously played songs from your current listening session.
@@ -236,18 +237,20 @@ Or add it to a NixOS / Home Manager flake:
 | `Delete` | Navigation (Queue) | Remove highlighted track from queue |
 | `Alt+↑` / `Alt+↓` | Navigation (Queue) | Move highlighted queue track up / down |
 | `Shift+P` | Navigation | Toggle Preview Window (`ON` / `OFF`) |
+| `Shift+K` | Navigation | Toggle Keybinds panel (`ON` / `OFF`) |
 | `Ctrl+V` | Search / Palette | Paste search query, track URL, or playlist URL from clipboard |
 | `Ctrl+U` | Search / Palette | Clear search or command palette input |
 | `Space` | Global | Play / Pause playback |
 | `←` | Global | Play previously played track (session history) |
 | `→` | Global | Play next track in queue |
+| `Ctrl+←` / `Ctrl+→` | Global | Seek backward / forward (±5s) |
 | `X` | Global | Toggle queue shuffle |
 | `R` | Global | Cycle repeat mode (Off → All → One) |
 | `+` / `-` | Global | Adjust volume (±5%) |
 | `/` | Navigation | Focus search bar (queries and track/playlist URLs) |
 | `L` | Global | Toggle synchronized lyrics view |
 | `S` | Global | Open settings screen |
-| `:` | Global | Open command palette |
+| `:` / `Ctrl+P` | Global | Open command palette |
 | `?` | Global | Toggle About overlay |
 | `Esc` | Global | Clear search / close overlay / cancel resolution |
 | `Q` | Navigation | Quit ANSImuz |
@@ -264,7 +267,7 @@ When the lyrics screen is open:
 | `PageUp` | Scroll up one viewport page |
 | `PageDown` | Scroll down one viewport page |
 | `c` | Re-center viewport on active line and resume auto-scroll |
-| `Space`, `←`, `→`, `+`, `-` | Standard playback controls remain fully active |
+| `Space`, `←`, `→`, `Ctrl+←`, `Ctrl+→`, `+`, `-` | Standard playback and seek controls remain fully active |
 
 ---
 

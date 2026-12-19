@@ -232,15 +232,14 @@ ANSImuz/
 │   │   └── mod.rs            # ytdlp module exports
 │   ├── terminal/         # Terminal raw mode setup and clean teardown
 │   ├── ui/               # Ratatui components, screens, and themes
-│   │   ├── components/       # Reusable UI widgets (scrollable queue list, search box, controls)
+│   │   ├── components/       # Reusable UI widgets
 │   │   ├── screens/
 │   │   │   ├── about.rs          # About screen with resolver/yt-dlp status
 │   │   │   ├── command_palette.rs # Command palette overlay
 │   │   │   ├── lyrics.rs         # Karaoke display, duet alignment, zero-alloc word views
-│   │   │   ├── player.rs         # Active playback display, half-split queue/preview, visualizer
+│   │   │   ├── player.rs         # Active playback display, collapsible keybinds & preview panels, visualizer
 │   │   │   ├── quit_dialog.rs    # Quit confirmation overlay
-│   │   │   ├── settings.rs       # In-app settings configuration
-│   │   │   └── search.rs         # Track search list and queue view
+│   │   │   └── settings.rs       # In-app settings configuration
 │   │   └── theme.rs          # ANSI themes, colors, and truncation helpers
 │   ├── paths.rs          # Runtime data, overlay, and portable PYTHONHOME resolution
 │   ├── lib.rs            # Library interface for integration tests
@@ -297,7 +296,10 @@ ANSImuz/
 - **Queue & Playback Separation**: Search results (`app.tracks`) are strictly for track discovery. Playback sequencing (`Next`, `Previous`, `Shuffle`, `Repeat`) operates exclusively on the playback queue (`app.queue`) and session history (`app.history`), never cycling through search results.
 - **Queue Deduplication**: Use `app.enqueue()` or `app.queue_contains()` to prevent duplicate tracks from being enqueued.
 - **Queue Failure Recovery**: Preserve `QueueFailureFallback { pos, next_entry_id }` when removing or resolving queued entries so failures advance forward from the failed position instead of jumping back to queue index `0`.
-- **Preview & UI Scroll Isolation**: Keep `SearchPreviewState`, preview artwork debouncing (`PREVIEW_ARTWORK_DEBOUNCE`), and `queue_scroll_offset` purely UI-scoped so they never mutate queue playback order or prefetcher state, and clear/skip preview work completely when `settings.preview_window` is disabled.
+- **Preview & UI Scroll Isolation**: Keep `SearchPreviewState`, preview artwork debouncing (`PREVIEW_ARTWORK_DEBOUNCE`), `search_scroll_offset`, and `queue_scroll_offset` purely UI-scoped so they never mutate queue playback order or prefetcher state, and clear/skip preview work completely when `settings.preview_window` is disabled.
+- **Search Results Limit & Prewarm Isolation**: `ytmusic.search` (`backend/providers/ytmusic/ytmusic.py`) explicitly passes `limit=50` (overriding `ytmusicapi`'s 20-item default) and `SPOTIFY_LIMIT = 50` in `backend/providers/spotify/spotify.py` caps Spotify track searches at 50 (keep `YTMUSIC_LIMIT = 10` isolated for `resolve_playable` track matching). Reset `search_scroll_offset` in `handle_search_result` (`src/app/search.rs`) only after validating `response.generation == app.search_generation`, and leave `prewarm_artwork_cache` and `PREVIEW_ARTWORK_DEBOUNCE` artwork fetching unchanged.
+- **Collapsible Panels & Shared Scroll Helper**: Both `render_track_list_with_scroll` (`src/ui/components/track_list.rs`) and `render_queue_list_with_scroll` (`src/ui/components/queue_list.rs`) reuse `compute_list_scroll_offset` over `Cell<usize>` offsets. `layout_player_with_options(area, show_preview, show_keybinds)` in `src/ui/screens/player.rs` (wrapped by `layout_player_with_preview` for callers) collapses `keybinds_area` to `0` height when `settings.keybinds_window` is `false` so `search_area` expands and re-clamps `search_scroll_offset`. Panel toggles (`Shift+P`, `Shift+K`) must match `'P'`/`'K'` or shifted lowercase `'p'`/`'k'` only in `action_for_nav_key` (`src/app/commands.rs`) so `Mode::Type` input and Lyrics `k`/`K` scrolling stay intact.
+- **Playback Seeking & Sync Coalescing**: `Ctrl+←`/`Ctrl+→` dispatches `seek_playback` (`±5.0s`) in `src/app/playback.rs` -> `AudioPlayer::seek(f64)` (`ansimuz_mpv_seek` / CLI `SEEK`), arms a `1500ms` `seek_sync` window to drop stale pre-seek `time-pos` events, updates `LyricsSynchronizer` immediately, and coalesces Discord Rich Presence updates in `SyncScheduler` (`SEEK_DEBOUNCE = 600ms`, `MIN_SEEK_SYNC_INTERVAL = 3s`, `MAX_IPC_UPDATES_PER_WINDOW = 4` per `20s`) in `src/discord/worker.rs`.
 - **Unicode Safety**: Never slice strings by raw byte offsets when displaying text in the TUI. Use character-based bounds or the project's `truncate` helper (`crate::ui::theme::truncate`) to prevent panics on multibyte characters.
 - **Runtime Data Paths**: Locate `backend/` and `assets/` only through `crate::paths::data_dir()`. Never use `env!("CARGO_MANIFEST_DIR")` or other compile-time paths for runtime assets, because that bakes the build directory into release binaries and breaks packaged installs. Use `option_env!` only for optional build-time overrides such as `ANSIMUZ_DATA_DIR`.
 - **Cross-Platform IPC**: MPV communication uses `IpcEndpoint` and `IpcStream` (`crate::playback::ipc`). On Unix, endpoints use filesystem paths (`.sock`), and on Windows, endpoints use named pipes (`\\.\pipe\...`). Never invoke filesystem existence checks or deletions (`Path::exists()`, `fs::remove_file()`) on Windows named pipes.
@@ -370,7 +372,8 @@ The Discord Rich Presence subsystem (`src/discord/`) integrates real-time playba
 3. **Background Worker Actor (`src/discord/worker.rs`)**:
    - Supervised background thread receiving `DiscordCommand` events.
    - Delays initial presence publication briefly (`ARTWORK_GRACE_PERIOD`) for unresolved artwork before falling back to the default logo, syncing position cleanly afterward.
-   - Auto-reconnection with exponential backoff: 10s → 20s → 40s → capped at 60s. Backoff resets immediately upon successful handshake.
+   - Coalesces rapid seeks via `SyncScheduler` (`SEEK_DEBOUNCE = 600ms`, `MIN_SEEK_SYNC_INTERVAL = 3s`, `MAX_IPC_UPDATES_PER_WINDOW = 4` per `RATE_LIMIT_WINDOW = 20s`) so Discord Gateway rate limits never drop final positions.
+   - Auto-reconnection with exponential backoff: 5s → 10s → 20s → 40s → capped at 60s. Backoff resets immediately upon successful handshake.
    
 4. **Artwork Pipeline (`src/discord/artwork/`)**:
    - Format detection, dimension checks, 1:1 square center-cropping + `Lanczos3` JPEG normalization (`JPEG_QUALITY = 92`), YouTube `maxresdefault` → `hqdefault` fallback, multipart uploaders (Imgdb, Catbox, Litterbox), SSRF validation, and persistent disk caching with LRU pruning.
@@ -379,7 +382,7 @@ The Discord Rich Presence subsystem (`src/discord/`) integrates real-time playba
 
 ### 3. Playback Subsystem Architecture (Native libmpv & CLI Fallback)
 
-The playback subsystem (`src/playback/` and `native/mpv/`) manages audio playback, stream decoding, volume control, track transition lifecycles, and background stream prefetching.
+The playback subsystem (`src/playback/` and `native/mpv/`) manages audio playback, stream decoding, volume control, seeking, track transition lifecycles, and background stream prefetching.
 
 #### A. Dual-Backend Strategy
 ANSImuz supports two interchangeable playback engines behind a unified facade (`AudioPlayer` in `src/playback/player.rs`):
@@ -404,7 +407,7 @@ ANSImuz supports two interchangeable playback engines behind a unified facade (`
 - **Discrete Property Observation**:
   Registers discrete integer reply tags for `time-pos`, `duration`, `pause`, `volume`, and `mute`. Property change notifications are dispatched without string lookups.
 - **Rust Event Translation (`src/playback/native_adapter.rs`)**:
-  The `Translator` struct maps raw C event structs into high-level `PlayerEvent` variants (`Position`, `Ended`, `Failed`). It drops events belonging to superseded load IDs and filters high-frequency position ticks.
+  The `Translator` struct maps raw C event structs into high-level `PlayerEvent` variants (`Position`, `Ended`, `Failed`). It drops events belonging to superseded load IDs, filters high-frequency position ticks, and calls `reset_last_pos()` on `NativeBackend::seek` (`ansimuz_mpv_seek`) so small seeks emit updated positions immediately.
 
 #### C. Headless Stream Prefetching
 To ensure gapless transitions between queued tracks, ANSImuz prefetches upcoming songs into the local disk cache:
@@ -532,7 +535,7 @@ cargo test --test soak_and_concurrency # Soak and UI responsiveness concurrency 
 cargo test --test artwork           # Disk caching, format detection, corruption recovery
 
 # 7. Verify Python syntax and run backend unit tests
-python -m py_compile backend/bridge.py backend/exceptions.py backend/providers/ytdlp/*.py backend/providers/lyrics/*.py backend/providers/lyrics/parsers/*.py
+python -m py_compile backend/bridge.py backend/exceptions.py backend/artwork/*.py backend/providers/spotify/*.py backend/providers/ytmusic/*.py backend/providers/ytdlp/*.py backend/providers/lyrics/*.py backend/providers/lyrics/parsers/*.py
 python -m unittest discover -s backend/tests -p "test_*.py" -v
 ```
 
