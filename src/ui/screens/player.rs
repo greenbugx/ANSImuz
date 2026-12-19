@@ -912,7 +912,8 @@ mod tests {
 
     #[test]
     fn test_render_player_40x24_output() {
-        let app = App::new();
+        let mut app = App::new();
+        app.settings.keybinds_window = true;
         let theme = Theme::new(None);
         let area = Rect::new(0, 0, 40, 24);
 
@@ -1255,7 +1256,8 @@ mod tests {
 
     #[test]
     fn test_render_player_keybinds_panel_shows_lyrics() {
-        let app = App::new();
+        let mut app = App::new();
+        app.settings.keybinds_window = true;
         let theme = Theme::new(None);
         let area = Rect::new(0, 0, 140, 30);
         let layout = layout_player(area);

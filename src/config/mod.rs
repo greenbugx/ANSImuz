@@ -351,6 +351,9 @@ impl Default for Settings {
 impl Settings {
     pub fn load() -> Self {
         let defaults = Self::default();
+        if cfg!(test) {
+            return defaults;
+        }
 
         let Ok(content) = fs::read_to_string(config_path()) else {
             return defaults;

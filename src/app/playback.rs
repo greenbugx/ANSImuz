@@ -278,7 +278,11 @@ pub fn seek_playback(
     if let Some(dur) = duration_secs {
         target_secs = target_secs.min(dur);
     }
-    if (target_secs - current_secs).abs() < 0.05 && app.seek_sync.is_none() {
+    if (target_secs - current_secs).abs() < 0.05
+        && app
+            .seek_sync
+            .is_none_or(|(_, _, prev_target)| (target_secs - prev_target).abs() < 0.05)
+    {
         return;
     }
 
@@ -1662,6 +1666,18 @@ mod tests {
         assert!(matches!(
             emitted,
             PlayerEvent::Position { elapsed, .. } if (elapsed - 100.0).abs() < 0.01
+        ));
+
+        let active_seek_sync = app.seek_sync;
+        seek_playback(&mut app, &mut player, &player_tx, 5.0);
+        assert_eq!(app.seek_sync, active_seek_sync);
+        assert!(matches!(
+            discord_rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            player_rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
         ));
 
         // Stale pre-seek tick from before seek landed must be ignored
