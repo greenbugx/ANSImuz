@@ -24,7 +24,8 @@ makedepends=('git' 'cargo' 'cmake' 'mpv' 'curl')
 provides=('ansimuz')
 conflicts=('ansimuz')
 
-options=('!lto' '!debug')
+# !strip preserves the pinned SHA-256 of runtime/qjs checked at runtime.
+options=('!lto' '!debug' '!strip')
 
 if [[ -n "${ANSIMUZ_RELEASE_TAG:-}" ]]; then
     source=("$_name::git+$url.git#tag=$ANSIMUZ_RELEASE_TAG")
