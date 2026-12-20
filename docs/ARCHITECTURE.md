@@ -347,8 +347,8 @@ The Android application was packaged from Windows 11 with this toolchain:
 |---|---|
 | Build operating system | Windows 11 |
 | JDK | Eclipse Temurin 21 |
-| Gradle | 8.13 |
-| Android Gradle Plugin | 8.13.2 |
+| Gradle | 9.8.1 |
+| Android Gradle Plugin | 9.4.1 |
 | Chaquopy | 17.2.0 |
 | Build-time Python | CPython 3.14 |
 | Android Python runtime | CPython 3.14.8 |
@@ -489,8 +489,8 @@ The implementation provides a working embedded JavaScript runtime and a controll
 | Build NDK | r27d, `27.3.13750724` |
 | Wheel builder | cibuildwheel 4.4.0 |
 | Android integration | Chaquopy 17.2.0 |
-| Android Gradle Plugin | 8.13.2 |
-| Gradle | 8.13 |
+| Android Gradle Plugin | 9.4.1 |
+| Gradle | 9.8.1 |
 | JDK | 21 |
 | Android SDK platform | 35 |
 | Android Build Tools | 35.0.0 |

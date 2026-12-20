@@ -30,8 +30,8 @@ The verified Android build configuration uses:
 | Component | Version |
 |---|---|
 | JDK | 21 |
-| Gradle | 8.13 |
-| Android Gradle Plugin | 8.13.2 |
+| Gradle | 9.8.1 |
+| Android Gradle Plugin | 9.4.1 |
 | Chaquopy | 17.2.0 |
 | Python | 3.14 |
 
