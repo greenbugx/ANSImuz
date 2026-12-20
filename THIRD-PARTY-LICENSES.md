@@ -53,3 +53,113 @@ Copyright (c) 2001-2026 Python Software Foundation
 Source: https://www.python.org/downloads/windows/
 
 Licensed under the [Python Software Foundation License Version 2](https://docs.python.org/3/license.html).
+
+## QuickJS
+
+Copyright (c) 2017-2021 Fabrice Bellard and Charlie Gordon
+
+Source: https://bellard.org/quickjs/
+
+Upstream repository: https://github.com/bellard/quickjs
+
+Embedded in the `quickjs` Python package (v1.19.4) and compiled as a native Android extension.
+
+Licensed under the [MIT License](https://github.com/bellard/quickjs/blob/master/LICENSE).
+
+## quickjs (Python Bindings)
+
+Author: Petter Strandmark
+
+Maintainer: Quentin Wenger
+
+Source: https://github.com/PetterS/quickjs
+
+Package: `quickjs` v1.19.4
+
+Thin Python bindings for the original QuickJS JavaScript engine.
+
+Licensed under the MIT License.
+
+The upstream repository's LICENSE file should be retained with its original copyright notice.
+
+## Chaquopy
+
+Copyright (c) 2017-2025 Chaquo Ltd and contributors
+
+Source: https://github.com/chaquo/chaquopy
+
+Website: https://chaquo.com/chaquopy/
+
+Version: 17.2.0
+
+Python SDK for Android providing the embedded Python runtime, Java/Python interoperability and Android integration.
+
+Licensed under the [MIT License](https://github.com/chaquo/chaquopy/blob/master/LICENSE.txt).
+
+## CPython (Embedded Runtime)
+
+Copyright (c) 2001 Python Software Foundation
+
+Source: https://github.com/python/cpython
+
+Android runtime: CPython 3.14.8, distributed through Chaquopy 17.2.0.
+
+Windows runtime: CPython Windows Embedded Distribution.
+
+Licensed under the [Python Software Foundation License Version 2](https://docs.python.org/3/license.html).
+
+## JetBrains Annotations
+
+Copyright (c) 2000-2016 JetBrains s.r.o.
+
+Source: https://github.com/JetBrains/java-annotations
+
+Dependency: `org.jetbrains:annotations-java5:15.0`
+
+Licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+## SQLite
+
+Source: https://www.sqlite.org/
+
+Included through the Chaquopy Android Python runtime.
+
+The SQLite core library is dedicated to the public domain.
+
+## zlib
+
+Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler
+
+Source: https://zlib.net/
+
+Compression library used by the Python runtime.
+
+Licensed under the [zlib License](https://zlib.net/zlib_license.html).
+
+## bzip2
+
+Copyright (C) 1996-2019 Julian R Seward
+
+Source: https://sourceware.org/bzip2/
+
+Compression library used by the Python runtime.
+
+Licensed under the bzip2 License.
+
+## XZ Utils (liblzma)
+
+Source: https://github.com/tukaani-project/xz
+
+Library used by Python's LZMA compression support.
+
+Licensed under the BSD Zero Clause License (0BSD).
+
+## libffi
+
+Copyright (c) 1996-2026 Anthony Green, Red Hat, Inc and others.
+
+Source: https://github.com/libffi/libffi
+
+Foreign Function Interface library used by Python's ctypes implementation.
+
+Licensed under the MIT License.
