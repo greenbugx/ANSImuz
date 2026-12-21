@@ -263,6 +263,240 @@ class MusicBackendIntegrationTest {
         assertTrue(second.headers.isNotEmpty())
     }
 
+    @Test
+    fun liveFallbackTierInvokesPackagedQuickJsNgAndResolvesStream() {
+        val youtubeUrl = InstrumentationRegistry.getArguments().getString("youtube_url")?.trim()
+        assumeTrue(
+            "Provide -e youtube_url https://www.youtube.com/watch?v=... to verify live fallback-tier EJS resolution",
+            !youtubeUrl.isNullOrEmpty(),
+        )
+
+        val status = await(backend.initialize())
+        val expectedQjsPath = File(app.applicationInfo.nativeLibraryDir, "libqjs.so").absolutePath
+        assertEquals(expectedQjsPath, status.jsRuntime.path)
+        assertEquals("quickjs-ng", status.jsRuntime.engine)
+        assertEquals("0.18.0", status.jsRuntime.version)
+
+        val cacheDir = File(app.cacheDir, "ytdlp").absolutePath
+        val dataDir = File(app.filesDir, "ansimuz").absolutePath
+        val logPath = File(app.filesDir, "logs/ytdlp.log").absolutePath
+        val clientOverride = InstrumentationRegistry.getArguments().getString("fallback_clients")?.trim() ?: ""
+
+        val py = Python.getInstance()
+        val globals = py.getModule("__main__").get("__dict__")!!
+        val pyCode = """
+import json
+import os
+import re
+import time
+from unittest.mock import patch
+
+import yt_dlp
+import yt_dlp.extractor.youtube.jsc._builtin.quickjs as qjs_jcp
+from yt_dlp.utils import Popen as RealPopen
+from yt_dlp.utils._jsruntime import QuickJsRuntime
+from providers.ytdlp import options, resolver
+
+_URL_RE = re.compile(r"https?://\S+")
+
+def _sanitize(msg):
+    text = str(msg)
+    text = _URL_RE.sub("<url>", text)
+    return text[:300]
+
+class _CaptureLogger:
+    def __init__(self):
+        self.events = []
+
+    def _record(self, level, msg):
+        low = str(msg).lower()
+        if any(tok in low for tok in ("quickjs", "jsc", "challenge", "solver", "nsig", "signature", "ejs", "player client")):
+            if len(self.events) < 40:
+                self.events.append(f"{level}: {_sanitize(msg)}")
+
+    def debug(self, msg):
+        self._record("DEBUG", msg)
+
+    def info(self, msg):
+        self._record("INFO", msg)
+
+    def warning(self, msg):
+        self._record("WARN", msg)
+
+    def error(self, msg):
+        self._record("ERROR", msg)
+
+def _run_fallback_probe(url, cache_dir, data_dir, log_path, expected_qjs, clients_csv):
+    options.apply_hermetic_globals()
+    options.assert_allowed_url(url)
+
+    clients = [c.strip() for c in clients_csv.split(",") if c.strip()] if clients_csv else list(options.FALLBACK_PLAYER_CLIENTS)
+    params = options.build_params(
+        cache_dir=cache_dir,
+        data_dir=data_dir,
+        player_clients=clients,
+        log_path=resolver.Path(log_path) if log_path else None,
+    )
+    logger = _CaptureLogger()
+    params["quiet"] = False
+    params["no_warnings"] = False
+    params["verbose"] = True
+    params["logger"] = logger
+
+    invocations = []
+
+    class _ObservingPopen:
+        def __init__(self, args, *pargs, **kwargs):
+            self._cmd = list(args) if isinstance(args, (list, tuple)) else [str(args)]
+            self._t0 = time.monotonic()
+            self._proc = RealPopen(args, *pargs, **kwargs)
+
+        def __enter__(self):
+            self._proc.__enter__()
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._proc.__exit__(exc_type, exc, tb)
+
+        def communicate_or_kill(self, *pargs, **kwargs):
+            stdout, stderr = self._proc.communicate_or_kill(*pargs, **kwargs)
+            elapsed_ms = int((time.monotonic() - self._t0) * 1000)
+            sanitized_args = [
+                os.path.basename(a) if (i > 1 and a.endswith(".js")) else a
+                for i, a in enumerate(self._cmd)
+            ]
+            solver_type = None
+            response_count = 0
+            response_types = []
+            if stdout:
+                try:
+                    parsed = json.loads(stdout.strip().splitlines()[-1])
+                    solver_type = parsed.get("type")
+                    responses = parsed.get("responses") or []
+                    response_count = len(responses)
+                    for item in responses:
+                        if isinstance(item, dict):
+                            response_types.append(item.get("type"))
+                except Exception:
+                    solver_type = "non-json"
+            invocations.append({
+                "exe": self._cmd[0] if self._cmd else None,
+                "args": sanitized_args,
+                "returncode": self._proc.returncode,
+                "stdoutLen": len(stdout or ""),
+                "stderrLen": len(stderr or ""),
+                "stderrPreview": _sanitize(stderr.strip()) if stderr else "",
+                "solverType": solver_type,
+                "responseCount": response_count,
+                "responseTypes": response_types,
+                "durationMs": elapsed_ms,
+            })
+            return stdout, stderr
+
+        def __getattr__(self, name):
+            return getattr(self._proc, name)
+
+    rt_info = QuickJsRuntime(expected_qjs).info
+    started = time.monotonic()
+    with patch.object(qjs_jcp, "Popen", _ObservingPopen):
+        with yt_dlp.YoutubeDL(params) as ydl:
+            info = ydl.extract_info(url, download=False)
+    total_ms = int((time.monotonic() - started) * 1000)
+
+    stream = resolver._extract_stream_fields(info)
+    stream_url = stream.get("url") or ""
+    return json.dumps({
+        "fallbackClients": clients,
+        "runtimeEngine": rt_info.name if rt_info else None,
+        "runtimeVersion": rt_info.version if rt_info else None,
+        "runtimePath": rt_info.path if rt_info else None,
+        "invocations": invocations,
+        "debugEvents": logger.events,
+        "totalMs": total_ms,
+        "streamHttps": stream_url.startswith("https://"),
+        "videoId": stream.get("video_id"),
+        "title": stream.get("title"),
+        "ext": stream.get("ext"),
+        "acodec": stream.get("acodec"),
+        "abr": stream.get("abr"),
+        "durationS": stream.get("duration_s"),
+        "expiresAt": stream.get("expires_at"),
+        "headerCount": len(stream.get("headers") or {}),
+        "ytdlpVersion": stream.get("ytdlp_version"),
+        "jsRuntime": stream.get("js_runtime"),
+    })
+"""
+        py.getBuiltins().callAttr("exec", pyCode, globals)
+        val rawReport = globals.callAttr("get", "_run_fallback_probe")!!.call(
+            youtubeUrl,
+            cacheDir,
+            dataDir,
+            logPath,
+            expectedQjsPath,
+            clientOverride,
+        ).toString()
+
+        val json = org.json.JSONObject(rawReport)
+        val invocations = json.getJSONArray("invocations")
+        val debugEvents = json.getJSONArray("debugEvents")
+        val invSummary = (0 until invocations.length()).joinToString("; ") { i ->
+            val o = invocations.getJSONObject(i)
+            "exe=${o.optString("exe")} args=${o.optJSONArray("args")} rc=${o.optInt("returncode")} " +
+                    "solverType=${o.optString("solverType")} responses=${o.optInt("responseCount")} " +
+                    "dur=${o.optInt("durationMs")}ms stderrLen=${o.optInt("stderrLen")}"
+        }
+        Log.i(
+            BENCH_TAG,
+            "fallbackProbe clients=${json.optJSONArray("fallbackClients")} " +
+                    "rt=${json.optString("runtimeEngine")}/${json.optString("runtimeVersion")} " +
+                    "invocationCount=${invocations.length()} [$invSummary] " +
+                    "videoId=${json.optString("videoId")} title=${json.optString("title")} " +
+                    "ext=${json.optString("ext")} acodec=${json.optString("acodec")} " +
+                    "abr=${if (json.isNull("abr")) "null" else json.optDouble("abr").toString()} " +
+                    "durationS=${if (json.isNull("durationS")) "null" else json.optDouble("durationS").toString()} " +
+                    "expiresAt=${if (json.isNull("expiresAt")) "null" else json.optLong("expiresAt").toString()} " +
+                    "headerCount=${json.optInt("headerCount")} totalMs=${json.optInt("totalMs")} " +
+                    "vmHwmKb=${peakRssKb()}",
+        )
+        for (i in 0 until debugEvents.length()) {
+            Log.i(BENCH_TAG, "fallbackDebug[$i] ${debugEvents.getString(i)}")
+        }
+
+        assertTrue("Fallback stream URL must be HTTPS", json.getBoolean("streamHttps"))
+        assertTrue("Expected non-empty videoId", json.optString("videoId").isNotBlank())
+        assertTrue("Expected non-empty title", json.optString("title").isNotBlank())
+        assertEquals("2026.11.23", json.optString("ytdlpVersion"))
+        assertEquals("bundled-quickjs", json.optString("jsRuntime"))
+        assertTrue(
+            "Expected audio codec or extension",
+            json.optString("acodec").isNotBlank() || json.optString("ext").isNotBlank()
+        )
+        assertTrue("Expected HTTP headers", json.optInt("headerCount") > 0)
+
+        assertEquals("quickjs-ng", json.optString("runtimeEngine"))
+        assertEquals("0.18.0", json.optString("runtimeVersion"))
+        assertTrue(
+            "Fallback tier returned a stream, but QuickJSJCP did NOT invoke libqjs.so (invocations=0). " +
+                    "EJS challenge execution was not demonstrated for this URL/client set.",
+            invocations.length() > 0,
+        )
+        var sawSolvedResponse = false
+        for (i in 0 until invocations.length()) {
+            val inv = invocations.getJSONObject(i)
+            assertEquals("Unexpected JS runtime executable path", expectedQjsPath, inv.optString("exe"))
+            assertEquals("Non-zero libqjs.so exit code: ${inv.optString("stderrPreview")}", 0, inv.optInt("returncode"))
+            val args = inv.getJSONArray("args")
+            assertTrue(
+                "Expected --script flag in QuickJS command: $args",
+                args.length() >= 3 && args.getString(1) == "--script"
+            )
+            if (inv.optString("solverType") == "result" && inv.optInt("responseCount") > 0) {
+                sawSolvedResponse = true
+            }
+        }
+        assertTrue("QuickJS-NG ran, but did not return a valid EJS solver result with responses", sawSolvedResponse)
+    }
+
     companion object {
         private const val TIMEOUT_SEC = 15L
         private const val BENCH_TAG = "AnsimuzMusicBench"

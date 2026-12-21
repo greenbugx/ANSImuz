@@ -83,9 +83,6 @@ chaquopy {
             install("certifi==2026.11.20")
             install("idna==3.20")
             install("charset-normalizer==3.5.3")
-
-            // Retained during QuickJS-NG / yt-dlp-ejs validation phase.
-            install("../third_party/quickjs/quickjs-1.19.4-cp314-cp314-android_24_arm64_v8a.whl")
         }
     }
 

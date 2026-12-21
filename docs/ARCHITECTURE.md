@@ -1,5 +1,10 @@
 # Android
 
+This section documents the Android Architecture, covering the following parts:
+
+- [QuickJS Runtime Architecture](#quickjs-runtime-architecture)
+- [Music Backend Integration](#music-backend-integration-yt-dlp-yt-dlp-ejs-and-quickjs-ng)
+
 ## QuickJS Runtime Architecture
 
 This document describes the Android implementation of the embedded QuickJS runtime. It is written as a platform architecture reference and focuses on how the Android integration works, how the native engine is built, how the application communicates with JavaScript, and what has been validated.
