@@ -503,4 +503,102 @@ The implementation provides a working embedded JavaScript runtime and a controll
 | 16 KB runtime execution | Passed |
 
 > [!NOTE]
-> This baseline records the configuration which produced the verified Android build. Future changes to QuickJS, Python, Chaquopy, the NDK, Gradle, the Android Gradle Plugin, or the Android SDK should be made deliberately. Repeat the relevant functional tests and native compatibility checks after changing these components.
+> The QuickJS 1.19.4 Python wheel architecture documented above is currently **retained as experimental runtime infrastructure** and is **not** used by the ANSImuz music backend.
+
+---
+
+## Music Backend Integration (`yt-dlp`, `yt-dlp-ejs`, and QuickJS-NG)
+
+### Contents
+
+1. [Overview and Strategy](#overview-and-strategy)
+2. [QuickJS-NG `v0.18.0` Android Build & Packaging](#quickjs-ng-v0180-android-build--packaging)
+3. [Backend Packaging & Python Dependencies](#backend-packaging--python-dependencies)
+4. [Android Filesystem Configuration](#android-filesystem-configuration)
+5. [Kotlin-to-Python API (`ansimuz.music`)](#kotlin-to-python-api-ansimuzmusic)
+6. [Physical-Device Verification (`b477c2af`, Android 16 / API 36)](#physical-device-verification-b477c2af-android-16--api-36)
+7. [Remaining Limitations](#remaining-limitations)
+
+---
+
+### Overview and Strategy
+
+ANSImuz is a music streaming application whose existing Python backend handles YouTube stream resolution through `yt-dlp` and `yt-dlp-ejs`. `yt-dlp`'s built-in `QuickJsRuntime` and `QuickJSJCP` invoke a standalone `qjs`-compatible executable (`[path, '--help']` for version detection and `[path, '--script', temp_file.name]` for EJS challenge solving), rather than the Python `quickjs.Context` API exposed by the retained QuickJS 1.19.4 wheel.
+
+The Android app therefore packages a cross-compiled **QuickJS-NG `v0.18.0`** ARM64 executable as `libqjs.so` alongside the existing Python `providers.ytdlp` resolver—matching the desktop TUI's pinned QuickJS-NG version without introducing Deno, Node, or a custom EJS provider.
+
+```mermaid
+flowchart TB
+    KT["Kotlin MusicBackendClient<br/>(ansimuz-music-backend thread)"]
+    CH["Chaquopy 17.2.0<br/>(CPython 3.14.8)"]
+    BR["ansimuz.music.bridge<br/>(JSON-only boundary)"]
+    PY["Synced backend modules<br/>(exceptions.py, providers/ytdlp/*)"]
+    YTDLP["yt-dlp 2026.11.23 +<br/>yt-dlp-ejs 0.8.0"]
+    QJS["QuickJS-NG v0.18.0<br/>(nativeLibraryDir/libqjs.so)"]
+
+    KT --> CH --> BR --> PY --> YTDLP --> QJS
+```
+
+### QuickJS-NG `v0.18.0` Android Build & Packaging
+
+- **Build script:** `android/scripts/build_qjs_android.ps1`
+- **Upstream source:** `quickjs-ng/quickjs` tag `v0.18.0` (`quickjs-ng-v0.18.0.tar.gz`, SHA-256 `28BCD89AA3683FD2A946537E5CE3F11CC46B5CBF3383C7561AAEF3DF5FF9F1DD`)
+- **Toolchain:** Android NDK `28.2.13676358` (r28c, Clang `19.0.1`), CMake + Ninja
+- **Build flags:** `ANDROID_ABI=arm64-v8a`, `ANDROID_PLATFORM=android-24`, `CMAKE_BUILD_TYPE=Release`, `BUILD_SHARED_LIBS=OFF`, `QJS_BUILD_CLI_STATIC=OFF`, `QJS_ENABLE_INSTALL=OFF`, `CMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384"`, target `qjs_exe`, stripped with `llvm-strip --strip-unneeded`
+- **Artifact:** `android/app/src/main/jniLibs/arm64-v8a/libqjs.so` (`1,225,680` bytes uncompressed, `610,491` bytes compressed in APK)
+- **ELF inspection:** `ELF64`, `DYN` (PIE), `AArch64`, `NEEDED` only `[libm.so, libdl.so, libc.so]`, all three `LOAD` segments aligned to `0x4000` (16 KB)
+- **Pinned SHA-256:** `ddced5462f08f5fbaaec1d926c631a5ccee14d572523a45766c6d73e404a48ca` (recorded in `android/third_party/quickjs-ng/SHA256SUMS`, `runtime/QUICKJS`, and `backend/providers/ytdlp/runtime.py`)
+- **Execution under `targetSdk = 35`:** `packaging.jniLibs.useLegacyPackaging = true` sets `android:extractNativeLibs="true"` in the merged manifest so Android extracts `libqjs.so` to `applicationInfo.nativeLibraryDir` with execute permission. No root access, lowered `targetSdk`, or execution from writable app directories is used.
+- **Runtime selection:** On Android (`sys.platform == "android" or hasattr(sys, "getandroidapilevel")`), `backend/providers/ytdlp/runtime.py` disables `PATH` scanning, requires `os.access(..., os.X_OK)`, and verifies the pinned `android-arm64` SHA-256 against the explicit path passed via `resolver.configure(..., qjs_path=...)`.
+
+### Backend Packaging & Python Dependencies
+
+- Gradle's `syncBackendPythonSources` task copies only `backend/exceptions.py` and `backend/providers/ytdlp/*.py` (plus a minimal `providers/__init__.py`) into Chaquopy's source set so Android shares the repository's single source of truth without pulling desktop-only providers (`spotify`, `ytmusic`, `lyrics`, `artwork`) or tests.
+- Exact resolver dependencies from `requirements.lock` installed by Chaquopy for Python 3.14 / `arm64-v8a`:
+  - `yt-dlp==2026.11.23` (`py3-none-any`)
+  - `yt-dlp-ejs==0.8.0` (`py3-none-any`)
+  - `requests==2.34.2` (`py3-none-any`)
+  - `urllib3==2.8.0` (`py3-none-any`)
+  - `certifi==2026.11.20` (`py3-none-any`)
+  - `idna==3.20` (`py3-none-any`)
+  - `charset-normalizer==3.5.3` (`cp314-cp314-android_24_arm64_v8a`)
+- `android.permission.INTERNET` is declared in `AndroidManifest.xml`.
+
+### Android Filesystem Configuration
+
+`MusicBackendClient.initialize()` configures explicit app-private paths without relying on `Path.cwd()` or `__file__`:
+
+| Purpose | Android Path / Env Var |
+|---|---|
+| `yt-dlp` cache | `cacheDir/ytdlp` (`XDG_CACHE_HOME`) |
+| App data / home | `filesDir/ansimuz` (`ANSIMUZ_DATA_DIR`, `HOME`) |
+| Temporary EJS `.js` scripts | `cacheDir/tmp` (`TMPDIR`, `tempfile.tempdir`) |
+| Resolver logs | `filesDir/logs/ytdlp.log` |
+| QuickJS-NG executable | `applicationInfo.nativeLibraryDir/libqjs.so` |
+| TLS CA bundle | `certifi.where()` (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`) |
+
+### Kotlin-to-Python API (`ansimuz.music`)
+
+- **Python (`ansimuz.music.bridge`):** `initialize_backend`, `get_resolver_status`, `run_self_test`, `resolve_youtube_stream`. All return JSON strings with structured error types (`errorType`, `error`), never expose raw Python objects or arbitrary script execution, and never log signed stream URLs or HTTP headers.
+- **Kotlin (`com.greenbugx.ansimuz.music.MusicBackendClient`):** Exposed lazily on `AnsimuzApplication.musicBackend`. Runs all Python and subprocess calls on a dedicated daemon thread (`ansimuz-music-backend`), returning `CompletableFuture`s with structured `MusicBackendException` / `MusicBackendErrorType` errors and a redacted `ResolvedAudioStream.toString()`.
+
+### Physical-Device Verification (`b477c2af`, Android 16 / API 36)
+
+- **Instrumentation tests (`28/28` unique passed, `0` failures):**
+  - `MusicBackendIntegrationTest`: 3 offline tests passed (`backendInitializesImportsPinnedVersionsAndDetectsPackagedQuickJsNg`, `offlineEjsSolverFixturePassesWithPackagedQuickJsNg`, `missingOrInvalidRuntimeAndInvalidUrlsReportStructuredErrors`) + live test `liveYouTubeStreamResolutionPreservesHeadersAndRepeatsCleanly` passed when passed `-e youtube_url https://www.youtube.com/watch?v=jNQXAC9IVRw` (skipped without `-e youtube_url`).
+  - Retained experimental QuickJS tests: `ChaquopyQuickJSAsyncTest` (9/9), `ChaquopyQuickJSCallbackTest` (7/7), `ChaquopyQuickJSRuntimeTest` (7/7), and isolated `ChaquopyQuickJSShutdownTest` (1/1).
+- **Measured timings & footprint (`b477c2af`):**
+  - APK size: `32,393,577` bytes (~30.89 MiB) with `useLegacyPackaging = true` (down from `33,851,370` bytes prior baseline because native libs are ZIP-deflated).
+  - `requirements-common.imy`: `7,195,273` bytes; `app.imy`: `79,098` bytes.
+  - Cold backend init (fresh process): `789 ms`; warm init: `32 ms`–`43 ms`.
+  - Offline `yt-dlp-ejs` solver fixture (`solver=abc123_ok`): `129 ms`.
+  - Live YouTube resolution (`jNQXAC9IVRw`, `ext=webm`, `acodec=opus`, `abr=106.064`, 4 HTTP headers): `#1` `2940 ms`, `#2` (warm) `1825 ms`.
+  - Peak process RSS (`VmHWM`): `257,456 kB` (init), `268,824 kB` (live resolve), `271,840 kB` (self-test).
+- **Host unit tests:** `python -m unittest discover -s backend/tests -p test_ytdlp.py -v` (`8` passed, `6` skipped because `yt_dlp` is not installed on host).
+
+### Remaining Limitations
+
+- Spotify, YouTube Music search (`ytmusicapi`), playlists, lyrics, artwork, playback engine (Media3/`libmpv`), and Compose player UI are not yet integrated.
+- Live resolution of `jNQXAC9IVRw` succeeded through the resolver's normal tiering (Tier 1 clients run before the JS-backed fallback tier); actual `yt-dlp-ejs` challenge execution with `libqjs.so` on device is independently verified by the offline solver fixture rather than forced live.
+- Cancellation on `MusicBackendClient.resolveYouTubeStream` is cooperative only and cannot forcibly interrupt an in-flight `yt-dlp` socket read or running `libqjs.so` subprocess.
+- The retained QuickJS 1.19.4 wheel (`~1.06 MB` uncompressed in `requirements-common.imy`) and its Kotlin adapter remain unused by `ansimuz.music` and are scheduled for later cleanup.

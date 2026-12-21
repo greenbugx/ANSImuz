@@ -24,6 +24,7 @@ def configure(
     cache_dir: str | None = None,
     data_dir: str | None = None,
     log_path: str | None = None,
+    qjs_path: str | None = None,
 ) -> None:
     """Configures ANSImuz-owned paths and clears cached YoutubeDL instances if changed."""
     global _cache_dir, _data_dir, _log_path
@@ -31,6 +32,7 @@ def configure(
         _cache_dir = cache_dir
         _data_dir = data_dir
         _log_path = Path(log_path) if log_path else None
+        runtime.set_explicit_qjs_path(qjs_path)
         _instances.clear()
 
 

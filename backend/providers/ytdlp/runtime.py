@@ -11,7 +11,10 @@ BUNDLED_QJS_VERSION = "v0.18.0"
 BUNDLED_QJS_SHA256: dict[str, str] = {
     "win32-x64": "ff03398d74ea6e6bd3a8e58058f7003225abcac229d7d57775b7aaae812a49c7",
     "linux-x64": "85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d",
+    "android-arm64": "ddced5462f08f5fbaaec1d926c631a5ccee14d572523a45766c6d73e404a48ca",
 }
+
+_explicit_qjs_path: Path | None = None
 
 _CANDIDATE_SYSTEM_RUNTIMES = (
     ("deno", ("deno",)),
@@ -41,11 +44,25 @@ def _default_data_dir() -> Path:
     return repo_root
 
 
+def _is_android() -> bool:
+    return sys.platform == "android" or hasattr(sys, "getandroidapilevel")
+
+
+def set_explicit_qjs_path(path: str | Path | None) -> None:
+    """Configures an explicit packaged QuickJS executable path (used on Android)."""
+    global _explicit_qjs_path
+    _explicit_qjs_path = Path(path) if path else None
+
+
 def _bundled_qjs_filename() -> str:
+    if _is_android():
+        return "libqjs.so"
     return "qjs.exe" if sys.platform.startswith("win") else "qjs"
 
 
 def _bundled_qjs_path(data_dir: str | Path | None = None) -> Path:
+    if _explicit_qjs_path is not None:
+        return _explicit_qjs_path
     root = Path(data_dir) if data_dir else _default_data_dir()
     return root / "runtime" / _bundled_qjs_filename()
 
@@ -59,6 +76,10 @@ def _verify_sha256(path: Path, expected_hex: str) -> bool:
 
 
 def _runtime_target_key() -> str:
+    if _is_android():
+        machine = platform.machine().lower()
+        arch = "arm64" if machine in ("aarch64", "arm64") else machine
+        return f"android-{arch}"
     plat = "win32" if sys.platform.startswith("win") else sys.platform
     machine = platform.machine().lower()
     arch = "x64" if machine in ("amd64", "x86_64") else machine
@@ -68,6 +89,9 @@ def _runtime_target_key() -> str:
 def _bundled_qjs_verified(data_dir: str | Path | None = None) -> Path | None:
     candidate = _bundled_qjs_path(data_dir)
     if not candidate.is_file():
+        return None
+
+    if _is_android() and not os.access(candidate, os.X_OK):
         return None
 
     expected = BUNDLED_QJS_SHA256.get(_runtime_target_key())
@@ -80,10 +104,17 @@ def _bundled_qjs_verified(data_dir: str | Path | None = None) -> Path | None:
 def detect_runtime(data_dir: str | Path | None = None) -> tuple[dict[str, dict[str, str]], str, str | None]:
     """
     Resolves available JS challenge runtimes in yt-dlp's expected dict format.
-    Prefers verified fast system runtimes when installed, otherwise uses the
-    bundled QuickJS binary if present, falling back to empty degraded mode.
+    On Android, never searches PATH for system runtimes and only accepts the
+    verified packaged QuickJS-NG binary. On desktop, prefers verified fast
+    system runtimes when installed, otherwise uses the bundled QuickJS binary
+    if present, falling back to empty degraded mode.
     """
     bundled = _bundled_qjs_verified(data_dir)
+
+    if _is_android():
+        if bundled is not None:
+            return {"quickjs": {"path": str(bundled)}}, "bundled-quickjs", str(bundled)
+        return {}, "none", None
 
     for runtime_name, binaries in _CANDIDATE_SYSTEM_RUNTIMES:
         if runtime_name in ("quickjs", "bun") and bundled is not None:
