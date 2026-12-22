@@ -1,15 +1,19 @@
 package com.greenbugx.ansimuz.music
 
 import android.content.Context
+import android.net.ConnectivityManager
 import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import com.greenbugx.ansimuz.app.AnsimuzApplication
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Android-facing Kotlin boundary for the embedded ANSImuz Python music
@@ -19,7 +23,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Never exposes Chaquopy, `PyObject`, QuickJS contexts, or arbitrary script
  *   execution APIs to UI callers.
  * - Executes all Python and subprocess resolver work off the Android main
- *   thread on a single dedicated daemon executor (`ansimuz-music-backend`).
+ *   thread on a small bounded daemon pool (`ansimuz-music-backend-*`) so
+ *   independent Home, Explore, Search, Catalog, and stream-resolution requests
+ *   do not serialize behind each other.
  * - Relies on `AnsimuzApplication` having started Chaquopy; never calls
  *   `Python.start`.
  * - Cooperative cancellation: cancelling a returned [CompletableFuture]
@@ -30,13 +36,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MusicBackendClient(context: Context) {
 
     private val appContext: Context = context.applicationContext
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, EXECUTOR_THREAD_NAME).apply {
+    private val threadCounter = AtomicInteger(0)
+    private val executor: ExecutorService = Executors.newFixedThreadPool(BACKEND_POOL_SIZE) { runnable ->
+        Thread(runnable, "$EXECUTOR_THREAD_NAME-${threadCounter.incrementAndGet()}").apply {
             isDaemon = true
         }
     }
 
-    // Accessed exclusively on executor thread.
+    private val bridgeLock = Any()
+
+    @Volatile
     private var bridgeModule: PyObject? = null
 
     /**
@@ -76,6 +85,45 @@ class MusicBackendClient(context: Context) {
     }
 
     /**
+     * Returns redacted backend cache, probe, request, and cooldown counters.
+     */
+    fun getDebugMetrics(): CompletableFuture<BackendDebugMetrics> {
+        return submit {
+            val bridge = ensureBridge()
+            val raw = bridge.callAttr("get_debug_metrics").toString()
+            val json = parseOkEnvelope(raw, "get_debug_metrics")
+            val meta = json.optJSONObject("metadata") ?: JSONObject()
+            val metaCd = meta.optJSONObject("cooldown") ?: JSONObject()
+            val endpoints = meta.optJSONObject("requestsByEndpoint") ?: JSONObject()
+            val epSummary = buildList {
+                val keys = endpoints.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    add("${k.substringAfterLast('.')}=${endpoints.optInt(k, 0)}")
+                }
+            }.sorted().joinToString(", ").ifEmpty { "none" }
+            val stream = json.optJSONObject("stream") ?: JSONObject()
+            BackendDebugMetrics(
+                metadataCacheHitsFresh = meta.optInt("hitsFresh", 0),
+                metadataCacheHitsStale = meta.optInt("hitsStale", 0),
+                metadataCacheMisses = meta.optInt("misses", 0),
+                metadataSingleFlightJoined = meta.optInt("singleFlightJoined", 0),
+                metadataTransportRetries = meta.optInt("transportRetries", 0),
+                metadataCooldownActive = metaCd.optBoolean("active", false),
+                streamCacheEntries = stream.optInt("streamCacheEntries", 0),
+                streamCacheHits = stream.optInt("streamCacheHits", 0),
+                streamCacheMisses = stream.optInt("streamCacheMisses", 0),
+                streamSingleFlightJoined = stream.optInt("streamSingleFlightJoined", 0),
+                probeSuccess = stream.optInt("probeSuccess", 0),
+                probeFail = stream.optInt("probeFail", 0),
+                cooldownStarts = stream.optInt("cooldownStarts", 0),
+                streamCooldownActive = stream.optBoolean("streamCooldownActive", false),
+                endpointSummary = epSummary,
+            )
+        }
+    }
+
+    /**
      * Runs the existing offline deterministic `yt-dlp` + `yt-dlp-ejs` solver
      * fixture against the packaged JavaScript runtime.
      */
@@ -105,6 +153,7 @@ class MusicBackendClient(context: Context) {
     fun resolveYouTubeStream(
         url: String,
         background: Boolean = false,
+        forceRefresh: Boolean = false,
     ): CompletableFuture<ResolvedAudioStream> {
         val cancelled = AtomicBoolean(false)
         val future = object : CompletableFuture<ResolvedAudioStream>() {
@@ -119,7 +168,14 @@ class MusicBackendClient(context: Context) {
             }
             try {
                 val bridge = ensureBridge()
-                val raw = bridge.callAttr("resolve_youtube_stream", url, background).toString()
+                val qualityTier = if (isMeteredNetwork()) QUALITY_DATA_SAVER else QUALITY_STANDARD
+                val raw = bridge.callAttr(
+                    "resolve_youtube_stream",
+                    url,
+                    background,
+                    qualityTier,
+                    forceRefresh,
+                ).toString()
                 if (cancelled.get() || future.isCancelled) {
                     return@execute
                 }
@@ -169,6 +225,119 @@ class MusicBackendClient(context: Context) {
         return future
     }
 
+    /**
+     * Evicts cached stream state for [url] and resolves a fresh stream for
+     * mid-track HTTP 403/410 recovery.
+     */
+    fun refreshYouTubeStream(
+        url: String,
+        background: Boolean = false,
+    ): CompletableFuture<ResolvedAudioStream> =
+        resolveYouTubeStream(url = url, background = background, forceRefresh = true)
+
+    private fun isMeteredNetwork(): Boolean = runCatching {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        cm?.isActiveNetworkMetered == true
+    }.getOrDefault(false)
+
+    /**
+     * Executes a music search through the `ansimuz.music.search_tracks` JSON
+     * boundary on the existing `ansimuz-music-backend` daemon executor.
+     *
+     * Cooperative cancellation skips work that has not started yet and
+     * discards late results, but cannot forcibly interrupt an in-flight
+     * Python HTTP read.
+     */
+    internal fun searchTracksJson(
+        query: String,
+        providerId: String,
+        limit: Int,
+    ): CompletableFuture<String> =
+        submitBridgeJson("search_tracks", query, providerId, limit)
+
+    internal fun getArtistJson(artistId: String): CompletableFuture<String> =
+        submitBridgeJson("get_artist", artistId)
+
+    internal fun getArtistAlbumsJson(
+        artistId: String,
+        limit: Int,
+        browseId: String?,
+        params: String?,
+        section: String,
+    ): CompletableFuture<String> =
+        submitBridgeJson("get_artist_albums", artistId, limit, browseId, params, section)
+
+    internal fun getAlbumJson(albumId: String): CompletableFuture<String> =
+        submitBridgeJson("get_album", albumId)
+
+    internal fun getPlaylistJson(
+        playlistId: String,
+        limit: Int,
+        offset: Int,
+        forceRefresh: Boolean = false,
+    ): CompletableFuture<String> =
+        submitBridgeJson("get_playlist", playlistId, limit, offset, forceRefresh)
+
+    internal fun getHomeJson(
+        limit: Int = 8,
+        forceRefresh: Boolean = false,
+    ): CompletableFuture<String> =
+        submitBridgeJson("get_home", limit, forceRefresh)
+
+    internal fun getExploreJson(
+        forceRefresh: Boolean = false,
+    ): CompletableFuture<String> =
+        submitBridgeJson("get_explore", forceRefresh)
+
+    internal fun getHomeFeedJson(
+        limit: Int = 8,
+        forceRefresh: Boolean = false,
+    ): CompletableFuture<String> =
+        submitBridgeJson("get_home_feed", limit, forceRefresh)
+
+    internal fun getMetadataCacheStatsJson(): CompletableFuture<String> =
+        submitBridgeJson("get_metadata_cache_stats")
+
+    private fun submitBridgeJson(
+        methodName: String,
+        vararg args: Any?,
+    ): CompletableFuture<String> {
+        val cancelled = AtomicBoolean(false)
+        val future = object : CompletableFuture<String>() {
+            override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
+                cancelled.set(true)
+                return super.cancel(mayInterruptIfRunning)
+            }
+        }
+        executor.execute {
+            if (cancelled.get() || future.isCancelled) {
+                return@execute
+            }
+            try {
+                val bridge = ensureBridge()
+                val raw = bridge.callAttr(methodName, *args).toString()
+                if (!cancelled.get() && !future.isCancelled) {
+                    future.complete(raw)
+                }
+            } catch (error: PyException) {
+                if (!cancelled.get() && !future.isCancelled) {
+                    future.completeExceptionally(
+                        MusicBackendException(
+                            errorType = MusicBackendErrorType.BRIDGE_ERROR,
+                            message = error.message ?: "Python music backend call '$methodName' failed.",
+                            cause = error,
+                        ),
+                    )
+                }
+            } catch (error: Throwable) {
+                if (!cancelled.get() && !future.isCancelled) {
+                    future.completeExceptionally(error)
+                }
+            }
+        }
+        return future
+    }
+
     private fun <T> submit(operation: () -> T): CompletableFuture<T> {
         val future = CompletableFuture<T>()
         executor.execute {
@@ -199,17 +368,35 @@ class MusicBackendClient(context: Context) {
         return future
     }
 
+    /**
+     * Warms up Chaquopy and bridge module registration asynchronously off the main thread.
+     */
+    fun warmupAsync() {
+        executor.execute {
+            runCatching { ensureBridge() }
+        }
+    }
+
     private fun ensureBridge(): PyObject {
         bridgeModule?.let { return it }
-        if (!Python.isStarted()) {
-            throw MusicBackendException(
-                errorType = MusicBackendErrorType.BRIDGE_ERROR,
-                message = "Chaquopy Python runtime is not started. Ensure AnsimuzApplication initializes Python.",
-            )
+        synchronized(bridgeLock) {
+            bridgeModule?.let { return it }
+            if (!Python.isStarted()) {
+                val app = appContext as? AnsimuzApplication
+                if (app != null) {
+                    app.ensurePythonStarted()
+                } else {
+                    Python.start(AndroidPlatform(appContext))
+                }
+            }
+            val module = Python.getInstance().getModule(BRIDGE_MODULE_NAME)
+            // Configure persistent metadata cache early so Home/Explore/Catalog
+            // benefit from disk caching even before yt-dlp initialize() runs.
+            val cacheDir = File(appContext.filesDir, "ansimuz/metadata_cache").absolutePath
+            runCatching { module.callAttr("configure_metadata_cache", cacheDir) }
+            bridgeModule = module
+            return module
         }
-        val module = Python.getInstance().getModule(BRIDGE_MODULE_NAME)
-        bridgeModule = module
-        return module
     }
 
     private fun parseOkEnvelope(raw: String, operation: String): JSONObject {
@@ -288,6 +475,9 @@ class MusicBackendClient(context: Context) {
     companion object {
         private const val BRIDGE_MODULE_NAME = "ansimuz.music"
         private const val EXECUTOR_THREAD_NAME = "ansimuz-music-backend"
+        private const val BACKEND_POOL_SIZE = 3
         private const val QJS_LIBRARY_NAME = "libqjs.so"
+        private const val QUALITY_STANDARD = "standard"
+        private const val QUALITY_DATA_SAVER = "data_saver"
     }
 }

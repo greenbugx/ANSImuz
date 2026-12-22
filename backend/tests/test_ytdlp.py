@@ -3,9 +3,11 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import io
+import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -482,3 +484,90 @@ class TestYtdlpUpdaterAndBundleAge(unittest.TestCase):
         st = bridge.ytdlp_status()
         self.assertTrue(st["version"])
         self.assertIsNotNone(st["bundle_age"])
+
+    @unittest.skipUnless(HAS_YTDLP, "yt_dlp not importable")
+    def test_stream_cache_probe_fallback_single_flight_and_cooldown(self):
+        from exceptions import RateLimitError
+        from providers.ytdlp import options, resolver
+
+        resolver.configure()
+        future_exp = int(time.time()) + 3600
+        extract_calls = []
+
+        class ProbeFallbackYdl:
+            def __init__(self, params):
+                self.clients = params["extractor_args"]["youtube"]["player_client"]
+                self.fmt = params["format"]
+
+            def extract_info(self, url, download=False):
+                extract_calls.append((tuple(self.clients), self.fmt))
+                if self.clients == options.TIER1_PLAYER_CLIENTS:
+                    return {
+                        "id": "probeVid",
+                        "title": "Probe Track",
+                        "url": f"https://rr1.googlevideo.com/dead?expire={future_exp}",
+                        "ext": "webm",
+                        "acodec": "opus",
+                        "http_headers": {},
+                    }
+                return {
+                    "id": "probeVid",
+                    "title": "Probe Track",
+                    "url": f"https://rr2.googlevideo.com/alive?expire={future_exp}",
+                    "ext": "webm",
+                    "acodec": "opus",
+                    "abr": 128.0,
+                    "http_headers": {},
+                }
+
+        probe_calls = []
+
+        def fake_probe(stream_url, headers=None, timeout_s=6.0):
+            probe_calls.append(stream_url)
+            if "dead" in stream_url:
+                return False, 403
+            return True, 206
+
+        with patch("yt_dlp.YoutubeDL", ProbeFallbackYdl), patch.object(
+            resolver, "probe_stream_url", side_effect=fake_probe
+        ):
+            r1 = resolver.resolve_stream("https://www.youtube.com/watch?v=probeVid")
+            # Second resolve hits valid in-memory cache without touching yt-dlp or probing again.
+            r2 = resolver.resolve_stream("https://music.youtube.com/watch?v=probeVid")
+            self.assertEqual(r1["url"], f"https://rr2.googlevideo.com/alive?expire={future_exp}")
+            self.assertEqual(r2["url"], r1["url"])
+            self.assertEqual(len(extract_calls), 2)
+            self.assertEqual(len(probe_calls), 2)
+
+            # Data-saver tier uses capped format selector and caches separately from standard.
+            resolver.resolve_stream("https://www.youtube.com/watch?v=probeVid", quality_tier="data_saver")
+            self.assertIn("abr<=135", extract_calls[-1][1])
+
+            # refresh_stream evicts standard cache and re-resolves cleanly.
+            resolver.refresh_stream("https://www.youtube.com/watch?v=probeVid")
+            self.assertGreaterEqual(len(extract_calls), 6)
+
+        diag = resolver.stream_diagnostics()
+        self.assertGreaterEqual(diag["streamCacheHits"], 1)
+        self.assertGreaterEqual(diag["resolveFallbackEscalations"], 1)
+        self.assertNotIn("googlevideo", json.dumps(diag))
+
+        # 429 triggers exponential cooldown that blocks uncached resolution.
+        resolver.configure()
+
+        class RateLimitedYdl:
+            def __init__(self, params):
+                pass
+
+            def extract_info(self, url, download=False):
+                from yt_dlp.utils import DownloadError
+
+                raise DownloadError("HTTP Error 429: Too Many Requests")
+
+        with patch("yt_dlp.YoutubeDL", RateLimitedYdl):
+            with self.assertRaises(RateLimitError):
+                resolver.resolve_stream("https://www.youtube.com/watch?v=cooldownVid")
+            self.assertTrue(resolver.stream_diagnostics()["streamCooldownActive"])
+            # Cached or background uncached calls immediately fail fast without re-hitting yt-dlp.
+            with self.assertRaises(RateLimitError):
+                resolver.resolve_stream("https://www.youtube.com/watch?v=anotherVid", background=True)

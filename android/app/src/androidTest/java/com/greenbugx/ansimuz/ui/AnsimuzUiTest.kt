@@ -1,0 +1,407 @@
+package com.greenbugx.ansimuz.ui
+
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.greenbugx.ansimuz.music.CatalogArtistRef
+import com.greenbugx.ansimuz.music.MusicAlbum
+import com.greenbugx.ansimuz.music.MusicAlbumSummary
+import com.greenbugx.ansimuz.music.MusicArtist
+import com.greenbugx.ansimuz.music.MusicCatalogTrack
+import com.greenbugx.ansimuz.music.MusicPlaylist
+import com.greenbugx.ansimuz.music.MusicProvider
+import com.greenbugx.ansimuz.music.MusicSearchResult
+import com.greenbugx.ansimuz.music.TrackPlayability
+import com.greenbugx.ansimuz.playback.PlaybackSnapshot
+import com.greenbugx.ansimuz.playback.PlaybackState
+import com.greenbugx.ansimuz.playback.QueueEntry
+import com.greenbugx.ansimuz.playback.QueueSnapshot
+import com.greenbugx.ansimuz.playback.RepeatMode
+import com.greenbugx.ansimuz.ui.components.MorphingBottomDock
+import com.greenbugx.ansimuz.ui.navigation.AnsimuzDestination
+import com.greenbugx.ansimuz.ui.navigation.AnsimuzNavigator
+import com.greenbugx.ansimuz.ui.screens.AlbumScreen
+import com.greenbugx.ansimuz.ui.screens.ArtistScreen
+import com.greenbugx.ansimuz.ui.screens.FullPlayerScreen
+import com.greenbugx.ansimuz.ui.screens.HomeScreen
+import com.greenbugx.ansimuz.ui.screens.PlaylistScreen
+import com.greenbugx.ansimuz.ui.screens.QueueScreen
+import com.greenbugx.ansimuz.ui.screens.SearchScreen
+import com.greenbugx.ansimuz.ui.state.AlbumUiState
+import com.greenbugx.ansimuz.ui.state.ArtistUiState
+import com.greenbugx.ansimuz.ui.state.HomeMood
+import com.greenbugx.ansimuz.ui.state.HomeUiState
+import com.greenbugx.ansimuz.ui.state.PlaylistUiState
+import com.greenbugx.ansimuz.ui.state.SearchUiState
+import com.greenbugx.ansimuz.ui.theme.AnsimuzTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Deterministic Compose UI tests verifying all ANSImuz screens, playback
+ * controls, metadata-only restrictions, morphing bottom dock behavior,
+ * pagination callbacks, and navigation stack handling.
+ */
+@RunWith(AndroidJUnit4::class)
+class AnsimuzUiTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun playableResult(id: String = "v1", title: String = "Sample Song") = MusicSearchResult(
+        providerId = id,
+        provider = MusicProvider.YOUTUBE_MUSIC,
+        title = title,
+        artists = listOf("Sample Artist"),
+        durationMs = 180_000L,
+        sourceUrl = "https://www.youtube.com/watch?v=$id",
+        playability = TrackPlayability.PLAYABLE,
+    )
+
+    private fun spotifyResult() = MusicSearchResult(
+        providerId = "sp1",
+        provider = MusicProvider.SPOTIFY,
+        title = "Spotify Track",
+        artists = listOf("Sp Artist"),
+        sourceUrl = "https://open.spotify.com/track/sp1",
+        playability = TrackPlayability.METADATA_ONLY,
+    )
+
+    @Test
+    fun homeScreenRendersTracksAndDispatchesPlayAndQueue() {
+        var playedId: String? = null
+        var queuedId: String? = null
+        var selectedMood: HomeMood? = null
+        val track = playableResult("h1", "Home Track")
+        composeRule.setContent {
+            AnsimuzTheme(darkTheme = true) {
+                HomeScreen(
+                    state = HomeUiState(tracks = listOf(track)),
+                    onPlayTrack = { playedId = it.providerId },
+                    onQueueTrack = { queuedId = it.providerId },
+                    onSelectMood = { selectedMood = it },
+                    onOpenAlbum = {},
+                    onOpenPlaylist = {},
+                    onRefresh = {},
+                    bottomPadding = PaddingValues(0.dp),
+                )
+            }
+        }
+        composeRule.onNodeWithText("Home Track").assertIsDisplayed().performClick()
+        assertEquals("h1", playedId)
+        composeRule.onNodeWithContentDescription("Add Home Track to queue").performClick()
+        assertEquals("h1", queuedId)
+        composeRule.onNodeWithText("Romance").assertIsDisplayed().performClick()
+        assertEquals(HomeMood.ROMANCE, selectedMood)
+        composeRule.onNodeWithText("Sad").assertIsDisplayed().performClick()
+        assertEquals(HomeMood.SAD, selectedMood)
+    }
+
+    @Test
+    fun searchScreenBlocksMetadataOnlySpotifyPlaybackAndShowsEmptyErrorStates() {
+        var playedTitle: String? = null
+        var queuedTitle: String? = null
+        var retried = false
+        val yt = playableResult("yt1", "Playable Hit")
+        val sp = spotifyResult()
+
+        composeRule.setContent {
+            AnsimuzTheme {
+                SearchScreen(
+                    state = SearchUiState(
+                        query = "hit",
+                        hasSearched = true,
+                        results = listOf(yt, sp),
+                    ),
+                    onQueryChange = {},
+                    onSubmit = { retried = true },
+                    onProviderChange = {},
+                    onPlayResult = { playedTitle = it.title },
+                    onQueueResult = { queuedTitle = it.title },
+                    bottomPadding = PaddingValues(0.dp),
+                )
+            }
+        }
+        composeRule.onNodeWithText("Playable Hit").assertIsDisplayed().performClick()
+        assertEquals("Playable Hit", playedTitle)
+        composeRule.onNodeWithContentDescription("Add Playable Hit to queue").performClick()
+        assertEquals("Playable Hit", queuedTitle)
+
+        // Spotify metadata-only row must display badge, have no queue button, and not trigger play.
+        composeRule.onNodeWithText("Metadata only").assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodesWithContentDescription("Add Spotify Track to queue").fetchSemanticsNodes().isEmpty(),
+        )
+        playedTitle = null
+        composeRule.onNodeWithText("Spotify Track").performClick()
+        assertEquals(null, playedTitle)
+        assertFalse(retried)
+    }
+
+    @Test
+    fun artistAlbumAndPlaylistScreensRenderDataUnavailableTracksAndLoadMore() {
+        var openedAlbumId: String? = null
+        var loadMoreCalled = false
+        val tPlayable = MusicCatalogTrack(
+            provider = MusicProvider.YOUTUBE_MUSIC,
+            providerId = "v1",
+            title = "Track One",
+            artists = listOf(CatalogArtistRef("Artist One", "UC1")),
+            durationMs = 120_000L,
+            sourceUrl = "https://www.youtube.com/watch?v=v1",
+            position = 0,
+            trackNumber = 1,
+            playability = TrackPlayability.PLAYABLE,
+        )
+        val tUnavailable = MusicCatalogTrack(
+            provider = MusicProvider.YOUTUBE_MUSIC,
+            providerId = null,
+            title = "Blocked Track",
+            position = 1,
+            trackNumber = 2,
+            playability = TrackPlayability.METADATA_ONLY,
+            unavailableReason = "Unavailable",
+        )
+        val artist = MusicArtist(
+            provider = MusicProvider.YOUTUBE_MUSIC,
+            artistId = "UC1",
+            name = "Artist One",
+            monthlyListeners = "1M",
+            topTracks = listOf(tPlayable),
+            albums = listOf(MusicAlbumSummary(MusicProvider.YOUTUBE_MUSIC, "ALB1", "First Album", year = "2024")),
+        )
+        val album = MusicAlbum(
+            provider = MusicProvider.YOUTUBE_MUSIC,
+            albumId = "ALB1",
+            title = "First Album",
+            type = "Album",
+            year = "2024",
+            artists = listOf(CatalogArtistRef("Artist One", "UC1")),
+            trackCount = 2,
+            tracks = listOf(tPlayable, tUnavailable),
+        )
+        val playlist = MusicPlaylist(
+            provider = MusicProvider.YOUTUBE_MUSIC,
+            playlistId = "PL1",
+            title = "My Mix",
+            owner = "Curator",
+            trackCount = 20,
+            hasMore = true,
+            nextOffset = 2,
+            tracks = listOf(tPlayable, tUnavailable),
+        )
+
+        var screenIndex by mutableIntStateOf(0)
+        composeRule.setContent {
+            AnsimuzTheme {
+                when (screenIndex) {
+                    0 -> ArtistScreen(
+                        state = ArtistUiState(artistId = "UC1", artist = artist),
+                        onBack = {},
+                        onRetry = {},
+                        onPlayTrack = {},
+                        onQueueTrack = {},
+                        onOpenAlbum = { openedAlbumId = it },
+                        onLoadAllReleases = {},
+                        bottomPadding = PaddingValues(0.dp),
+                    )
+                    1 -> AlbumScreen(
+                        state = AlbumUiState(albumId = "ALB1", album = album),
+                        onBack = {},
+                        onRetry = {},
+                        onOpenArtist = {},
+                        onPlayAlbum = { _, _, _ -> },
+                        onAddAlbumToQueue = {},
+                        onQueueTrack = {},
+                        bottomPadding = PaddingValues(0.dp),
+                    )
+                    else -> PlaylistScreen(
+                        state = PlaylistUiState(playlistId = "PL1", playlist = playlist),
+                        onBack = {},
+                        onRetry = {},
+                        onLoadMore = { loadMoreCalled = true },
+                        onPlayPlaylist = { _, _, _ -> },
+                        onAddPlaylistToQueue = {},
+                        onQueueTrack = {},
+                        bottomPadding = PaddingValues(0.dp),
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("First Album").assertIsDisplayed().performClick()
+        assertEquals("ALB1", openedAlbumId)
+
+        // Album
+        composeRule.runOnIdle { screenIndex = 1 }
+        composeRule.onNodeWithText("First Album").assertIsDisplayed()
+        composeRule.onNodeWithText("Unavailable").assertIsDisplayed()
+
+        // Playlist pagination & unavailable badge
+        composeRule.runOnIdle { screenIndex = 2 }
+        composeRule.onNodeWithText("My Mix").assertIsDisplayed()
+        composeRule.onNodeWithText("Unavailable").assertIsDisplayed()
+        composeRule.onNodeWithText("Load more tracks").performClick()
+        assertTrue(loadMoreCalled)
+    }
+
+    @Test
+    fun morphingBottomDockHidesNavbarWhenIdleWithActiveTrackAndShowsOnScroll() {
+        val activeEntry = QueueEntry(
+            queueId = "q1",
+            sourceUrl = "https://www.youtube.com/watch?v=v1",
+            mediaId = "v1",
+            title = "Active Song",
+            artist = "Active Artist",
+            durationMs = 200_000L,
+        )
+        var openedPlayer = false
+        var toggled = false
+
+        var navbarVisible by mutableStateOf(false)
+        composeRule.setContent {
+            AnsimuzTheme {
+                MorphingBottomDock(
+                    currentDestination = AnsimuzDestination.Home,
+                    hasActiveTrack = true,
+                    navbarVisible = navbarVisible,
+                    activeEntry = activeEntry,
+                    playback = PlaybackSnapshot(state = PlaybackState.PLAYING, isPlaying = true, durationMs = 200_000L),
+                    livePositionMs = 45_000L,
+                    isResolving = false,
+                    onSelectTab = {},
+                    onOpenFullPlayer = { openedPlayer = true },
+                    onTogglePlayPause = { toggled = true },
+                    onNext = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("mini_player").assertIsDisplayed()
+        composeRule.onNodeWithText("Active Song").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("bottom_navbar")).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithContentDescription("Pause").performClick()
+        assertTrue(toggled)
+        composeRule.onNodeWithTag("mini_player").performClick()
+        assertTrue(openedPlayer)
+
+        // Revealed on scroll -> both mini-player and 3-tab navbar are visible.
+        composeRule.runOnIdle { navbarVisible = true }
+        composeRule.onNodeWithTag("bottom_navbar").assertIsDisplayed()
+        composeRule.onNodeWithText("Home").assertIsDisplayed()
+        composeRule.onNodeWithText("Search").assertIsDisplayed()
+        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+    }
+
+    @Test
+    fun fullPlayerAndQueueScreenDispatchControls() {
+        val e1 = QueueEntry("q1", "https://www.youtube.com/watch?v=v1", "v1", "Song One", "Artist One", durationMs = 120_000L)
+        val e2 = QueueEntry("q2", "https://www.youtube.com/watch?v=v2", "v2", "Song Two", "Artist Two", durationMs = 150_000L)
+        val queue = QueueSnapshot(entries = listOf(e1, e2), currentIndex = 0, hasNext = true)
+        var shuffleToggled = false
+        var repeatCycled = false
+        var removedId: String? = null
+        var cleared = false
+
+        var showQueue by mutableStateOf(false)
+        composeRule.setContent {
+            AnsimuzTheme {
+                if (!showQueue) {
+                    FullPlayerScreen(
+                        playback = PlaybackSnapshot(state = PlaybackState.PLAYING, isPlaying = true, durationMs = 120_000L),
+                        queue = queue,
+                        livePositionMs = 30_000L,
+                        onDismiss = {},
+                        onTogglePlayPause = {},
+                        onPrevious = {},
+                        onNext = {},
+                        onSeekTo = {},
+                        onToggleShuffle = { shuffleToggled = true },
+                        onCycleRepeat = { repeatCycled = true },
+                        onOpenQueue = {},
+                        onRetryCurrent = {},
+                    )
+                } else {
+                    QueueScreen(
+                        queue = queue,
+                        playback = PlaybackSnapshot(state = PlaybackState.PLAYING, isPlaying = true),
+                        onBack = {},
+                        onSkipTo = {},
+                        onMove = { _, _ -> },
+                        onRemove = { removedId = it },
+                        onClear = { cleared = true },
+                        onToggleShuffle = {},
+                        onCycleRepeat = {},
+                        bottomPadding = PaddingValues(0.dp),
+                    )
+                }
+            }
+        }
+        val songOneNodes = composeRule.onAllNodesWithText("Song One")
+        assertEquals(
+            "Expected exactly one visible 'Song One'",
+            1,
+            (0 until songOneNodes.fetchSemanticsNodes().size).count { songOneNodes[it].isDisplayed() },
+        )
+        composeRule.onNodeWithContentDescription("Like track (coming soon)").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Shuffle off").performClick()
+        assertTrue(shuffleToggled)
+        composeRule.onNodeWithContentDescription("Repeat mode: OFF").performClick()
+        assertTrue(repeatCycled)
+
+        // Open inline sliding Queue card, expand it, then return to Controls (auto-reverses).
+        composeRule.onNodeWithContentDescription("Open queue").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Up next").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Expand queue").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Back to controls").performClick()
+        composeRule.waitForIdle()
+
+        // Expand inline pull-up Lyrics panel while keeping Controls visible with ANSImuz logo.
+        composeRule.onNodeWithText("Lyrics").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Lyrics coming soon").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("ANSImuz").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Shuffle off").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Collapse expanded panel").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle { showQueue = true }
+        composeRule.onNodeWithText("Song Two").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("Remove from queue")[1].performClick()
+        assertEquals("q2", removedId)
+        composeRule.onNodeWithText("Clear").performClick()
+        assertTrue(cleared)
+    }
+
+    @Test
+    fun navigationBackStackHandlesTopTabsAndDetailRoutes() {
+        val nav = AnsimuzNavigator(listOf(AnsimuzDestination.Home))
+        nav.navigate(AnsimuzDestination.Artist("UC1"))
+        nav.navigate(AnsimuzDestination.Album("ALB1"))
+        assertEquals(AnsimuzDestination.Album("ALB1"), nav.currentDestination)
+        assertTrue(nav.popBackStack())
+        assertEquals(AnsimuzDestination.Artist("UC1"), nav.currentDestination)
+        nav.selectTopTab(AnsimuzDestination.Search)
+        assertEquals(AnsimuzDestination.Search, nav.currentDestination)
+        assertTrue(nav.popBackStack())
+        assertEquals(AnsimuzDestination.Home, nav.currentDestination)
+        assertFalse(nav.popBackStack())
+    }
+}

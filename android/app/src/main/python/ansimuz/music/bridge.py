@@ -190,6 +190,10 @@ def initialize_backend(
             qjs_path=normalized_qjs,
         )
 
+        from .cache import metadata_cache
+
+        metadata_cache.configure_disk_dir(data_path / "metadata_cache")
+
         with _state_lock:
             changed = (
                 _cache_dir != str(cache_path)
@@ -262,7 +266,12 @@ def run_self_test() -> str:
         return _json_error(_error_type_name(exc), str(exc) or _error_type_name(exc))
 
 
-def resolve_youtube_stream(url: str, background: bool = False) -> str:
+def resolve_youtube_stream(
+    url: str,
+    background: bool = False,
+    quality_tier: str = "standard",
+    force_refresh: bool = False,
+) -> str:
     """Resolves a YouTube URL to a direct playable audio stream and HTTP headers."""
     try:
         with _state_lock:
@@ -276,13 +285,22 @@ def resolve_youtube_stream(url: str, background: bool = False) -> str:
             return _json_error("ValueError", "URL must be a non-empty string.")
         if type(background) is not bool:
             return _json_error("ValueError", "background must be a boolean.")
+        if not isinstance(quality_tier, str) or quality_tier.strip().lower() not in ("standard", "data_saver"):
+            return _json_error("ValueError", "quality_tier must be 'standard' or 'data_saver'.")
+        if type(force_refresh) is not bool:
+            return _json_error("ValueError", "force_refresh must be a boolean.")
 
         from exceptions import ProviderError, classify_error
         from providers.ytdlp import resolver
 
         started = time.monotonic()
         try:
-            stream = resolver.resolve_stream(url, background=background)
+            stream = resolver.resolve_stream(
+                url,
+                background=background,
+                quality_tier=quality_tier.strip().lower(),
+                force_refresh=force_refresh,
+            )
         except (ProviderError, ValueError):
             raise
         except Exception as exc:
@@ -307,3 +325,204 @@ def resolve_youtube_stream(url: str, background: bool = False) -> str:
         )
     except Exception as exc:
         return _json_error(_error_type_name(exc), str(exc) or _error_type_name(exc))
+
+
+def refresh_youtube_stream(
+    url: str,
+    background: bool = False,
+    quality_tier: str = "standard",
+) -> str:
+    """Invalidates cached URL and resolves a verified fresh stream for mid-track recovery."""
+    return resolve_youtube_stream(
+        url=url,
+        background=background,
+        quality_tier=quality_tier,
+        force_refresh=True,
+    )
+
+
+def search_tracks(query: str, provider: str = "ytmusic", limit: int = 20) -> str:
+    """Searches music tracks lazily through Android-compatible providers."""
+    try:
+        from . import search as search_adapter
+
+        payload = search_adapter.execute_search(query=query, provider=provider, limit=limit)
+        return _json_ok(payload)
+    except Exception as exc:
+        from . import search as search_adapter
+
+        return _json_error(
+            _error_type_name(exc),
+            search_adapter._sanitize_error_message(str(exc) or _error_type_name(exc)),
+        )
+
+
+def configure_metadata_cache(cache_dir: str) -> str:
+    """Configures the persistent JSON metadata cache directory (app-private)."""
+    try:
+        path = _ensure_dir(cache_dir, "cache_dir")
+        from .cache import metadata_cache
+
+        metadata_cache.configure_disk_dir(path)
+        return _json_ok({"metadataCacheDir": str(path), "stats": metadata_cache.stats()})
+    except Exception as exc:
+        return _json_error(_error_type_name(exc), str(exc) or _error_type_name(exc))
+
+
+def get_metadata_cache_stats() -> str:
+    """Returns lightweight cache and rate-limit cooldown diagnostics."""
+    try:
+        from .cache import metadata_cache
+
+        return _json_ok({"stats": metadata_cache.stats()})
+    except Exception as exc:
+        return _json_error(_error_type_name(exc), str(exc) or _error_type_name(exc))
+
+
+def get_debug_metrics() -> str:
+    """Returns redacted metadata and stream diagnostics without exposing URLs or headers."""
+    try:
+        from providers.ytdlp import resolver
+        from .cache import metadata_cache
+
+        return _json_ok(
+            {
+                "metadata": metadata_cache.stats(),
+                "stream": resolver.stream_diagnostics(),
+            }
+        )
+    except Exception as exc:
+        return _json_error(_error_type_name(exc), str(exc) or _error_type_name(exc))
+
+
+def get_artist(artist_id: str, force_refresh: bool = False) -> str:
+    """Retrieves normalized YouTube Music artist details and top releases."""
+    try:
+        from . import catalog as catalog_adapter
+
+        return _json_ok(catalog_adapter.execute_get_artist(artist_id, force_refresh=force_refresh))
+    except Exception as exc:
+        from . import catalog as catalog_adapter
+
+        return _json_error(
+            _error_type_name(exc),
+            catalog_adapter.sanitize_catalog_error(str(exc) or _error_type_name(exc)),
+        )
+
+
+def get_artist_albums(
+    artist_id: str,
+    limit: int = 20,
+    browse_id: str | None = None,
+    params: str | None = None,
+    section: str = "albums",
+    force_refresh: bool = False,
+) -> str:
+    """Retrieves normalized albums or singles for a YouTube Music artist."""
+    try:
+        from . import catalog as catalog_adapter
+
+        return _json_ok(
+            catalog_adapter.execute_get_artist_albums(
+                artist_id=artist_id,
+                limit=limit,
+                browse_id=browse_id,
+                params=params,
+                section=section,
+                force_refresh=force_refresh,
+            )
+        )
+    except Exception as exc:
+        from . import catalog as catalog_adapter
+
+        return _json_error(
+            _error_type_name(exc),
+            catalog_adapter.sanitize_catalog_error(str(exc) or _error_type_name(exc)),
+        )
+
+
+def get_album(album_id: str, force_refresh: bool = False) -> str:
+    """Retrieves normalized YouTube Music album details and track listing."""
+    try:
+        from . import catalog as catalog_adapter
+
+        return _json_ok(catalog_adapter.execute_get_album(album_id, force_refresh=force_refresh))
+    except Exception as exc:
+        from . import catalog as catalog_adapter
+
+        return _json_error(
+            _error_type_name(exc),
+            catalog_adapter.sanitize_catalog_error(str(exc) or _error_type_name(exc)),
+        )
+
+
+def get_playlist(
+    playlist_id: str,
+    limit: int = 100,
+    offset: int = 0,
+    force_refresh: bool = False,
+) -> str:
+    """Retrieves a bounded page of normalized YouTube Music playlist tracks."""
+    try:
+        from . import catalog as catalog_adapter
+
+        return _json_ok(
+            catalog_adapter.execute_get_playlist(
+                playlist_id=playlist_id,
+                limit=limit,
+                offset=offset,
+                force_refresh=force_refresh,
+            )
+        )
+    except Exception as exc:
+        from . import catalog as catalog_adapter
+
+        return _json_error(
+            _error_type_name(exc),
+            catalog_adapter.sanitize_catalog_error(str(exc) or _error_type_name(exc)),
+        )
+
+
+def get_home(limit: int = 8, force_refresh: bool = False) -> str:
+    """Retrieves cached YouTube Music home shelves independently of Explore."""
+    try:
+        from . import catalog as catalog_adapter
+
+        return _json_ok(catalog_adapter.execute_get_home(limit=limit, force_refresh=force_refresh))
+    except Exception as exc:
+        from . import catalog as catalog_adapter
+
+        return _json_error(
+            _error_type_name(exc),
+            catalog_adapter.sanitize_catalog_error(str(exc) or _error_type_name(exc)),
+        )
+
+
+def get_explore(force_refresh: bool = False) -> str:
+    """Retrieves cached YouTube Music explore sections independently of Home."""
+    try:
+        from . import catalog as catalog_adapter
+
+        return _json_ok(catalog_adapter.execute_get_explore(force_refresh=force_refresh))
+    except Exception as exc:
+        from . import catalog as catalog_adapter
+
+        return _json_error(
+            _error_type_name(exc),
+            catalog_adapter.sanitize_catalog_error(str(exc) or _error_type_name(exc)),
+        )
+
+
+def get_home_feed(limit: int = 8, force_refresh: bool = False) -> str:
+    """Retrieves real YouTube Music home and explore sections (excluding music videos)."""
+    try:
+        from . import catalog as catalog_adapter
+
+        return _json_ok(catalog_adapter.execute_get_home_feed(limit=limit, force_refresh=force_refresh))
+    except Exception as exc:
+        from . import catalog as catalog_adapter
+
+        return _json_error(
+            _error_type_name(exc),
+            catalog_adapter.sanitize_catalog_error(str(exc) or _error_type_name(exc)),
+        )

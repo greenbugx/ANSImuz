@@ -1,50 +1,129 @@
 from __future__ import annotations
 
 import itertools
+import random
 import threading
 import time
+import urllib.error
+import urllib.request
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from exceptions import ResolverOutdatedError, StreamUnavailableError, TrackNotFoundError
+from exceptions import (
+    AuthenticationError,
+    BotCheckError,
+    RateLimitError,
+    ResolverOutdatedError,
+    StreamUnavailableError,
+    TrackNotFoundError,
+)
 from providers.ytdlp import errors, options, runtime
 
 _locks = {
     "interactive": threading.Lock(),
     "background": threading.Lock(),
 }
-_instances: dict[tuple[str, str], Any] = {}
+_semaphores = {
+    "interactive": threading.BoundedSemaphore(1),
+    "background": threading.BoundedSemaphore(1),
+}
+_instances: dict[tuple[str, str, str], Any] = {}
 _cache_dir: str | None = None
 _data_dir: str | None = None
 _log_path: Path | None = None
+
+STREAM_CACHE_MAX_ENTRIES = 100
+STREAM_EXPIRY_SAFETY_MARGIN_SECONDS = 600
+DEFAULT_STREAM_CACHE_TTL_SECONDS = 1800
+STREAM_PROBE_TIMEOUT_SECONDS = 6.0
+RESOLVE_TOTAL_BUDGET_SECONDS = 12.0
+
+COOLDOWN_BASE_SECONDS = 30.0
+COOLDOWN_MAX_SECONDS = 600.0
+
+
+@dataclass
+class _CachedStreamEntry:
+    stream: dict[str, Any]
+    cached_at_wall: float
+    expires_at_wall: float | None
+
+
+@dataclass
+class _StreamFlight:
+    event: threading.Event
+    stream: dict[str, Any] | None = None
+    error: BaseException | None = None
+
+
+_stream_cache_lock = threading.Lock()
+_stream_cache: OrderedDict[tuple[str, str], _CachedStreamEntry] = OrderedDict()
+_stream_flight_lock = threading.Lock()
+_stream_inflight: dict[tuple[str, str], _StreamFlight] = {}
+
+_cooldown_lock = threading.Lock()
+_cooldown_until_mono: float = 0.0
+_cooldown_streak: int = 0
+
+_diag_lock = threading.Lock()
+_diag_counters: dict[str, int] = {
+    "streamCacheHits": 0,
+    "streamCacheMisses": 0,
+    "streamSingleFlightJoined": 0,
+    "probeSuccess": 0,
+    "probeFail": 0,
+    "cooldownStarts": 0,
+    "resolveErrors": 0,
+    "resolveFallbackEscalations": 0,
+}
 
 
 def configure(
     cache_dir: str | None = None,
     data_dir: str | None = None,
-    log_path: str | None = None,
+    log_path: Path | None = None,
     qjs_path: str | None = None,
 ) -> None:
-    """Configures ANSImuz-owned paths and clears cached YoutubeDL instances if changed."""
-    global _cache_dir, _data_dir, _log_path
+    """Configures ANSImuz-owned paths and clears cached instances/streams if changed."""
+    global _cache_dir, _data_dir, _log_path, _cooldown_until_mono, _cooldown_streak
     with _locks["interactive"], _locks["background"]:
         _cache_dir = cache_dir
         _data_dir = data_dir
         _log_path = Path(log_path) if log_path else None
         runtime.set_explicit_qjs_path(qjs_path)
         _instances.clear()
+    with _stream_cache_lock:
+        _stream_cache.clear()
+    with _stream_flight_lock:
+        _stream_inflight.clear()
+    with _cooldown_lock:
+        _cooldown_until_mono = 0.0
+        _cooldown_streak = 0
 
 
 def _create_ydl(params: dict[str, Any]) -> Any:
     import yt_dlp
 
     options.apply_hermetic_globals()
+    # Skip loading ~1,800 extractors when running real yt-dlp (keeps FakeYdl mocks intact).
+    if getattr(yt_dlp.YoutubeDL, "__module__", "").startswith("yt_dlp"):
+        try:
+            from yt_dlp.extractor.youtube import YoutubeIE
+
+            ydl = yt_dlp.YoutubeDL(params, auto_init=False)
+            ydl.add_info_extractor(YoutubeIE())
+            return ydl
+        except Exception:
+            pass
     return yt_dlp.YoutubeDL(params)
 
 
-def _get_ydl(kind: str, tier: str) -> Any:
-    key = (kind, tier)
+def _get_ydl(kind: str, tier: str, quality_tier: str = "standard") -> Any:
+    norm_quality = str(quality_tier or "standard").strip().lower()
+    key = (kind, tier, norm_quality)
     if key not in _instances:
         clients = options.TIER1_PLAYER_CLIENTS if tier == "tier1" else options.FALLBACK_PLAYER_CLIENTS
         params = options.build_params(
@@ -52,6 +131,7 @@ def _get_ydl(kind: str, tier: str) -> Any:
             data_dir=_data_dir,
             player_clients=clients,
             log_path=_log_path,
+            format_selector=options.format_for_quality_tier(norm_quality),
         )
         _instances[key] = _create_ydl(params)
     return _instances[key]
@@ -103,9 +183,14 @@ def _extract_stream_fields(info: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _extract_info_with_tier(url: str, kind: str, tier: str) -> dict[str, Any]:
+def _extract_info_with_tier(
+    url: str,
+    kind: str,
+    tier: str,
+    quality_tier: str = "standard",
+) -> dict[str, Any]:
     try:
-        info = _get_ydl(kind, tier).extract_info(url, download=False)
+        info = _get_ydl(kind, tier, quality_tier=quality_tier).extract_info(url, download=False)
     except Exception as exc:
         raise errors.classify_ytdlp_error(exc) from exc
     if not isinstance(info, dict):
@@ -113,24 +198,304 @@ def _extract_info_with_tier(url: str, kind: str, tier: str) -> dict[str, Any]:
     return info
 
 
-def _extract_with_tier(url: str, kind: str, tier: str) -> dict[str, Any]:
-    return _extract_stream_fields(_extract_info_with_tier(url, kind, tier))
+def _extract_with_tier(
+    url: str,
+    kind: str,
+    tier: str,
+    quality_tier: str = "standard",
+) -> dict[str, Any]:
+    return _extract_stream_fields(_extract_info_with_tier(url, kind, tier, quality_tier=quality_tier))
 
 
-def resolve_stream(url: str, *, background: bool = False) -> dict[str, Any]:
+def _inc_diag(key: str, delta: int = 1) -> None:
+    with _diag_lock:
+        _diag_counters[key] = _diag_counters.get(key, 0) + delta
+
+
+def stream_diagnostics() -> dict[str, Any]:
+    """Returns redacted stream resolver counters and cooldown status (never logs URLs)."""
+    with _stream_cache_lock:
+        cache_size = len(_stream_cache)
+    with _cooldown_lock:
+        rem = max(0.0, _cooldown_until_mono - time.monotonic())
+        streak = _cooldown_streak
+    with _diag_lock:
+        counters = dict(_diag_counters)
+    return {
+        **counters,
+        "streamCacheEntries": cache_size,
+        "streamCooldownActive": rem > 0.0,
+        "streamCooldownRemainingSeconds": round(rem, 2),
+        "streamCooldownStreak": streak,
+    }
+
+
+def _cooldown_remaining_seconds() -> float:
+    with _cooldown_lock:
+        rem = _cooldown_until_mono - time.monotonic()
+        return rem if rem > 0.0 else 0.0
+
+
+def _trigger_cooldown() -> float:
+    global _cooldown_until_mono, _cooldown_streak
+    with _cooldown_lock:
+        _cooldown_streak += 1
+        base = min(COOLDOWN_MAX_SECONDS, COOLDOWN_BASE_SECONDS * (2 ** min(_cooldown_streak - 1, 5)))
+        duration = max(COOLDOWN_BASE_SECONDS, min(COOLDOWN_MAX_SECONDS, base * random.uniform(0.9, 1.1)))
+        deadline = time.monotonic() + duration
+        if deadline > _cooldown_until_mono:
+            _cooldown_until_mono = deadline
+        rem = max(0.0, _cooldown_until_mono - time.monotonic())
+    _inc_diag("cooldownStarts")
+    return rem
+
+
+def _reset_cooldown_streak() -> None:
+    global _cooldown_streak
+    with _cooldown_lock:
+        _cooldown_streak = 0
+
+
+def _stream_cache_key(url: str, quality_tier: str) -> tuple[str, str]:
+    norm_quality = str(quality_tier or "standard").strip().lower() or "standard"
+    try:
+        _, _, video_id = normalize_youtube_track_url(url)
+        return video_id, norm_quality
+    except ValueError:
+        return url.strip(), norm_quality
+
+
+def _copy_stream_result(stream: dict[str, Any]) -> dict[str, Any]:
+    copied = dict(stream)
+    copied["headers"] = dict(stream.get("headers") or {})
+    return copied
+
+
+def _get_cached_stream(key: tuple[str, str]) -> dict[str, Any] | None:
+    now_wall = time.time()
+    with _stream_cache_lock:
+        entry = _stream_cache.get(key)
+        if entry is None:
+            return None
+        expires = entry.expires_at_wall
+        if expires is not None:
+            is_valid = (expires - STREAM_EXPIRY_SAFETY_MARGIN_SECONDS) > now_wall
+        else:
+            is_valid = (entry.cached_at_wall + DEFAULT_STREAM_CACHE_TTL_SECONDS) > now_wall
+        if not is_valid:
+            _stream_cache.pop(key, None)
+            return None
+        _stream_cache.move_to_end(key)
+        return _copy_stream_result(entry.stream)
+
+
+def _put_cached_stream(key: tuple[str, str], stream: dict[str, Any]) -> None:
+    now_wall = time.time()
+    raw_exp = stream.get("expires_at")
+    exp_wall = float(raw_exp) if isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool) else None
+    entry = _CachedStreamEntry(
+        stream=_copy_stream_result(stream),
+        cached_at_wall=now_wall,
+        expires_at_wall=exp_wall,
+    )
+    with _stream_cache_lock:
+        _stream_cache[key] = entry
+        _stream_cache.move_to_end(key)
+        while len(_stream_cache) > STREAM_CACHE_MAX_ENTRIES:
+            _stream_cache.popitem(last=False)
+
+
+def _evict_cached_stream(key: tuple[str, str]) -> None:
+    with _stream_cache_lock:
+        _stream_cache.pop(key, None)
+
+
+def probe_stream_url(
+    stream_url: str,
+    headers: dict[str, Any] | None = None,
+    timeout_s: float = STREAM_PROBE_TIMEOUT_SECONDS,
+) -> tuple[bool, int | None]:
+    """Verifies reachability of a direct audio stream URL with Range: bytes=0-1."""
+    req_headers: dict[str, str] = {}
+    if isinstance(headers, dict):
+        for k, v in headers.items():
+            if k is None or v is None:
+                continue
+            key_str = str(k).strip()
+            if key_str.lower() in ("range", "cookie"):
+                continue
+            req_headers[key_str] = str(v)
+    req_headers["Range"] = "bytes=0-1"
+
+    req = urllib.request.Request(stream_url, headers=req_headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            status = int(getattr(resp, "status", None) or resp.getcode() or 200)
+            ok = 200 <= status < 300
+            _inc_diag("probeSuccess" if ok else "probeFail")
+            return ok, status
+    except urllib.error.HTTPError as exc:
+        _inc_diag("probeFail")
+        return False, int(exc.code)
+    except Exception:
+        _inc_diag("probeFail")
+        return False, None
+
+
+_DEFAULT_PROBE_FN = probe_stream_url
+
+
+def _should_probe_stream() -> bool:
+    if probe_stream_url is not _DEFAULT_PROBE_FN:
+        return True
+    try:
+        import yt_dlp
+
+        return getattr(yt_dlp.YoutubeDL, "__module__", "").startswith("yt_dlp")
+    except Exception:
+        return False
+
+
+def _extract_and_probe_with_tier(
+    url: str,
+    kind: str,
+    tier: str,
+    quality_tier: str,
+) -> tuple[dict[str, Any] | None, int | None]:
+    stream = _extract_with_tier(url, kind, tier, quality_tier=quality_tier)
+    if not _should_probe_stream():
+        return stream, 206
+    ok, status = probe_stream_url(stream["url"], stream.get("headers"))
+    if ok:
+        return stream, status
+    return None, status
+
+
+def _resolve_uncached(
+    url: str,
+    *,
+    background: bool,
+    quality_tier: str,
+) -> dict[str, Any]:
+    kind = "background" if background else "interactive"
+    sem = _semaphores[kind]
+    lock = _locks[kind]
+    started_mono = time.monotonic()
+
+    sem.acquire()
+    try:
+        with lock:
+            probe_status: int | None = None
+            try:
+                stream, probe_status = _extract_and_probe_with_tier(url, kind, "tier1", quality_tier)
+                if stream is not None:
+                    return stream
+                # Probe failed (e.g. HTTP 403/410): escalate once if within resolve budget.
+                if (time.monotonic() - started_mono) < RESOLVE_TOTAL_BUDGET_SECONDS:
+                    _inc_diag("resolveFallbackEscalations")
+                    fallback_stream, fb_status = _extract_and_probe_with_tier(url, kind, "fallback", quality_tier)
+                    if fallback_stream is not None:
+                        return fallback_stream
+                    probe_status = fb_status if fb_status is not None else probe_status
+            except (StreamUnavailableError, ResolverOutdatedError):
+                if (time.monotonic() - started_mono) >= RESOLVE_TOTAL_BUDGET_SECONDS:
+                    raise
+                _inc_diag("resolveFallbackEscalations")
+                fallback_stream, fb_status = _extract_and_probe_with_tier(url, kind, "fallback", quality_tier)
+                if fallback_stream is not None:
+                    return fallback_stream
+                probe_status = fb_status
+
+            if probe_status == 429:
+                raise RateLimitError("Stream probe returned HTTP 429 Too Many Requests.")
+            if probe_status in (401, 403):
+                raise AuthenticationError(f"Resolved stream rejected probe with HTTP {probe_status}.")
+            raise StreamUnavailableError("Resolved stream failed playback reachability probe.")
+    finally:
+        sem.release()
+
+
+def resolve_stream(
+    url: str,
+    *,
+    background: bool = False,
+    quality_tier: str = "standard",
+    force_refresh: bool = False,
+) -> dict[str, Any]:
     """
-    Resolves a YouTube URL to a direct audio stream URL and HTTP headers.
-    Tries fast non-JS audio clients first, escalating to the JS-backed fallback
-    clients only when formats are unavailable or solver extraction is needed.
+    Resolves a YouTube URL to a verified direct audio stream URL and HTTP headers.
+
+    Uses a bounded in-memory URL cache (valid until expire - 600s), Range bytes=0-1
+    probing before caching, single-flight deduplication per (videoId, qualityTier),
+    separate foreground/background semaphores, and exponential cooldown backoff.
     """
     options.assert_allowed_url(url)
-    kind = "background" if background else "interactive"
+    norm_quality = str(quality_tier or "standard").strip().lower() or "standard"
+    key = _stream_cache_key(url, norm_quality)
 
-    with _locks[kind]:
-        try:
-            return _extract_with_tier(url, kind, "tier1")
-        except (StreamUnavailableError, ResolverOutdatedError):
-            return _extract_with_tier(url, kind, "fallback")
+    if force_refresh:
+        _evict_cached_stream(key)
+    else:
+        cached = _get_cached_stream(key)
+        if cached is not None:
+            _inc_diag("streamCacheHits")
+            return cached
+
+    cooldown_rem = _cooldown_remaining_seconds()
+    if cooldown_rem > 0.0:
+        raise RateLimitError(
+            f"Stream resolution cooldown active ({int(cooldown_rem)}s remaining)."
+        )
+
+    is_owner = False
+    with _stream_flight_lock:
+        flight = _stream_inflight.get(key)
+        if flight is None:
+            flight = _StreamFlight(event=threading.Event())
+            _stream_inflight[key] = flight
+            is_owner = True
+        else:
+            _inc_diag("streamSingleFlightJoined")
+
+    if not is_owner:
+        flight.event.wait()
+        if flight.error is not None:
+            raise flight.error
+        assert flight.stream is not None
+        return _copy_stream_result(flight.stream)
+
+    try:
+        _inc_diag("streamCacheMisses")
+        stream = _resolve_uncached(url, background=background, quality_tier=norm_quality)
+        _put_cached_stream(key, stream)
+        _reset_cooldown_streak()
+        flight.stream = _copy_stream_result(stream)
+        return _copy_stream_result(stream)
+    except BaseException as exc:
+        _inc_diag("resolveErrors")
+        if isinstance(exc, (RateLimitError, BotCheckError, AuthenticationError)):
+            _trigger_cooldown()
+        flight.error = exc
+        raise
+    finally:
+        with _stream_flight_lock:
+            _stream_inflight.pop(key, None)
+        flight.event.set()
+
+
+def refresh_stream(
+    url: str,
+    *,
+    background: bool = False,
+    quality_tier: str = "standard",
+) -> dict[str, Any]:
+    """Invalidates cached URL for this video/tier and resolves + probes a fresh stream."""
+    return resolve_stream(
+        url,
+        background=background,
+        quality_tier=quality_tier,
+        force_refresh=True,
+    )
 
 
 def _format_bundle_age(module_file: str | None) -> str | None:

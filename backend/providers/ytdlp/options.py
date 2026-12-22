@@ -13,10 +13,10 @@ from providers.ytdlp import runtime
 # Tier 1 resolves audio without paying the JS challenge cost when mobile clients succeed
 TIER1_PLAYER_CLIENTS = ["visionos", "android"]
 FALLBACK_PLAYER_CLIENTS = [
-    "ios",
-    "mweb",
-    "web",
     "web_music",
+    "ios",
+    "web",
+    "mweb",
     "android_vr",
     "tv",
     "tv_samsung",
@@ -107,17 +107,29 @@ def apply_hermetic_globals() -> None:
     yt_dlp.globals.all_plugins_loaded.value = True
 
 
+QUALITY_FORMATS = {
+    "standard": "bestaudio/best",
+    "data_saver": "bestaudio[abr<=135]/bestaudio[abr<=160]/bestaudio/best",
+}
+
+
+def format_for_quality_tier(quality_tier: str = "standard") -> str:
+    return QUALITY_FORMATS.get(str(quality_tier or "standard").strip().lower(), "bestaudio/best")
+
+
 def build_params(
     cache_dir: str | None = None,
     data_dir: str | None = None,
     player_clients: list[str] | None = None,
     log_path: Path | None = None,
+    format_selector: str | None = None,
 ) -> dict[str, Any]:
     effective_cache = cache_dir if cache_dir is not None else _default_cache_dir()
     clients = list(player_clients) if player_clients is not None else list(PLAYER_CLIENTS)
+    selected_format = format_selector or "bestaudio/best"
 
     return {
-        "format": "bestaudio/best",
+        "format": selected_format,
         "noplaylist": True,
         "skip_download": True,
         "quiet": True,
@@ -126,8 +138,8 @@ def build_params(
         "logger": _FileOnlyLogger(log_path),
         "ignoreconfig": True,
         "cachedir": effective_cache,
-        "socket_timeout": 15,
-        "retries": 2,
+        "socket_timeout": 10,
+        "retries": 1,
         "extractor_retries": 1,
         "extractor_args": {"youtube": {"player_client": clients}},
         "js_runtimes": runtime.js_runtimes_param(data_dir),

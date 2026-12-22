@@ -1,5 +1,7 @@
 package com.greenbugx.ansimuz.music
 
+import androidx.compose.runtime.Immutable
+
 /**
  * Structured error categories reported by the ANSImuz Python music backend.
  */
@@ -55,6 +57,29 @@ data class ResolverStatus(
     val ytdlpBundleAge: String?,
     val ejsVersion: String,
     val jsRuntime: JsRuntimeStatus,
+)
+
+/**
+ * Redacted request, cache, probe, and cooldown counters exposed via
+ * `get_debug_metrics` (never includes signed stream URLs or headers).
+ */
+@Immutable
+data class BackendDebugMetrics(
+    val metadataCacheHitsFresh: Int,
+    val metadataCacheHitsStale: Int,
+    val metadataCacheMisses: Int,
+    val metadataSingleFlightJoined: Int,
+    val metadataTransportRetries: Int,
+    val metadataCooldownActive: Boolean,
+    val streamCacheEntries: Int,
+    val streamCacheHits: Int,
+    val streamCacheMisses: Int,
+    val streamSingleFlightJoined: Int,
+    val probeSuccess: Int,
+    val probeFail: Int,
+    val cooldownStarts: Int,
+    val streamCooldownActive: Boolean,
+    val endpointSummary: String,
 )
 
 /**

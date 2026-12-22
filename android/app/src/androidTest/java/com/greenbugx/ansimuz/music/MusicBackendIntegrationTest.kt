@@ -70,9 +70,7 @@ class MusicBackendIntegrationTest {
 
     @Test
     fun backendInitializesImportsPinnedVersionsAndDetectsPackagedQuickJsNg() {
-        assertTrue("Chaquopy must be started by AnsimuzApplication", Python.isStarted())
-
-        // Verify initialize() does not block the Android main thread.
+        // Verify initialize() does not block the Android main thread and starts Python lazily.
         val mainElapsedMs = AtomicLong(-1L)
         val completedImmediately = AtomicBoolean(true)
         val initFutureRef = arrayOfNulls<CompletableFuture<ResolverStatus>>(1)
@@ -91,6 +89,7 @@ class MusicBackendIntegrationTest {
         assertFalse("initialize() should execute asynchronously", completedImmediately.get())
 
         val status = await(initFutureRef[0]!!)
+        assertTrue("Chaquopy must be started after backend initialization", Python.isStarted())
         val coldInitMs = (System.nanoTime() - tColdStart) / 1_000_000L
 
         val tWarmStart = System.nanoTime()
@@ -261,6 +260,59 @@ class MusicBackendIntegrationTest {
         assertTrue(second.url.startsWith("https://"))
         assertEquals(first.videoId, second.videoId)
         assertTrue(second.headers.isNotEmpty())
+    }
+
+    @Test
+    fun liveResolvedStreamOpensInDefaultHttpDataSource() {
+        val youtubeUrl = InstrumentationRegistry.getArguments().getString("youtube_url")?.trim()
+        assumeTrue(
+            "Provide -e youtube_url https://www.youtube.com/watch?v=... to verify live DataSource open",
+            !youtubeUrl.isNullOrEmpty(),
+        )
+
+        await(backend.initialize())
+        val stream = await(backend.resolveYouTubeStream(youtubeUrl!!), timeoutSec = 60L)
+        val parsedUri = android.net.Uri.parse(stream.url)
+        val urlClient = parsedUri.getQueryParameter("c") ?: "unknown"
+        val ipParam = parsedUri.getQueryParameter("ip").orEmpty()
+        val urlIpFamily = when {
+            ':' in ipParam -> "v6"
+            '.' in ipParam -> "v4"
+            else -> "unknown"
+        }
+        val ua = stream.headers.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.value
+        val otherHeaders = stream.headers.filterKeys { !it.equals("user-agent", ignoreCase = true) }
+
+        val ds = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(false)
+            .setUserAgent(ua)
+            .setDefaultRequestProperties(otherHeaders)
+            .createDataSource()
+        val buf = ByteArray(4096)
+        var readBytes = -1
+        var dsError: String? = null
+        try {
+            ds.open(androidx.media3.datasource.DataSpec(parsedUri))
+            readBytes = ds.read(buf, 0, buf.size)
+        } catch (t: Throwable) {
+            dsError = "${t::class.java.simpleName}: ${t.message}"
+        } finally {
+            runCatching { ds.close() }
+        }
+        val hostAddrs = runCatching {
+            java.net.InetAddress.getAllByName(parsedUri.host).map {
+                if (it is java.net.Inet6Address) "v6" else "v4"
+            }.distinct()
+        }.getOrDefault(emptyList())
+        Log.i(
+            BENCH_TAG,
+            "liveDataSource client=$urlClient urlIpFamily=$urlIpFamily dnsFamilies=$hostAddrs " +
+                "headerKeys=${stream.headers.keys} readBytes=$readBytes error=$dsError",
+        )
+        assertTrue(
+            "Expected DefaultHttpDataSource to read >0 bytes (client=$urlClient urlIp=$urlIpFamily dns=$hostAddrs err=$dsError)",
+            readBytes > 0 && dsError == null,
+        )
     }
 
     @Test

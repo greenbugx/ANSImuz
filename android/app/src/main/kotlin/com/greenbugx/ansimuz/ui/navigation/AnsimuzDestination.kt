@@ -13,9 +13,39 @@ sealed interface AnsimuzDestination {
         override val route: String = "home"
     }
 
+    data object Search : AnsimuzDestination {
+        override val route: String = "search"
+    }
+
+    data object Settings : AnsimuzDestination {
+        override val route: String = "settings"
+    }
+
+    data object Queue : AnsimuzDestination {
+        override val route: String = "queue"
+    }
+
+    data class Artist(val artistId: String) : AnsimuzDestination {
+        override val route: String = "artist:$artistId"
+    }
+
+    data class Album(val albumId: String) : AnsimuzDestination {
+        override val route: String = "album:$albumId"
+    }
+
+    data class Playlist(val playlistId: String) : AnsimuzDestination {
+        override val route: String = "playlist:$playlistId"
+    }
+
     companion object {
-        fun fromRoute(route: String): AnsimuzDestination? = when (route) {
-            Home.route -> Home
+        fun fromRoute(route: String): AnsimuzDestination? = when {
+            route == Home.route -> Home
+            route == Search.route -> Search
+            route == Settings.route -> Settings
+            route == Queue.route -> Queue
+            route.startsWith("artist:") -> route.removePrefix("artist:").takeIf { it.isNotBlank() }?.let(::Artist)
+            route.startsWith("album:") -> route.removePrefix("album:").takeIf { it.isNotBlank() }?.let(::Album)
+            route.startsWith("playlist:") -> route.removePrefix("playlist:").takeIf { it.isNotBlank() }?.let(::Playlist)
             else -> null
         }
     }
@@ -41,6 +71,15 @@ class AnsimuzNavigator internal constructor(
         }
     }
 
+    fun selectTopTab(tab: AnsimuzDestination) {
+        if (currentDestination == tab) return
+        backStack.clear()
+        if (tab != AnsimuzDestination.Home) {
+            backStack.add(AnsimuzDestination.Home)
+        }
+        backStack.add(tab)
+    }
+
     fun popBackStack(): Boolean {
         if (!canNavigateBack) {
             return false
@@ -51,9 +90,7 @@ class AnsimuzNavigator internal constructor(
 
     companion object {
         val Saver: Saver<AnsimuzNavigator, ArrayList<String>> = Saver(
-            save = { navigator ->
-                ArrayList(navigator.backStack.map { it.route })
-            },
+            save = { navigator -> ArrayList(navigator.backStack.map { it.route }) },
             restore = { savedRoutes ->
                 val destinations = savedRoutes.mapNotNull(AnsimuzDestination::fromRoute)
                 AnsimuzNavigator(destinations.ifEmpty { listOf(AnsimuzDestination.Home) })
