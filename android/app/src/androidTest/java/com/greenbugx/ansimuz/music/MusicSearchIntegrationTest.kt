@@ -34,11 +34,12 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Permanent Android instrumentation tests for [MusicSearchClient],
- * `ansimuz.music.search_tracks`, provider playability rules, stale-response
- * protection, and integration with [AnsimuzPlaybackController].
+ * Permanent Android instrumentation tests for [MusicSearchClient], the native
+ * [MusicBackendClient] search envelope, provider playability rules,
+ * stale-response protection, and integration with [AnsimuzPlaybackController].
  *
- * Live YouTube Music and Spotify search tests run only when supplied with:
+ * Live YouTube Music search and Spotify unsupported-provider checks run only
+ * when supplied with:
  * `-e search_query "never gonna give you up"`
  * Without `search_query`, they are assumption-skipped and must be reported as
  * unverified rather than passed.
@@ -123,7 +124,7 @@ class MusicSearchIntegrationTest {
         assertFalse(badJson.isSuccess)
         assertEquals(MusicSearchErrorType.MALFORMED_RESPONSE, badJson.error?.errorType)
 
-        // Python error mapping & URL redaction.
+        // Backend error mapping & URL redaction.
         nextJson.set("""{"ok":false,"errorType":"NetworkError","error":"Failed https://secret.example.com/tok"}""")
         val netErr = client.searchTracks("song").get(5L, TimeUnit.SECONDS)
         assertFalse(netErr.isSuccess)
@@ -293,7 +294,7 @@ class MusicSearchIntegrationTest {
         assertNotNull("Expected at least one PLAYABLE YT Music result", playable)
         Log.i(
             BENCH_TAG,
-            "ytmusic#1 wallMs=${firstWallMs}ms pyMs=${first.elapsedMs} normMs=${first.normalizationMs} " +
+            "ytmusic#1 wallMs=${firstWallMs}ms backendMs=${first.elapsedMs} normMs=${first.normalizationMs} " +
                 "count=${first.resultCount} first=$playable vmHwmKb=${peakRssKb()}",
         )
 
@@ -305,7 +306,7 @@ class MusicSearchIntegrationTest {
         assertTrue("Second YT Music search failed: ${second.error}", second.isSuccess)
         Log.i(
             BENCH_TAG,
-            "ytmusic#2 wallMs=${secondWallMs}ms pyMs=${second.elapsedMs} normMs=${second.normalizationMs} " +
+            "ytmusic#2 wallMs=${secondWallMs}ms backendMs=${second.elapsedMs} normMs=${second.normalizationMs} " +
                 "count=${second.resultCount} vmHwmKb=${peakRssKb()}",
         )
 
@@ -336,10 +337,10 @@ class MusicSearchIntegrationTest {
     }
 
     @Test
-    fun liveSpotifySearchReturnsMetadataOnlyResults() {
+    fun liveSpotifySearchReportsUnsupportedProviderOnNativeBackend() {
         val query = InstrumentationRegistry.getArguments().getString("search_query")?.trim()
         assumeTrue(
-            "Provide -e search_query \"...\" to verify live Spotify metadata-only search",
+            "Provide -e search_query \"...\" to verify the native backend's Spotify response",
             !query.isNullOrEmpty(),
         )
 
@@ -348,18 +349,15 @@ class MusicSearchIntegrationTest {
         val resp = searchClient.searchTracks(query!!, MusicProvider.SPOTIFY, limit = 5)
             .get(25L, TimeUnit.SECONDS)
         val wallMs = (System.nanoTime() - tStart) / 1_000_000L
-        assertTrue("Spotify search failed: ${resp.error}", resp.isSuccess)
-        assertTrue("Expected non-empty Spotify results for '$query'", resp.results.isNotEmpty())
-        for (item in resp.results) {
-            assertEquals(MusicProvider.SPOTIFY, item.provider)
-            assertEquals(TrackPlayability.METADATA_ONLY, item.playability)
-            assertFalse("Spotify results must not claim direct playability on Android", item.isPlayable)
-            assertNull(item.toQueueEntry())
-        }
+        assertFalse("Spotify search must fail on the native backend", resp.isSuccess)
+        assertEquals(MusicSearchErrorType.UNSUPPORTED_PROVIDER, resp.error?.errorType)
+        assertEquals("UnsupportedProviderError", resp.error?.providerErrorName)
+        assertTrue("Unsupported provider must not return results", resp.results.isEmpty())
+        assertEquals("Unsupported provider must report zero results", 0, resp.resultCount)
         Log.i(
             BENCH_TAG,
-            "spotify wallMs=${wallMs}ms pyMs=${resp.elapsedMs} normMs=${resp.normalizationMs} " +
-                "count=${resp.resultCount} first=${resp.results.first()} vmHwmKb=${peakRssKb()}",
+            "spotify wallMs=${wallMs}ms backendMs=${resp.elapsedMs} " +
+                "errorType=${resp.error?.errorType} vmHwmKb=${peakRssKb()}",
         )
     }
 

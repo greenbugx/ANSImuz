@@ -54,60 +54,6 @@ Source: https://www.python.org/downloads/windows/
 
 Licensed under the [Python Software Foundation License Version 2](https://docs.python.org/3/license.html).
 
-## QuickJS
-
-Copyright (c) 2017-2021 Fabrice Bellard and Charlie Gordon
-
-Source: https://bellard.org/quickjs/
-
-Upstream repository: https://github.com/bellard/quickjs
-
-Embedded in the `quickjs` Python package (v1.19.4) and compiled as a native Android extension.
-
-Licensed under the [MIT License](https://github.com/bellard/quickjs/blob/master/LICENSE).
-
-## quickjs (Python Bindings)
-
-Author: Petter Strandmark
-
-Maintainer: Quentin Wenger
-
-Source: https://github.com/PetterS/quickjs
-
-Package: `quickjs` v1.19.4
-
-Thin Python bindings for the original QuickJS JavaScript engine.
-
-Licensed under the MIT License.
-
-The upstream repository's LICENSE file should be retained with its original copyright notice.
-
-## Chaquopy
-
-Copyright (c) 2017-2025 Chaquo Ltd and contributors
-
-Source: https://github.com/chaquo/chaquopy
-
-Website: https://chaquo.com/chaquopy/
-
-Version: 17.2.0
-
-Python SDK for Android providing the embedded Python runtime, Java/Python interoperability and Android integration.
-
-Licensed under the [MIT License](https://github.com/chaquo/chaquopy/blob/master/LICENSE.txt).
-
-## CPython (Embedded Runtime)
-
-Copyright (c) 2001 Python Software Foundation
-
-Source: https://github.com/python/cpython
-
-Android runtime: CPython 3.14.8, distributed through Chaquopy 17.2.0.
-
-Windows runtime: CPython Windows Embedded Distribution.
-
-Licensed under the [Python Software Foundation License Version 2](https://docs.python.org/3/license.html).
-
 ## JetBrains Annotations
 
 Copyright (c) 2000-2016 JetBrains s.r.o.
@@ -121,8 +67,6 @@ Licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-
 ## SQLite
 
 Source: https://www.sqlite.org/
-
-Included through the Chaquopy Android Python runtime.
 
 The SQLite core library is dedicated to the public domain.
 
@@ -163,3 +107,73 @@ Source: https://github.com/libffi/libffi
 Foreign Function Interface library used by Python's ctypes implementation.
 
 Licensed under the MIT License.
+
+## Android App Dependencies
+
+The Android app is a Kotlin-native implementation and ships the following third-party software. Versions are pinned in `[libs.versions.toml](./android/gradle/libs.versions.toml)`.
+
+### AndroidX / Jetpack
+
+Source: https://developer.android.com/jetpack
+
+Includes Jetpack Compose, Material 3, Activity Compose, Media3 (`1.11.1`), Room (`2.8.5`), Test Ext JUnit, and Test Runner.
+
+Licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+### Kotlin and kotlinx.coroutines
+
+Source: https://github.com/JetBrains/kotlin and https://github.com/Kotlin/kotlinx.coroutines
+
+Kotlin standard library, Compose compiler plugin, KSP-generated code, and `kotlinx-coroutines-android` (`1.11.0`).
+
+Licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+### Ktor and OkHttp
+
+Source: https://github.com/ktorio/ktor and https://square.github.io/okhttp/
+
+Ktor client (`3.6.2`, core/OkHttp/content-negotiation/kotlinx-json) and the OkHttp HTTP engine transitively shipped with it.
+
+Licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+### Coil
+
+Source: https://github.com/coil-kt/coil
+
+Version: `2.7.0` (`coil-compose`, used for artwork loading and caching).
+
+Licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+### org.json
+
+Source: https://github.com/stleary/JSON-java
+
+Version: `20160810` (unit-test JSON parsing dependency).
+
+Licensed under the JSON License.
+
+### InnerTubeX
+
+Source: https://github.com/MetrolistGroup/innertubex
+
+Pinned version: `c49be6d7f7e00763bbe2879e0e16c0ef01ab3b2e` (post-`v0.14.0` commit containing the visionOS connection/visitor recovery and refused-response HTTP status fixes; commit `c49be6d7f7e00763bbe2879e0e16c0ef01ab3b2e`).
+
+Used for YouTube Music catalog page APIs and audio stream extraction.
+
+Licensed under the GNU General Public License version 3 (GPL-3.0).
+
+### quackjs
+
+Source: https://github.com/MetrolistGroup/quackjs
+
+Version: `0.1.4` (hosted JavaScript runtime transitively bundled by InnerTubeX).
+
+Licensed under the GNU General Public License version 3 (GPL-3.0).
+
+### Monochrome
+
+Source: https://github.com/monochrome-music/monochrome
+
+Monochrome's discovery service (`conductor.monochrome.st`) powers the Android Home feed recommendations. Monochrome was also used as read-only workflow research for recommendation seeding and provider metadata normalization.
+
+Licensed under the Apache License 2.0.

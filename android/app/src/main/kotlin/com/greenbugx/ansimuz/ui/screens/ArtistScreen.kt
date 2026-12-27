@@ -1,8 +1,18 @@
 package com.greenbugx.ansimuz.ui.screens
 
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,8 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,17 +45,29 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.greenbugx.ansimuz.library.CustomPlaylist
 import com.greenbugx.ansimuz.music.ArtistReleaseSection
 import com.greenbugx.ansimuz.music.MusicAlbumSummary
 import com.greenbugx.ansimuz.music.MusicCatalogTrack
+import com.greenbugx.ansimuz.music.SongAboutDetails
+import com.greenbugx.ansimuz.ui.components.AboutSongDialog
+import com.greenbugx.ansimuz.ui.components.AddToPlaylistDialog
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
+import com.greenbugx.ansimuz.ui.components.CatalogHeroBackButton
+import com.greenbugx.ansimuz.ui.components.CatalogHeroCover
 import com.greenbugx.ansimuz.ui.components.ErrorStateView
 import com.greenbugx.ansimuz.ui.components.LoadingStateView
+import com.greenbugx.ansimuz.ui.components.SongOptionsMenu
 import com.greenbugx.ansimuz.ui.components.StatusPill
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
 import com.greenbugx.ansimuz.ui.state.ArtistUiState
+import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
+import com.greenbugx.ansimuz.ui.theme.LocalAnsimuzTypography
+import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
+
+private enum class ArtistBodyPhase { LOADING, ERROR, CONTENT }
 
 @Composable
 fun ArtistScreen(
@@ -54,70 +76,112 @@ fun ArtistScreen(
     onRetry: () -> Unit,
     onPlayTrack: (MusicCatalogTrack) -> Unit,
     onQueueTrack: (MusicCatalogTrack) -> Unit,
+    onPlayNextTrack: (MusicCatalogTrack) -> Unit = {},
+    isTrackLiked: (MusicCatalogTrack) -> Boolean = { false },
+    onToggleTrackLike: (MusicCatalogTrack) -> Unit = {},
+    customPlaylists: List<CustomPlaylist> = emptyList(),
+    onAddTrackToCustomPlaylist: (CustomPlaylist, MusicCatalogTrack) -> Unit = { _, _ -> },
+    onCreateCustomPlaylistWithTrack: (String, Uri?, Int, MusicCatalogTrack) -> Unit = { _, _, _, _ -> },
     onOpenAlbum: (String) -> Unit,
     onLoadAllReleases: (ArtistReleaseSection) -> Unit,
+    onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
     bottomPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
     var expandBio by remember(state.artistId) { mutableStateOf(false) }
+    val reducedMotion = rememberReducedMotion()
+    val phase = when {
+        state.isLoading && state.artist == null -> ArtistBodyPhase.LOADING
+        state.errorMessage != null && state.artist == null -> ArtistBodyPhase.ERROR
+        else -> ArtistBodyPhase.CONTENT
+    }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(AnsimuzIcons.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
+        AnimatedContent(
+            targetState = phase,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(AnsimuzMotion.standardTween(220)) togetherWith
+                        fadeOut(AnsimuzMotion.exitTween(150))
+                }
+            },
+            label = "artist_phase",
+        ) { targetPhase ->
+        when (targetPhase) {
+            ArtistBodyPhase.LOADING -> Box(modifier = Modifier.fillMaxSize()) {
+                LoadingStateView("Loading artist…", modifier = Modifier.fillMaxSize())
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(AnsimuzIcons.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
+                    }
+                    Text(
+                        text = state.artist?.name ?: "Artist",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Text(
-                text = state.artist?.name ?: "Artist",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        when {
-            state.isLoading && state.artist == null -> LoadingStateView("Loading artist…")
-            state.errorMessage != null && state.artist == null -> ErrorStateView(state.errorMessage, onRetry = onRetry)
-            state.artist != null -> {
-                val artist = state.artist
+            ArtistBodyPhase.ERROR -> Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(AnsimuzIcons.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
+                    }
+                    Text(
+                        text = state.artist?.name ?: "Artist",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                ErrorStateView(state.errorMessage ?: "Failed to load artist.", onRetry = onRetry)
+            }
+            ArtistBodyPhase.CONTENT -> {
+                val artist = state.artist ?: return@AnimatedContent
                 val albums = state.allAlbums ?: artist.albums
                 val singles = state.allSingles ?: artist.singles
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 18.dp,
-                        end = 18.dp,
-                        top = 6.dp,
-                        bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AnsimuzArtwork(
-                                url = artist.artworkUrl,
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item(key = "artist_cover", contentType = "artist_cover") {
+                            CatalogHeroCover(
+                                artworkUrl = artist.artworkUrl,
                                 contentDescription = artist.name,
-                                sizeTier = ArtworkSizeTier.LARGE,
-                                shape = RoundedCornerShape(24.dp),
                                 placeholderIcon = AnsimuzIcons.Person,
-                                placeholderIconSize = 40.dp,
-                                modifier = Modifier.size(96.dp),
                             )
-                            Spacer(Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                        }
+                        item(key = "artist_header", contentType = "artist_header") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp),
+                            ) {
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = artist.name,
                                     style = MaterialTheme.typography.headlineMedium,
@@ -140,73 +204,106 @@ fun ArtistScreen(
                                 }
                             }
                         }
-                    }
 
-                    if (!artist.description.isNullOrBlank()) {
-                        item {
-                            Text(
-                                text = artist.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = if (expandBio) Int.MAX_VALUE else 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable { expandBio = !expandBio },
-                            )
+                        if (!artist.description.isNullOrBlank()) {
+                            item(key = "artist_bio", contentType = "artist_bio") {
+                                Text(
+                                    text = artist.description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (expandBio) Int.MAX_VALUE else 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .padding(horizontal = 18.dp)
+                                        .then(
+                                            if (reducedMotion) {
+                                                Modifier
+                                            } else {
+                                                Modifier.animateContentSize(AnsimuzMotion.sizeChangeSpring())
+                                            },
+                                        )
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { expandBio = !expandBio },
+                                )
+                            }
                         }
-                    }
 
-                    if (artist.topTracks.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "top tracks",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
+                        if (artist.topTracks.isNotEmpty()) {
+                            item(key = "artist_top_tracks_header", contentType = "artist_section_header") {
+                                Text(
+                                    text = "top tracks",
+                                    style = LocalAnsimuzTypography.current.sectionHeader,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp),
+                                )
+                            }
+                            items(
+                                items = artist.topTracks,
+                                key = { "top:${it.position}:${it.providerId ?: it.title}" },
+                                contentType = { "artist_track" },
+                            ) { track ->
+                                CatalogTrackRow(
+                                    track = track,
+                                    showTrackNumber = false,
+                                    liked = isTrackLiked(track),
+                                    customPlaylists = customPlaylists,
+                                    onToggleLike = { onToggleTrackLike(track) },
+                                    onPlay = { onPlayTrack(track) },
+                                    onQueue = { onQueueTrack(track) },
+                                    onPlayNext = { onPlayNextTrack(track) },
+                                    onAddToCustomPlaylist = { playlist -> onAddTrackToCustomPlaylist(playlist, track) },
+                                    onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
+                                        onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
+                                    },
+                                    onLoadSongAbout = onLoadSongAbout,
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                )
+                            }
                         }
-                        items(
-                            items = artist.topTracks,
-                            key = { "top:${it.position}:${it.providerId ?: it.title}" },
-                            contentType = { "artist_track" },
-                        ) { track ->
-                            CatalogTrackRow(
-                                track = track,
-                                showTrackNumber = false,
-                                onPlay = { onPlayTrack(track) },
-                                onQueue = { onQueueTrack(track) },
-                            )
-                        }
-                    }
 
-                    if (albums.isNotEmpty()) {
-                        item {
-                            ReleaseSectionHeader(
-                                title = "albums",
-                                showLoadAll = state.allAlbums == null && !artist.albumsParams.isNullOrBlank(),
-                                isLoading = state.isLoadingReleases,
-                                onLoadAll = { onLoadAllReleases(ArtistReleaseSection.ALBUMS) },
-                            )
+                        if (albums.isNotEmpty()) {
+                            item(key = "artist_albums_header", contentType = "artist_section_header") {
+                                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                                    ReleaseSectionHeader(
+                                        title = "albums",
+                                        showLoadAll = state.allAlbums == null && !artist.albumsParams.isNullOrBlank(),
+                                        isLoading = state.isLoadingReleases,
+                                        onLoadAll = { onLoadAllReleases(ArtistReleaseSection.ALBUMS) },
+                                    )
+                                }
+                            }
+                            item(key = "artist_albums_row", contentType = "artist_releases_row") {
+                                ReleaseHorizontalRow(items = albums, onOpenAlbum = onOpenAlbum)
+                            }
                         }
-                        item {
-                            ReleaseHorizontalRow(items = albums, onOpenAlbum = onOpenAlbum)
-                        }
-                    }
 
-                    if (singles.isNotEmpty()) {
-                        item {
-                            ReleaseSectionHeader(
-                                title = "singles",
-                                showLoadAll = state.allSingles == null && !artist.singlesParams.isNullOrBlank(),
-                                isLoading = state.isLoadingReleases,
-                                onLoadAll = { onLoadAllReleases(ArtistReleaseSection.SINGLES) },
-                            )
-                        }
-                        item {
-                            ReleaseHorizontalRow(items = singles, onOpenAlbum = onOpenAlbum)
+                        if (singles.isNotEmpty()) {
+                            item(key = "artist_singles_header", contentType = "artist_section_header") {
+                                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                                    ReleaseSectionHeader(
+                                        title = "singles",
+                                        showLoadAll = state.allSingles == null && !artist.singlesParams.isNullOrBlank(),
+                                        isLoading = state.isLoadingReleases,
+                                        onLoadAll = { onLoadAllReleases(ArtistReleaseSection.SINGLES) },
+                                    )
+                                }
+                            }
+                            item(key = "artist_singles_row", contentType = "artist_releases_row") {
+                                ReleaseHorizontalRow(items = singles, onOpenAlbum = onOpenAlbum)
+                            }
                         }
                     }
+                    CatalogHeroBackButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                    )
                 }
             }
+        }
         }
     }
 }
@@ -227,12 +324,14 @@ private fun ReleaseSectionHeader(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
+            style = LocalAnsimuzTypography.current.sectionHeader,
             color = MaterialTheme.colorScheme.onBackground,
         )
         if (showLoadAll) {
             if (isLoading) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                TextButton(onClick = {}, enabled = false) {
+                    Text("Loading…")
+                }
             } else {
                 TextButton(onClick = onLoadAll) {
                     Text("Show all")
@@ -247,16 +346,23 @@ private fun ReleaseHorizontalRow(
     items: List<MusicAlbumSummary>,
     onOpenAlbum: (String) -> Unit,
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        itemsIndexed(
             items = items,
-            key = { it.albumId ?: it.title },
-            contentType = { "release_card" },
-        ) { album ->
+            key = { idx, it -> "${it.albumId ?: it.title}:$idx" },
+            contentType = { _, _ -> "release_card" },
+        ) { _, album ->
             Column(
                 modifier = Modifier
                     .width(136.dp)
-                    .clickable(enabled = !album.albumId.isNullOrBlank()) {
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = !album.albumId.isNullOrBlank(),
+                    ) {
                         album.albumId?.let(onOpenAlbum)
                     },
             ) {
@@ -297,18 +403,49 @@ private fun ReleaseHorizontalRow(
 internal fun CatalogTrackRow(
     track: MusicCatalogTrack,
     showTrackNumber: Boolean,
+    liked: Boolean,
+    onToggleLike: () -> Unit,
     onPlay: () -> Unit,
     onQueue: () -> Unit,
+    onPlayNext: () -> Unit,
+    modifier: Modifier = Modifier,
+    customPlaylists: List<CustomPlaylist> = emptyList(),
+    onAddToCustomPlaylist: (CustomPlaylist) -> Unit = {},
+    onCreateCustomPlaylist: (String, Uri?, Int) -> Unit = { _, _, _ -> },
+    onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
 ) {
     val playable = track.isPlayable
+    var menuOpen by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
+    var showAddToPlaylist by remember { mutableStateOf(false) }
+    if (showAbout) {
+        AboutSongDialog(
+            title = track.title,
+            subtitle = track.artistDisplay.takeIf { it.isNotBlank() },
+            artworkUrl = track.artworkUrl,
+            videoId = track.providerId,
+            initialAlbum = track.album,
+            initialPlays = track.playCount,
+            onLoadSongAbout = onLoadSongAbout,
+            onDismiss = { showAbout = false },
+        )
+    }
+    if (showAddToPlaylist) {
+        AddToPlaylistDialog(
+            songTitle = track.title,
+            customPlaylists = customPlaylists,
+            onSelectPlaylist = onAddToCustomPlaylist,
+            onCreatePlaylist = onCreateCustomPlaylist,
+            onDismiss = { showAddToPlaylist = false },
+        )
+    }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surface)
+            .clip(RoundedCornerShape(12.dp))
             .alpha(if (playable) 1f else 0.58f)
             .clickable(enabled = playable, onClick = onPlay)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showTrackNumber) {
@@ -316,23 +453,23 @@ internal fun CatalogTrackRow(
                 text = (track.trackNumber ?: (track.position + 1)).toString(),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(26.dp),
+                modifier = Modifier.width(22.dp),
             )
-        } else {
-            AnsimuzArtwork(
-                url = track.artworkUrl,
-                contentDescription = track.title,
-                sizeTier = ArtworkSizeTier.SMALL,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.size(44.dp),
-            )
-            Spacer(Modifier.width(12.dp))
         }
+        // Album rows keep their track number and still show artwork.
+        AnsimuzArtwork(
+            url = track.artworkUrl,
+            contentDescription = track.title,
+            sizeTier = ArtworkSizeTier.SMALL,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.size(44.dp),
+        )
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -356,12 +493,24 @@ internal fun CatalogTrackRow(
             }
         }
         if (playable) {
-            IconButton(onClick = onQueue, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = AnsimuzIcons.Add,
-                    contentDescription = "Add ${track.title} to queue",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+            Box {
+                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = AnsimuzIcons.MoreVert,
+                        contentDescription = "Options for ${track.title}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                SongOptionsMenu(
+                    expanded = menuOpen,
+                    liked = liked,
+                    onToggleLike = onToggleLike,
+                    onAddToQueue = onQueue,
+                    onPlayNext = onPlayNext,
+                    onAddToPlaylist = { showAddToPlaylist = true },
+                    onAbout = { showAbout = true },
+                    onDismissRequest = { menuOpen = false },
                 )
             }
         }

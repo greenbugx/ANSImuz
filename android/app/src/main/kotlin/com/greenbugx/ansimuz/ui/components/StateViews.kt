@@ -1,28 +1,80 @@
 package com.greenbugx.ansimuz.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.animateLottieCompositionAsState
+import com.airbnb.lottie.compose.rememberLottieComposition
+import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
+
+/**
+ * Centered ANSImuz branded Lottie loader badge used across Home warmup and
+ * full-screen loading states on catalog/search screens.
+ */
+@Composable
+fun BrandedLottieLoader(
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = rememberReducedMotion()
+    val loaderComposition by rememberLottieComposition(
+        LottieCompositionSpec.Asset("animations/loader.json"),
+    )
+    val loopProgress by animateLottieCompositionAsState(
+        composition = loaderComposition,
+        isPlaying = !reducedMotion,
+        iterations = LottieConstants.IterateForever,
+        speed = 1f,
+    )
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            modifier = Modifier.size(80.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                LottieAnimation(
+                    composition = loaderComposition,
+                    progress = { loopProgress },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(64.dp),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun LoadingStateView(
@@ -31,21 +83,18 @@ fun LoadingStateView(
 ) {
     Column(
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        CircularProgressIndicator(
-            strokeWidth = 2.5.dp,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.size(28.dp),
-        )
-        Spacer(Modifier.height(12.dp))
+        BrandedLottieLoader()
+        Spacer(Modifier.height(14.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
     }
 }

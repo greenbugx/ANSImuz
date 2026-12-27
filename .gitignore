@@ -25,13 +25,24 @@ __pycache__/
 .vscode/
 .DS_Store
 Thumbs.db
+Desktop.ini
 *.log
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
 /backend/artwork/cache/
 /artwork/cache/
 *.local.toml
 *.local.json
 *.obj
 .ansimuz-settings.toml
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
 # Nix
 result

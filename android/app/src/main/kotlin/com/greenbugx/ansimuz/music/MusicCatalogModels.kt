@@ -88,6 +88,7 @@ data class MusicCatalogTrack(
     val sourceUrl: String? = null,
     val position: Int = 0,
     val trackNumber: Int? = null,
+    val playCount: String? = null,
     val playability: TrackPlayability,
     val unavailableReason: String? = null,
 ) {
@@ -238,4 +239,18 @@ data class SkippedCatalogTrack(
 data class CatalogQueueResult(
     val addedCount: Int,
     val skippedTracks: List<SkippedCatalogTrack> = emptyList(),
+)
+
+/**
+ * On-demand metadata displayed in the Song "About" card.
+ */
+@Immutable
+data class SongAboutDetails(
+    val album: String? = null,
+    val releaseDate: String? = null,
+    val plays: String? = null,
+    val likes: String? = null,
+    val performedBy: String? = null,
+    val writtenBy: String? = null,
+    val producedBy: String? = null,
 )

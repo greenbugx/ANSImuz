@@ -16,6 +16,17 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.greenbugx.ansimuz.history.SearchHistoryEntry
+import com.greenbugx.ansimuz.history.SearchMediaType
+import com.greenbugx.ansimuz.lyrics.LyricLine
+import com.greenbugx.ansimuz.lyrics.LyricsProviderId
+import com.greenbugx.ansimuz.lyrics.LyricsRepository
+import com.greenbugx.ansimuz.lyrics.LyricsResult
+import com.greenbugx.ansimuz.lyrics.LyricsSettingsStore
+import com.greenbugx.ansimuz.lyrics.LyricsTextNormalizer
+import com.greenbugx.ansimuz.lyrics.LyricsTrack
+import com.greenbugx.ansimuz.lyrics.LyricsUiState
+import com.greenbugx.ansimuz.lyrics.SyncType
 import com.greenbugx.ansimuz.music.CatalogArtistRef
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicAlbumSummary
@@ -47,6 +58,8 @@ import com.greenbugx.ansimuz.ui.state.HomeUiState
 import com.greenbugx.ansimuz.ui.state.PlaylistUiState
 import com.greenbugx.ansimuz.ui.state.SearchUiState
 import com.greenbugx.ansimuz.ui.theme.AnsimuzTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,7 +98,7 @@ class AnsimuzUiTest {
     )
 
     @Test
-    fun homeScreenRendersTracksAndDispatchesPlayAndQueue() {
+    fun homeScreenRendersTracksAndDispatchesPlay() {
         var playedId: String? = null
         var queuedId: String? = null
         var selectedMood: HomeMood? = null
@@ -106,8 +119,12 @@ class AnsimuzUiTest {
         }
         composeRule.onNodeWithText("Home Track").assertIsDisplayed().performClick()
         assertEquals("h1", playedId)
-        composeRule.onNodeWithContentDescription("Add Home Track to queue").performClick()
-        assertEquals("h1", queuedId)
+        // Top picks deliberately carry no action button.
+        assertTrue(
+            composeRule.onAllNodesWithContentDescription("More options for Home Track")
+                .fetchSemanticsNodes().isEmpty(),
+        )
+        assertEquals(null, queuedId)
         composeRule.onNodeWithText("Romance").assertIsDisplayed().performClick()
         assertEquals(HomeMood.ROMANCE, selectedMood)
         composeRule.onNodeWithText("Sad").assertIsDisplayed().performClick()
@@ -141,18 +158,109 @@ class AnsimuzUiTest {
         }
         composeRule.onNodeWithText("Playable Hit").assertIsDisplayed().performClick()
         assertEquals("Playable Hit", playedTitle)
-        composeRule.onNodeWithContentDescription("Add Playable Hit to queue").performClick()
-        assertEquals("Playable Hit", queuedTitle)
+        // The row action is an inert "More options" button; it must not queue.
+        composeRule.onNodeWithContentDescription("Options for Playable Hit")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(null, queuedTitle)
 
         // Spotify metadata-only row must display badge, have no queue button, and not trigger play.
         composeRule.onNodeWithText("Metadata only").assertIsDisplayed()
         assertTrue(
-            composeRule.onAllNodesWithContentDescription("Add Spotify Track to queue").fetchSemanticsNodes().isEmpty(),
+            composeRule.onAllNodesWithContentDescription("Options for Spotify Track").fetchSemanticsNodes().isEmpty(),
         )
         playedTitle = null
         composeRule.onNodeWithText("Spotify Track").performClick()
         assertEquals(null, playedTitle)
         assertFalse(retried)
+    }
+
+    @Test
+    fun searchScreenShowsHistoryWhenEmptyQueryIsolatesDeleteClicksAndHidesDuringSearch() {
+        val h1 = SearchHistoryEntry(
+            historyKey = "song:ytmusic:v1",
+            mediaType = SearchMediaType.SONG,
+            provider = MusicProvider.YOUTUBE_MUSIC,
+            providerId = "v1",
+            title = "Circles",
+            artists = listOf("Post Malone"),
+            sourceUrl = "https://www.youtube.com/watch?v=v1",
+            selectedAtEpochMs = 2_000L,
+        )
+        val h2 = SearchHistoryEntry(
+            historyKey = "song:ytmusic:v2",
+            mediaType = SearchMediaType.SONG,
+            provider = MusicProvider.YOUTUBE_MUSIC,
+            providerId = "v2",
+            title = "No Art Song",
+            artists = emptyList(),
+            artworkUrl = null,
+            sourceUrl = "https://www.youtube.com/watch?v=v2",
+            selectedAtEpochMs = 1_000L,
+        )
+        var screenState by mutableStateOf(SearchUiState(query = "", history = listOf(h1, h2)))
+        var playedHistoryKey: String? = null
+        var removedHistoryKey: String? = null
+
+        composeRule.setContent {
+            AnsimuzTheme {
+                SearchScreen(
+                    state = screenState,
+                    onQueryChange = { screenState = screenState.copy(query = it) },
+                    onSubmit = {},
+                    onProviderChange = {},
+                    onPlayResult = {},
+                    onQueueResult = {},
+                    onPlayHistoryItem = { playedHistoryKey = it.historyKey },
+                    onRemoveHistoryItem = {
+                        removedHistoryKey = it.historyKey
+                        screenState = screenState.copy(
+                            history = screenState.history.filterNot { item -> item.historyKey == it.historyKey },
+                        )
+                    },
+                    bottomPadding = PaddingValues(0.dp),
+                )
+            }
+        }
+
+        // Empty query with history shows "Search history" + entries.
+        composeRule.onNodeWithText("Search history").assertIsDisplayed()
+        composeRule.onNodeWithText("Circles").assertIsDisplayed()
+        composeRule.onNodeWithText("Post Malone").assertIsDisplayed()
+        composeRule.onNodeWithText("No Art Song").assertIsDisplayed()
+
+        // Tapping delete ("×") removes only that entry and must NEVER trigger playback.
+        composeRule.onNodeWithContentDescription("Remove Circles from search history")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals("song:ytmusic:v1", removedHistoryKey)
+        assertEquals(null, playedHistoryKey)
+        composeRule.onNodeWithText("Circles").assertDoesNotExist()
+        composeRule.onNodeWithText("No Art Song").assertIsDisplayed()
+
+        // Tapping the remaining history row initiates playback via onPlayHistoryItem without removing it.
+        removedHistoryKey = null
+        composeRule.onNodeWithText("No Art Song").performClick()
+        assertEquals("song:ytmusic:v2", playedHistoryKey)
+        assertEquals(null, removedHistoryKey)
+
+        // When active search results appear, Search history hides cleanly.
+        composeRule.runOnIdle {
+            screenState = screenState.copy(
+                query = "sun",
+                hasSearched = true,
+                results = listOf(playableResult("s1", "Sunflower")),
+            )
+        }
+        composeRule.onNodeWithText("Sunflower").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Search history").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+
+        // Clearing search while history is empty renders default empty state with zero delete buttons.
+        composeRule.runOnIdle {
+            screenState = SearchUiState(query = "", hasSearched = false, history = emptyList())
+        }
+        composeRule.onNodeWithText("Find music").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Search history").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
     }
 
     @Test
@@ -305,7 +413,7 @@ class AnsimuzUiTest {
         composeRule.onNodeWithTag("bottom_navbar").assertIsDisplayed()
         composeRule.onNodeWithText("Home").assertIsDisplayed()
         composeRule.onNodeWithText("Search").assertIsDisplayed()
-        composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Library").assertIsDisplayed()
     }
 
     @Test
@@ -319,6 +427,39 @@ class AnsimuzUiTest {
         var cleared = false
 
         var showQueue by mutableStateOf(false)
+        val fakeLyricsRepo = object : LyricsRepository {
+            private val _state = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
+            override val state: StateFlow<LyricsUiState> = _state
+            override val settings: LyricsSettingsStore
+                get() = error("Unused in UI test")
+
+            override fun loadLyrics(track: LyricsTrack, forceRefresh: Boolean) {
+                val key = LyricsTextNormalizer.buildCanonicalTrackKey(track)
+                _state.value = LyricsUiState.Found(
+                    trackKey = key,
+                    lyrics = LyricsResult(
+                        source = "LRCLIB",
+                        providerId = LyricsProviderId.LRCLIB,
+                        attribution = "Lyrics provided by LRCLIB",
+                        syncType = SyncType.LINE,
+                        lines = listOf(
+                            LyricLine(text = "Sample synced lyric line", startMs = 20_000L, endMs = 45_000L),
+                        ),
+                        title = track.title,
+                        artist = track.primaryArtist(),
+                    ),
+                )
+            }
+
+            override suspend fun getLyrics(track: LyricsTrack, forceRefresh: Boolean): LyricsResult? = null
+            override fun clearState() {
+                _state.value = LyricsUiState.Idle
+            }
+
+            override suspend fun clearCache() {}
+            override fun close() {}
+        }
+
         composeRule.setContent {
             AnsimuzTheme {
                 if (!showQueue) {
@@ -335,6 +476,7 @@ class AnsimuzUiTest {
                         onCycleRepeat = { repeatCycled = true },
                         onOpenQueue = {},
                         onRetryCurrent = {},
+                        lyricsRepository = fakeLyricsRepo,
                     )
                 } else {
                     QueueScreen(
@@ -358,7 +500,7 @@ class AnsimuzUiTest {
             1,
             (0 until songOneNodes.fetchSemanticsNodes().size).count { songOneNodes[it].isDisplayed() },
         )
-        composeRule.onNodeWithContentDescription("Like track (coming soon)").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Like track").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Shuffle off").performClick()
         assertTrue(shuffleToggled)
         composeRule.onNodeWithContentDescription("Repeat mode: OFF").performClick()
@@ -376,7 +518,8 @@ class AnsimuzUiTest {
         // Expand inline pull-up Lyrics panel while keeping Controls visible with ANSImuz logo.
         composeRule.onNodeWithText("Lyrics").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Lyrics coming soon").assertIsDisplayed()
+        composeRule.onNodeWithText("Sample synced lyric line").assertIsDisplayed()
+        composeRule.onNodeWithText("Lyrics provided by LRCLIB").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("ANSImuz").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Shuffle off").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Collapse expanded panel").performClick()
@@ -384,7 +527,10 @@ class AnsimuzUiTest {
 
         composeRule.runOnIdle { showQueue = true }
         composeRule.onNodeWithText("Song Two").assertIsDisplayed()
-        composeRule.onAllNodesWithContentDescription("Remove from queue")[1].performClick()
+        assertTrue(
+            composeRule.onAllNodesWithText("Song One").fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onAllNodesWithContentDescription("Remove from queue")[0].performClick()
         assertEquals("q2", removedId)
         composeRule.onNodeWithText("Clear").performClick()
         assertTrue(cleared)

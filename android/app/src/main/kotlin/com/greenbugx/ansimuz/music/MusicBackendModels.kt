@@ -3,7 +3,7 @@ package com.greenbugx.ansimuz.music
 import androidx.compose.runtime.Immutable
 
 /**
- * Structured error categories reported by the ANSImuz Python music backend.
+ * Structured error categories reported by the native ANSImuz music backend.
  */
 enum class MusicBackendErrorType {
     BACKEND_NOT_INITIALIZED,
@@ -22,18 +22,18 @@ enum class MusicBackendErrorType {
 }
 
 /**
- * Exception representing a structured failure from the embedded ANSImuz Python
- * music backend or its bridge envelope validation.
+ * Exception representing a structured failure from the native ANSImuz music
+ * backend or its JSON envelope validation.
  */
 class MusicBackendException(
     val errorType: MusicBackendErrorType,
     message: String,
-    val pythonErrorName: String? = null,
+    val providerErrorName: String? = null,
     cause: Throwable? = null,
 ) : RuntimeException("[$errorType] $message", cause)
 
 /**
- * Status of the JavaScript challenge runtime used by `yt-dlp-ejs`.
+ * Status of the hosted JavaScript challenge runtime used by the stream stack.
  */
 data class JsRuntimeStatus(
     val mode: String,
@@ -46,7 +46,8 @@ data class JsRuntimeStatus(
 )
 
 /**
- * Status snapshot for the embedded `yt-dlp` music resolver backend.
+ * Status snapshot for the native music backend (field names keep the legacy
+ * envelope shape consumed by existing UI callers).
  */
 data class ResolverStatus(
     val initialized: Boolean,
@@ -83,8 +84,7 @@ data class BackendDebugMetrics(
 )
 
 /**
- * Result of running the offline deterministic `yt-dlp` / `yt-dlp-ejs` solver
- * fixture against the packaged JavaScript runtime.
+ * Result of running the offline deterministic native backend self-test.
  */
 data class SelfTestReport(
     val ytdlpVersion: String,
@@ -99,7 +99,7 @@ data class SelfTestReport(
 )
 
 /**
- * Playable audio stream metadata resolved by the ANSImuz Python backend.
+ * Playable audio stream metadata resolved by the native ANSImuz stream backend.
  *
  * [toString] redacts [url] and [headers] so signed stream URLs, cookies, or
  * authorization headers are not accidentally written to logs.
@@ -117,6 +117,8 @@ data class ResolvedAudioStream(
     val ytdlpVersion: String?,
     val jsRuntime: String?,
     val elapsedMs: Long,
+    val contentLengthBytes: Long? = null,
+    val rangeChunkSizeBytes: Long? = null,
 ) {
     override fun toString(): String =
         "ResolvedAudioStream(videoId=$videoId, title=$title, ext=$ext, acodec=$audioCodec, " +

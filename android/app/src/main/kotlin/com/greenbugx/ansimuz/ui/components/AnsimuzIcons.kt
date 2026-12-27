@@ -484,6 +484,22 @@ object AnsimuzIcons {
         }
     }
 
+    val MoreVert: ImageVector by lazy {
+        filled("MoreVert") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(13.5f, 5f)
+                arcTo(1.5f, 1.5f, 0f, true, false, 10.5f, 5f)
+                arcTo(1.5f, 1.5f, 0f, true, false, 13.5f, 5f)
+                moveTo(13.5f, 12f)
+                arcTo(1.5f, 1.5f, 0f, true, false, 10.5f, 12f)
+                arcTo(1.5f, 1.5f, 0f, true, false, 13.5f, 12f)
+                moveTo(13.5f, 19f)
+                arcTo(1.5f, 1.5f, 0f, true, false, 10.5f, 19f)
+                arcTo(1.5f, 1.5f, 0f, true, false, 13.5f, 19f)
+            }
+        }
+    }
+
     val ExpandDiagonal: ImageVector by lazy {
         stroked("ExpandDiagonal") {
             path(
@@ -522,6 +538,494 @@ object AnsimuzIcons {
                 curveTo(17.8f, 4.5f, 20f, 6.4f, 20f, 9.2f)
                 curveTo(20f, 14.8f, 12f, 20f, 12f, 20f)
                 close()
+            }
+        }
+    }
+
+    val HeartBroken: ImageVector by lazy {
+        stroked("HeartBroken") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 20f)
+                curveTo(12f, 20f, 4f, 14.8f, 4f, 9.2f)
+                curveTo(4f, 6.4f, 6.2f, 4.5f, 8.8f, 4.5f)
+                curveTo(10.3f, 4.5f, 11.4f, 5.3f, 12f, 6.3f)
+                curveTo(12.6f, 5.3f, 13.7f, 4.5f, 15.2f, 4.5f)
+                curveTo(17.8f, 4.5f, 20f, 6.4f, 20f, 9.2f)
+                curveTo(20f, 14.8f, 12f, 20f, 12f, 20f)
+                close()
+                moveTo(12f, 6.4f)
+                lineTo(10.5f, 10.2f)
+                lineTo(13.4f, 12.8f)
+                lineTo(11.3f, 16.4f)
+                lineTo(12f, 19.6f)
+            }
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        stroked("Check", strokeWidth = 2.2f) {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(5f, 12.5f)
+                lineTo(9.5f, 17f)
+                lineTo(19f, 7.5f)
+            }
+        }
+    }
+
+    val Bell: ImageVector by lazy {
+        stroked("Bell") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(18f, 14.5f)
+                verticalLineTo(10f)
+                curveTo(18f, 6.7f, 15.3f, 4f, 12f, 4f)
+                curveTo(8.7f, 4f, 6f, 6.7f, 6f, 10f)
+                verticalLineTo(14.5f)
+                lineTo(4.2f, 17f)
+                horizontalLineTo(19.8f)
+                close()
+                moveTo(10f, 19.5f)
+                curveTo(10.5f, 20.4f, 11.2f, 20.8f, 12f, 20.8f)
+                curveTo(12.8f, 20.8f, 13.5f, 20.4f, 14f, 19.5f)
+            }
+        }
+    }
+
+    val BatteryUnlimited: ImageVector by lazy {
+        stroked("BatteryUnlimited") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(13f, 3f)
+                lineTo(6f, 13f)
+                horizontalLineTo(12f)
+                lineTo(11f, 21f)
+                lineTo(18f, 11f)
+                horizontalLineTo(12f)
+                close()
+            }
+        }
+    }
+
+    val Library: ImageVector by lazy {
+        stroked("Library") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(5f, 5f)
+                verticalLineTo(19f)
+                moveTo(9.5f, 5f)
+                verticalLineTo(19f)
+                moveTo(14f, 5.5f)
+                lineTo(19f, 18.5f)
+            }
+        }
+    }
+
+    val Info: ImageVector by lazy {
+        stroked("Info") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 21f)
+                curveTo(16.97f, 21f, 21f, 16.97f, 21f, 12f)
+                curveTo(21f, 7.03f, 16.97f, 3f, 12f, 3f)
+                curveTo(7.03f, 3f, 3f, 7.03f, 3f, 12f)
+                curveTo(3f, 16.97f, 7.03f, 21f, 12f, 21f)
+                close()
+                moveTo(12f, 16f)
+                verticalLineTo(11.5f)
+                moveTo(12f, 8.2f)
+                verticalLineTo(8.3f)
+            }
+        }
+    }
+
+    val HeartFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "HeartFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 20.5f)
+                curveTo(12f, 20.5f, 3.5f, 15f, 3.5f, 9.1f)
+                curveTo(3.5f, 6.1f, 5.9f, 4f, 8.7f, 4f)
+                curveTo(10.3f, 4f, 11.4f, 4.9f, 12f, 5.9f)
+                curveTo(12.6f, 4.9f, 13.7f, 4f, 15.3f, 4f)
+                curveTo(18.1f, 4f, 20.5f, 6.1f, 20.5f, 9.1f)
+                curveTo(20.5f, 15f, 12f, 20.5f, 12f, 20.5f)
+                close()
+            }
+        }.build()
+    }
+
+    val Download: ImageVector by lazy {
+        stroked("Download") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 4f)
+                verticalLineTo(15f)
+                moveTo(7.5f, 10.8f)
+                lineTo(12f, 15.3f)
+                lineTo(16.5f, 10.8f)
+                moveTo(5f, 19.5f)
+                horizontalLineTo(19f)
+            }
+        }
+    }
+
+    val FolderMusic: ImageVector by lazy {
+        stroked("FolderMusic") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(3.5f, 7f)
+                curveTo(3.5f, 5.9f, 4.4f, 5f, 5.5f, 5f)
+                horizontalLineTo(9.5f)
+                lineTo(11.5f, 7.5f)
+                horizontalLineTo(18.5f)
+                curveTo(19.6f, 7.5f, 20.5f, 8.4f, 20.5f, 9.5f)
+                verticalLineTo(17.5f)
+                curveTo(20.5f, 18.6f, 19.6f, 19.5f, 18.5f, 19.5f)
+                horizontalLineTo(5.5f)
+                curveTo(4.4f, 19.5f, 3.5f, 18.6f, 3.5f, 17.5f)
+                close()
+                moveTo(13.2f, 15.3f)
+                verticalLineTo(10.5f)
+                lineTo(16f, 11.3f)
+                moveTo(13.2f, 15.3f)
+                curveTo(13.2f, 16.2f, 12.4f, 16.8f, 11.5f, 16.8f)
+                curveTo(10.6f, 16.8f, 10f, 16.2f, 10f, 15.3f)
+                curveTo(10f, 14.4f, 10.6f, 13.8f, 11.5f, 13.8f)
+                curveTo(12.4f, 13.8f, 13.2f, 14.4f, 13.2f, 15.3f)
+                close()
+            }
+        }
+    }
+
+    val PlaylistAdd: ImageVector by lazy {
+        stroked("PlaylistAdd") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 7f)
+                horizontalLineTo(15f)
+                moveTo(4f, 12f)
+                horizontalLineTo(15f)
+                moveTo(4f, 17f)
+                horizontalLineTo(11f)
+                moveTo(17f, 13.5f)
+                verticalLineTo(19.5f)
+                moveTo(14f, 16.5f)
+                horizontalLineTo(20f)
+            }
+        }
+    }
+
+    val ImagePicker: ImageVector by lazy {
+        stroked("ImagePicker") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 6f)
+                curveTo(4f, 4.9f, 4.9f, 4f, 6f, 4f)
+                horizontalLineTo(18f)
+                curveTo(19.1f, 4f, 20f, 4.9f, 20f, 6f)
+                verticalLineTo(18f)
+                curveTo(20f, 19.1f, 19.1f, 20f, 18f, 20f)
+                horizontalLineTo(6f)
+                curveTo(4.9f, 20f, 4f, 19.1f, 4f, 18f)
+                close()
+                moveTo(5f, 16.5f)
+                lineTo(9.5f, 12f)
+                lineTo(13f, 15.5f)
+                lineTo(15.5f, 13f)
+                lineTo(19f, 16.5f)
+            }
+        }
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        stroked("ChevronRight") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 6f)
+                lineTo(15f, 12f)
+                lineTo(9f, 18f)
+            }
+        }
+    }
+
+    val Palette: ImageVector by lazy {
+        stroked("Palette") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 3.5f)
+                curveTo(7.3f, 3.5f, 3.5f, 7.1f, 3.5f, 11.7f)
+                curveTo(3.5f, 16.1f, 7f, 19.5f, 11.5f, 19.5f)
+                horizontalLineTo(13.2f)
+                curveTo(14.5f, 19.5f, 15.3f, 18.6f, 15.3f, 17.4f)
+                curveTo(15.3f, 16.8f, 15f, 16.3f, 14.7f, 15.9f)
+                curveTo(14.4f, 15.5f, 14.2f, 15.1f, 14.2f, 14.6f)
+                curveTo(14.2f, 13.7f, 14.9f, 13f, 15.8f, 13f)
+                horizontalLineTo(17.4f)
+                curveTo(19.3f, 13f, 20.5f, 11.7f, 20.5f, 9.8f)
+                curveTo(20.5f, 6.2f, 16.7f, 3.5f, 12f, 3.5f)
+                close()
+                moveTo(7.8f, 11f)
+                horizontalLineTo(7.9f)
+                moveTo(9.8f, 7.8f)
+                horizontalLineTo(9.9f)
+                moveTo(14.2f, 7.8f)
+                horizontalLineTo(14.3f)
+                moveTo(16.6f, 10.2f)
+                horizontalLineTo(16.7f)
+            }
+        }
+    }
+
+    val ThemeSystem: ImageVector by lazy {
+        stroked("ThemeSystem") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 20.5f)
+                curveTo(16.69f, 20.5f, 20.5f, 16.69f, 20.5f, 12f)
+                curveTo(20.5f, 7.31f, 16.69f, 3.5f, 12f, 3.5f)
+                curveTo(7.31f, 3.5f, 3.5f, 7.31f, 3.5f, 12f)
+                curveTo(3.5f, 16.69f, 7.31f, 20.5f, 12f, 20.5f)
+                close()
+                moveTo(12f, 3.5f)
+                verticalLineTo(20.5f)
+                moveTo(12f, 8.5f)
+                lineTo(16f, 12.5f)
+                moveTo(12f, 13f)
+                lineTo(15f, 16f)
+            }
+        }
+    }
+
+    val ThemeLight: ImageVector by lazy {
+        stroked("ThemeLight") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 16f)
+                curveTo(14.21f, 16f, 16f, 14.21f, 16f, 12f)
+                curveTo(16f, 9.79f, 14.21f, 8f, 12f, 8f)
+                curveTo(9.79f, 8f, 8f, 9.79f, 8f, 12f)
+                curveTo(8f, 14.21f, 9.79f, 16f, 12f, 16f)
+                close()
+                moveTo(12f, 3f)
+                verticalLineTo(5f)
+                moveTo(12f, 19f)
+                verticalLineTo(21f)
+                moveTo(3f, 12f)
+                horizontalLineTo(5f)
+                moveTo(19f, 12f)
+                horizontalLineTo(21f)
+                moveTo(5.6f, 5.6f)
+                lineTo(7f, 7f)
+                moveTo(17f, 17f)
+                lineTo(18.4f, 18.4f)
+                moveTo(18.4f, 5.6f)
+                lineTo(17f, 7f)
+                moveTo(7f, 17f)
+                lineTo(5.6f, 18.4f)
+            }
+        }
+    }
+
+    val ThemeDark: ImageVector by lazy {
+        stroked("ThemeDark") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(19.5f, 14.5f)
+                curveTo(18.4f, 15f, 17.2f, 15.2f, 15.9f, 15.2f)
+                curveTo(11.4f, 15.2f, 7.8f, 11.6f, 7.8f, 7.1f)
+                curveTo(7.8f, 5.8f, 8.1f, 4.6f, 8.6f, 3.6f)
+                curveTo(5.4f, 4.7f, 3.2f, 7.8f, 3.2f, 11.4f)
+                curveTo(3.2f, 16.1f, 7f, 19.9f, 11.7f, 19.9f)
+                curveTo(15.3f, 19.9f, 18.4f, 17.7f, 19.5f, 14.5f)
+                close()
+            }
+        }
+    }
+
+    val Terminal: ImageVector by lazy {
+        stroked("Terminal") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 6f)
+                curveTo(4f, 4.9f, 4.9f, 4f, 6f, 4f)
+                horizontalLineTo(18f)
+                curveTo(19.1f, 4f, 20f, 4.9f, 20f, 6f)
+                verticalLineTo(18f)
+                curveTo(20f, 19.1f, 19.1f, 20f, 18f, 20f)
+                horizontalLineTo(6f)
+                curveTo(4.9f, 20f, 4f, 19.1f, 4f, 18f)
+                close()
+                moveTo(8f, 10f)
+                lineTo(10.5f, 12.2f)
+                lineTo(8f, 14.5f)
+                moveTo(12.5f, 14.5f)
+                horizontalLineTo(16f)
+            }
+        }
+    }
+
+    val Database: ImageVector by lazy {
+        stroked("Database") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4.5f, 7f)
+                curveTo(4.5f, 5.1f, 7.9f, 3.8f, 12f, 3.8f)
+                curveTo(16.1f, 3.8f, 19.5f, 5.1f, 19.5f, 7f)
+                curveTo(19.5f, 8.9f, 16.1f, 10.2f, 12f, 10.2f)
+                curveTo(7.9f, 10.2f, 4.5f, 8.9f, 4.5f, 7f)
+                close()
+                moveTo(4.5f, 7f)
+                verticalLineTo(17f)
+                curveTo(4.5f, 18.9f, 7.9f, 20.2f, 12f, 20.2f)
+                curveTo(16.1f, 20.2f, 19.5f, 18.9f, 19.5f, 17f)
+                verticalLineTo(7f)
+                moveTo(4.5f, 12f)
+                curveTo(4.5f, 13.9f, 7.9f, 15.2f, 12f, 15.2f)
+                curveTo(16.1f, 15.2f, 19.5f, 13.9f, 19.5f, 12f)
+            }
+        }
+    }
+
+    val Bolt: ImageVector by lazy {
+        stroked("Bolt") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(13f, 3f)
+                lineTo(6f, 13.5f)
+                horizontalLineTo(11.5f)
+                lineTo(10.5f, 21f)
+                lineTo(18f, 10.5f)
+                horizontalLineTo(12.5f)
+                close()
+            }
+        }
+    }
+
+    val Globe: ImageVector by lazy {
+        stroked("Globe") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 20.5f)
+                curveTo(16.69f, 20.5f, 20.5f, 16.69f, 20.5f, 12f)
+                curveTo(20.5f, 7.31f, 16.69f, 3.5f, 12f, 3.5f)
+                curveTo(7.31f, 3.5f, 3.5f, 7.31f, 3.5f, 12f)
+                curveTo(3.5f, 16.69f, 7.31f, 20.5f, 12f, 20.5f)
+                close()
+                moveTo(3.8f, 12f)
+                horizontalLineTo(20.2f)
+                moveTo(12f, 3.5f)
+                curveTo(14.5f, 6.1f, 15.8f, 9f, 15.8f, 12f)
+                curveTo(15.8f, 15f, 14.5f, 17.9f, 12f, 20.5f)
+                curveTo(9.5f, 17.9f, 8.2f, 15f, 8.2f, 12f)
+                curveTo(8.2f, 9f, 9.5f, 6.1f, 12f, 3.5f)
+                close()
+            }
+        }
+    }
+
+    val Brush: ImageVector by lazy {
+        stroked("Brush") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(18.5f, 4.5f)
+                curveTo(19.3f, 5.3f, 19.3f, 6.6f, 18.5f, 7.4f)
+                lineTo(11.3f, 14.6f)
+                lineTo(9.4f, 12.7f)
+                lineTo(16.6f, 5.5f)
+                curveTo(17.4f, 4.7f, 18.7f, 4.7f, 18.5f, 4.5f)
+                close()
+                moveTo(9.4f, 12.7f)
+                curveTo(7.4f, 12.7f, 5.8f, 14.1f, 5.5f, 16f)
+                curveTo(5.3f, 17.3f, 4.5f, 18.2f, 3.8f, 18.7f)
+                curveTo(4.9f, 19.6f, 6.4f, 20f, 7.9f, 19.6f)
+                curveTo(9.8f, 19.1f, 11.3f, 17.5f, 11.3f, 14.6f)
             }
         }
     }

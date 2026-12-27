@@ -37,18 +37,53 @@ internal interface HttpDataSourceFactoryProvider {
         userAgent: String?,
         requestHeaders: Map<String, String>,
     ): DataSource.Factory
+
+    fun createForStream(
+        userAgent: String?,
+        requestHeaders: Map<String, String>,
+        contentLengthBytes: Long?,
+        rangeChunkSizeBytes: Long?,
+    ): DataSource.Factory = create(userAgent, requestHeaders)
 }
 
 @OptIn(UnstableApi::class)
 internal object DefaultHttpDataSourceFactoryProvider : HttpDataSourceFactoryProvider {
+    private const val CONNECT_TIMEOUT_MS = 15_000
+    private const val READ_TIMEOUT_MS = 15_000
+
+    fun createRawHttpFactory(
+        userAgent: String?,
+        requestHeaders: Map<String, String>,
+    ): DataSource.Factory = DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(false)
+        .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
+        .setReadTimeoutMs(READ_TIMEOUT_MS)
+        .setUserAgent(userAgent)
+        .setDefaultRequestProperties(requestHeaders)
+
     override fun create(
         userAgent: String?,
         requestHeaders: Map<String, String>,
+    ): DataSource.Factory = createForStream(
+        userAgent = userAgent,
+        requestHeaders = requestHeaders,
+        contentLengthBytes = null,
+        rangeChunkSizeBytes = null,
+    )
+
+    override fun createForStream(
+        userAgent: String?,
+        requestHeaders: Map<String, String>,
+        contentLengthBytes: Long?,
+        rangeChunkSizeBytes: Long?,
     ): DataSource.Factory {
-        return DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(false)
-            .setUserAgent(userAgent)
-            .setDefaultRequestProperties(requestHeaders)
+        val upstream = createRawHttpFactory(userAgent, requestHeaders)
+        return BoundedRangeDataSource.Factory(
+            upstreamFactory = upstream,
+            contentLengthHint = contentLengthBytes,
+            chunkBytesHint = rangeChunkSizeBytes,
+            headCache = StreamHeadCache.shared,
+        )
     }
 }
 
@@ -191,6 +226,7 @@ class Media3PlaybackEngine internal constructor(
         stream: ResolvedAudioStream,
         metadataOverride: QueueTrackMetadata? = null,
         initialPositionMs: Long = 0L,
+        autoPlay: Boolean = true,
     ) {
         if (released.get()) {
             recordReleasedCommandError("play")
@@ -242,9 +278,11 @@ class Media3PlaybackEngine internal constructor(
             lastError = null
             clearDetectedAudioFormat()
 
-            val dataSourceFactory = dataSourceFactoryProvider.create(
+            val dataSourceFactory = dataSourceFactoryProvider.createForStream(
                 userAgent = validated.userAgent,
                 requestHeaders = validated.otherHeaders,
+                contentLengthBytes = stream.contentLengthBytes,
+                rangeChunkSizeBytes = stream.rangeChunkSizeBytes,
             )
             val metadata = buildMediaMetadata(stream, metadataOverride)
             val mediaId = resolvedVideoId?.takeIf { it.isNotBlank() } ?: "stream-$generation"
@@ -260,6 +298,7 @@ class Media3PlaybackEngine internal constructor(
                 }
                 .build()
             val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                .setContinueLoadingCheckIntervalBytes(256 * 1024)
                 .createMediaSource(mediaItem)
 
             val clampedStartMs = if (initialPositionMs > 0L) {
@@ -273,8 +312,8 @@ class Media3PlaybackEngine internal constructor(
             } else {
                 player.setMediaSource(mediaSource, /* resetPosition= */ true)
             }
+            player.playWhenReady = autoPlay
             player.prepare()
-            player.playWhenReady = true
             publishCurrentState()
         }
     }
@@ -309,7 +348,11 @@ class Media3PlaybackEngine internal constructor(
         runOnLooper {
             if (released.get()) return@runOnLooper
             if (lastError != null || activeStream == null) return@runOnLooper
-            if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+            if (player.playbackState == Player.STATE_IDLE) return@runOnLooper
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
+                player.play()
+                publishCurrentState()
                 return@runOnLooper
             }
             player.play()
@@ -667,24 +710,27 @@ class Media3PlaybackEngine internal constructor(
                 depth += 1
             }
 
-            val (kind, message) = when (code) {
+            val (kind, message, transient) = when (code) {
                 PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-                    PlaybackErrorKind.HTTP_ERROR to "HTTP error while streaming audio."
+                    Triple(PlaybackErrorKind.HTTP_ERROR, "HTTP error while streaming audio.", false)
                 PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ->
-                    PlaybackErrorKind.INVALID_STREAM to "Cleartext HTTP playback is not permitted."
+                    Triple(PlaybackErrorKind.INVALID_STREAM, "Cleartext HTTP playback is not permitted.", false)
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                    PlaybackErrorKind.NETWORK_TIMEOUT to "Connection timed out while streaming audio."
-                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
-                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                    Triple(PlaybackErrorKind.NETWORK_TIMEOUT, "Connection timed out while streaming audio.", true)
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                    Triple(PlaybackErrorKind.NETWORK_ERROR, "Network error while streaming audio.", true)
+                PlaybackException.ERROR_CODE_IO_UNSPECIFIED ->
+                    Triple(PlaybackErrorKind.NETWORK_ERROR, "Network error while streaming audio.", true)
+                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                    Triple(PlaybackErrorKind.NETWORK_ERROR, "Network resource was not found while streaming audio.", false)
                 PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ->
-                    PlaybackErrorKind.NETWORK_ERROR to "Network error while streaming audio."
+                    Triple(PlaybackErrorKind.NETWORK_ERROR, "Seek position is outside the stream range.", false)
                 PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
                 PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
-                    PlaybackErrorKind.UNSUPPORTED_FORMAT to "Unsupported or malformed audio stream."
+                    Triple(PlaybackErrorKind.UNSUPPORTED_FORMAT, "Unsupported or malformed audio stream.", false)
                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                 PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
                 PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -692,13 +738,14 @@ class Media3PlaybackEngine internal constructor(
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ->
-                    PlaybackErrorKind.DECODER_ERROR to "Audio decoder or output error during playback."
+                    Triple(PlaybackErrorKind.DECODER_ERROR, "Audio decoder or output error during playback.", false)
                 else ->
-                    PlaybackErrorKind.UNEXPECTED_ERROR to "Unexpected playback error."
+                    Triple(PlaybackErrorKind.UNEXPECTED_ERROR, "Unexpected playback error.", false)
             }
             return PlaybackError(
                 kind = kind,
                 message = message,
+                isTransient = transient,
                 media3ErrorCode = code,
                 media3ErrorCodeName = codeName,
                 causeSummary = error.cause?.javaClass?.simpleName,

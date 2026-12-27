@@ -31,6 +31,7 @@ data class PersistedPlaybackSnapshot(
     val shuffleOrder: List<String> = emptyList(),
     val shuffleIndex: Int = -1,
     val lastPlaybackState: PlaybackState = PlaybackState.IDLE,
+    val playbackContext: QueuePlaybackContext = QueuePlaybackContext.EMPTY,
 ) {
     companion object {
         const val SCHEMA_VERSION = 1
@@ -225,6 +226,9 @@ internal class AtomicJsonQueueStore(
             entry.album?.takeIf { it.isNotBlank() }?.let { obj.put("album", it) }
             entry.durationMs?.takeIf { it > 0L }?.let { obj.put("durationMs", it) }
             entry.artworkUri?.takeIf { isValidArtworkUrl(it) }?.let { obj.put("artworkUri", it) }
+            if (entry.origin != QueueEntryOrigin.DEFAULT) {
+                obj.put("origin", entry.origin.name)
+            }
             entriesArr.put(obj)
         }
 
@@ -246,6 +250,26 @@ internal class AtomicJsonQueueStore(
             .put("entries", entriesArr)
         if (!snapshot.currentQueueId.isNullOrBlank()) {
             root.put("currentQueueId", snapshot.currentQueueId)
+        }
+        val ctx = snapshot.playbackContext
+        if (ctx != QueuePlaybackContext.EMPTY) {
+            val ctxObj = JSONObject()
+                .put("type", ctx.type.name)
+                .put("contextId", ctx.contextId)
+                .put("batchesRequested", ctx.batchesRequested)
+                .put("recommendationsAdded", ctx.recommendationsAdded)
+                .put("provider", ctx.provider)
+                .put("region", ctx.region)
+            ctx.initialSeedVideoId?.takeIf { it.isNotBlank() }?.let { ctxObj.put("initialSeedVideoId", it) }
+            ctx.sourceId?.takeIf { it.isNotBlank() }?.let { ctxObj.put("sourceId", it) }
+            if (ctx.usedSeedVideoIds.isNotEmpty()) {
+                val seedsArr = JSONArray()
+                for (seed in ctx.usedSeedVideoIds) {
+                    if (seed.isNotBlank()) seedsArr.put(seed)
+                }
+                ctxObj.put("usedSeedVideoIds", seedsArr)
+            }
+            root.put("playbackContext", ctxObj)
         }
         return root.toString()
     }
@@ -276,6 +300,9 @@ internal class AtomicJsonQueueStore(
                 null
             }
             val artworkUri = obj.optNullableString("artworkUri")?.takeIf { isValidArtworkUrl(it) }
+            val origin = obj.optNullableString("origin")
+                ?.let { raw -> runCatching { QueueEntryOrigin.valueOf(raw) }.getOrNull() }
+                ?: QueueEntryOrigin.DEFAULT
 
             entries.add(
                 QueueEntry(
@@ -287,6 +314,7 @@ internal class AtomicJsonQueueStore(
                     album = obj.optNullableString("album"),
                     durationMs = durationMs,
                     artworkUri = artworkUri,
+                    origin = origin,
                 ),
             )
         }
@@ -303,9 +331,16 @@ internal class AtomicJsonQueueStore(
         } else if (requestedCurrentId != null && requestedCurrentId in validIdSet) {
             resolvedCurrentId = requestedCurrentId
             val maxDur = entries.firstOrNull { it.queueId == resolvedCurrentId }?.durationMs
-            resolvedPosition = if (maxDur != null && maxDur > 0L) rawPosition.coerceAtMost(maxDur) else rawPosition
+            val isEndedOrNearEnd = root.optString("lastPlaybackState") == PlaybackState.ENDED.name ||
+                (maxDur != null && maxDur > 0L && rawPosition >= maxDur - 5_000L)
+            resolvedPosition = when {
+                isEndedOrNearEnd -> 0L
+                maxDur != null && maxDur > 0L -> rawPosition.coerceAtMost(maxDur)
+                else -> rawPosition
+            }
         } else {
-            // Selected track was missing/invalid; do NOT reuse its position for a different track.
+            // Selected track was missing/invalid
+            // do NOT reuse its position for a different track.
             resolvedCurrentId = entries.first().queueId
             resolvedPosition = 0L
         }
@@ -339,6 +374,37 @@ internal class AtomicJsonQueueStore(
             ?.let(::sanitizePlaybackStateForPersistence)
             ?: PlaybackState.IDLE
 
+        val ctxObj = root.optJSONObject("playbackContext")
+        val playbackContext = if (ctxObj == null) {
+            QueuePlaybackContext.EMPTY
+        } else {
+            val ctxType = ctxObj.optString("type")
+                .let { raw -> runCatching { PlaybackContextType.valueOf(raw) }.getOrNull() }
+                ?: PlaybackContextType.UNSPECIFIED
+            val ctxId = ctxObj.optNullableString("contextId") ?: "unspecified"
+            val usedSeeds = mutableListOf<String>()
+            val rawSeeds = ctxObj.optJSONArray("usedSeedVideoIds")
+            if (rawSeeds != null) {
+                for (i in 0 until rawSeeds.length()) {
+                    val s = rawSeeds.optString(i).trim()
+                    if (s.isNotEmpty() && usedSeeds.size < 50 && s !in usedSeeds) {
+                        usedSeeds.add(s)
+                    }
+                }
+            }
+            QueuePlaybackContext(
+                type = ctxType,
+                contextId = ctxId,
+                initialSeedVideoId = ctxObj.optNullableString("initialSeedVideoId"),
+                usedSeedVideoIds = usedSeeds,
+                batchesRequested = ctxObj.optInt("batchesRequested", 0).coerceAtLeast(0),
+                recommendationsAdded = ctxObj.optInt("recommendationsAdded", 0).coerceAtLeast(0),
+                provider = ctxObj.optNullableString("provider") ?: QueuePlaybackContext.DEFAULT_PROVIDER,
+                region = ctxObj.optNullableString("region") ?: QueuePlaybackContext.DEFAULT_REGION,
+                sourceId = ctxObj.optNullableString("sourceId"),
+            )
+        }
+
         return PersistedPlaybackSnapshot(
             schemaVersion = version,
             savedAtEpochMs = root.optLong("savedAtEpochMs", 0L).coerceAtLeast(0L),
@@ -351,17 +417,27 @@ internal class AtomicJsonQueueStore(
             shuffleOrder = if (shuffleOrder.size == entries.size) shuffleOrder else emptyList(),
             shuffleIndex = resolvedShuffleIdx,
             lastPlaybackState = lastState,
+            playbackContext = playbackContext,
         )
     }
 
     private fun sanitizeForWrite(snapshot: PersistedPlaybackSnapshot): PersistedPlaybackSnapshot {
         val seenIds = HashSet<String>()
-        val safeEntries = ArrayList<QueueEntry>(minOf(snapshot.entries.size, PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES))
+        val safePool = ArrayList<QueueEntry>(minOf(snapshot.entries.size, PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES))
         for (entry in snapshot.entries) {
-            if (safeEntries.size >= PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES) break
             if (!seenIds.add(entry.queueId)) continue
             if (!isSafeOriginalSourceUrl(entry.sourceUrl)) continue
-            safeEntries.add(entry)
+            safePool.add(entry)
+        }
+        // When capping oversized queues, keep a window around the current track so the
+        // active entry and its resume position are never silently discarded.
+        val safeEntries: List<QueueEntry> = if (safePool.size <= PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES) {
+            safePool
+        } else {
+            val currentIdx = safePool.indexOfFirst { it.queueId == snapshot.currentQueueId }.takeIf { it >= 0 } ?: 0
+            val startIdx = (currentIdx - PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES / 2)
+                .coerceIn(0, safePool.size - PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES)
+            safePool.subList(startIdx, startIdx + PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES).toList()
         }
         val validIds = safeEntries.mapTo(HashSet(safeEntries.size)) { it.queueId }
         val currentId = snapshot.currentQueueId?.takeIf { it in validIds }

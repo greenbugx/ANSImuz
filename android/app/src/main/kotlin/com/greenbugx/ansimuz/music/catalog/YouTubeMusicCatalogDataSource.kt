@@ -1,0 +1,48 @@
+package com.greenbugx.ansimuz.music.catalog
+
+import com.greenbugx.ansimuz.music.identity.CatalogCandidate
+import com.greenbugx.ansimuz.music.monochrome.MonochromeAlbum
+import com.greenbugx.ansimuz.music.monochrome.MonochromeTrack
+
+/** A recommendation matched to a verified YouTube Music catalog track. */
+data class MatchedTrack(
+    val monochrome: MonochromeTrack,
+    val candidate: CatalogCandidate,
+    val score: Double,
+)
+
+/** A Monochrome album matched to a verified YouTube Music album browse id. */
+data class MatchedAlbum(
+    val albumId: String,
+    val title: String,
+    val artistNames: List<String>,
+    val score: Double,
+    val artworkUrl: String? = null,
+)
+
+/**
+ * Project-owned YouTube Music catalog contract consumed by the Home feed and
+ * stream/music backend. No InnerTube DTO leaves this boundary; every method
+ * returns the existing JSON envelope formats or normalized match models.
+ */
+interface YouTubeMusicCatalogDataSource {
+    suspend fun searchJson(query: String, limit: Int): String
+    suspend fun radioItemsJson(videoId: String, limit: Int): String
+    suspend fun homeJson(limit: Int): String
+    suspend fun albumJson(albumId: String): String
+    suspend fun artistJson(artistId: String): String
+    suspend fun artistAlbumsJson(
+        artistId: String,
+        limit: Int,
+        browseId: String?,
+        params: String?,
+        section: String,
+    ): String
+    suspend fun playlistJson(playlistId: String, limit: Int, offset: Int): String
+
+    suspend fun matchTrack(track: MonochromeTrack): MatchedTrack?
+    suspend fun matchAlbum(album: MonochromeAlbum): MatchedAlbum?
+
+    /** Searches YouTube Music albums directly for a category/mood query. */
+    suspend fun searchAlbums(query: String, limit: Int): List<MatchedAlbum> = emptyList()
+}

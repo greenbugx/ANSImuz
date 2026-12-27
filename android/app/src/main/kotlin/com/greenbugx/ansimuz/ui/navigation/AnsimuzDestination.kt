@@ -17,8 +17,40 @@ sealed interface AnsimuzDestination {
         override val route: String = "search"
     }
 
+    data object Library : AnsimuzDestination {
+        override val route: String = "library"
+    }
+
+    data object LikedSongs : AnsimuzDestination {
+        override val route: String = "library:liked_songs"
+    }
+
+    data class CustomPlaylist(val playlistId: String) : AnsimuzDestination {
+        override val route: String = "library:custom_playlist:$playlistId"
+    }
+
+    data object Downloads : AnsimuzDestination {
+        override val route: String = "library:downloads"
+    }
+
+    data object LocalMusic : AnsimuzDestination {
+        override val route: String = "library:local_music"
+    }
+
     data object Settings : AnsimuzDestination {
         override val route: String = "settings"
+    }
+
+    data object SettingsAppearance : AnsimuzDestination {
+        override val route: String = "settings:appearance"
+    }
+
+    data object SettingsPlaybackService : AnsimuzDestination {
+        override val route: String = "settings:playback_service"
+    }
+
+    data object SettingsResolverBackend : AnsimuzDestination {
+        override val route: String = "settings:resolver_backend"
     }
 
     data object Queue : AnsimuzDestination {
@@ -41,7 +73,16 @@ sealed interface AnsimuzDestination {
         fun fromRoute(route: String): AnsimuzDestination? = when {
             route == Home.route -> Home
             route == Search.route -> Search
+            route == Library.route -> Library
+            route == LikedSongs.route -> LikedSongs
+            route == Downloads.route -> Downloads
+            route == LocalMusic.route -> LocalMusic
+            route.startsWith("library:custom_playlist:") ->
+                route.removePrefix("library:custom_playlist:").takeIf { it.isNotBlank() }?.let(::CustomPlaylist)
             route == Settings.route -> Settings
+            route == SettingsAppearance.route -> SettingsAppearance
+            route == SettingsPlaybackService.route -> SettingsPlaybackService
+            route == SettingsResolverBackend.route -> SettingsResolverBackend
             route == Queue.route -> Queue
             route.startsWith("artist:") -> route.removePrefix("artist:").takeIf { it.isNotBlank() }?.let(::Artist)
             route.startsWith("album:") -> route.removePrefix("album:").takeIf { it.isNotBlank() }?.let(::Album)
@@ -65,14 +106,19 @@ class AnsimuzNavigator internal constructor(
     val canNavigateBack: Boolean
         get() = backStack.size > 1
 
+    var lastTransitionWasPop: Boolean = false
+        private set
+
     fun navigate(destination: AnsimuzDestination) {
         if (currentDestination != destination) {
+            lastTransitionWasPop = false
             backStack.add(destination)
         }
     }
 
     fun selectTopTab(tab: AnsimuzDestination) {
         if (currentDestination == tab) return
+        lastTransitionWasPop = false
         backStack.clear()
         if (tab != AnsimuzDestination.Home) {
             backStack.add(AnsimuzDestination.Home)
@@ -84,6 +130,7 @@ class AnsimuzNavigator internal constructor(
         if (!canNavigateBack) {
             return false
         }
+        lastTransitionWasPop = true
         backStack.removeAt(backStack.lastIndex)
         return true
     }

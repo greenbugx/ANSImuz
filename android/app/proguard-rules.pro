@@ -1,7 +1,3 @@
-# Keep Chaquopy Python runtime and JNI bridges intact under R8.
--keep class com.chaquo.python.** { *; }
--dontwarn com.chaquo.python.**
-
 # Keep ANSImuz Android playback service, app, music models, and UI entry points referenced by manifest/tests.
 -keep class com.greenbugx.ansimuz.app.AnsimuzApplication { *; }
 -keep class com.greenbugx.ansimuz.app.MainActivity { *; }

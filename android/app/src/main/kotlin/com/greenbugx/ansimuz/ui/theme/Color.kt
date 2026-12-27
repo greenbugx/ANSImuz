@@ -12,6 +12,7 @@ internal val DockOnSurface = Color(0xFFFFFFFF)
 internal val DockOnSurfaceMuted = Color(0xFF93939A)
 internal val DockOutline = Color(0xFF2B2B30)
 
+internal val AnsimuzBrandRed = Color(0xFFE5484D)
 internal val AnsimuzError = Color(0xFFE5484D)
 internal val AnsimuzWarning = Color(0xFFF0A500)
 

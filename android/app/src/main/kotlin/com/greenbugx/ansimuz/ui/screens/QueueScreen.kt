@@ -1,5 +1,7 @@
 package com.greenbugx.ansimuz.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -24,6 +27,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,7 +45,10 @@ import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
 import com.greenbugx.ansimuz.ui.components.EmptyStateView
 import com.greenbugx.ansimuz.ui.components.StatusPill
+import com.greenbugx.ansimuz.ui.components.displayEntries
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
+import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
+import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
 
 @Composable
 fun QueueScreen(
@@ -54,6 +64,21 @@ fun QueueScreen(
     bottomPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val displayEntries = remember(queue.entries, queue.currentIndex) {
+        queue.displayEntries()
+    }
+    val activeQueueId = queue.currentEntry?.queueId
+    val listState = rememberLazyListState()
+    val previousActiveQueueId = remember { mutableStateOf(activeQueueId) }
+    LaunchedEffect(activeQueueId) {
+        if (previousActiveQueueId.value != activeQueueId) {
+            previousActiveQueueId.value = activeQueueId
+            if (displayEntries.isNotEmpty()) {
+                listState.scrollToItem(0)
+            }
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -79,12 +104,12 @@ fun QueueScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "${queue.entries.size} tracks",
+                    text = "${displayEntries.size} tracks",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (queue.entries.isNotEmpty()) {
+            if (displayEntries.isNotEmpty()) {
                 TextButton(onClick = onClear) {
                     Text("Clear", color = MaterialTheme.colorScheme.error)
                 }
@@ -115,7 +140,7 @@ fun QueueScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        if (queue.entries.isEmpty()) {
+        if (displayEntries.isEmpty()) {
             EmptyStateView(
                 title = "Your queue is empty",
                 subtitle = "Search or browse an album or playlist to add tracks.",
@@ -123,6 +148,7 @@ fun QueueScreen(
             )
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
@@ -133,21 +159,32 @@ fun QueueScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(
-                    items = queue.entries,
-                    key = { _, entry -> entry.queueId },
+                    items = displayEntries,
+                    key = { _, item -> item.entry.queueId },
                     contentType = { _, _ -> "queue_entry" },
-                ) { index, entry ->
+                ) { position, item ->
+                    val entry = item.entry
+                    val index = item.index
                     val isCurrent = index == queue.currentIndex
                     QueueEntryRow(
                         entry = entry,
                         isCurrent = isCurrent,
                         isPlaying = isCurrent && playback.isPlaying,
-                        canMoveUp = index > 0,
-                        canMoveDown = index < queue.entries.lastIndex,
+                        canMoveUp = position > 0,
+                        canMoveDown = position < displayEntries.lastIndex,
                         onPlay = { onSkipTo(entry.queueId) },
-                        onMoveUp = { onMove(index, index - 1) },
-                        onMoveDown = { onMove(index, index + 1) },
+                        onMoveUp = { onMove(index, displayEntries.getOrNull(position - 1)?.index ?: (index - 1)) },
+                        onMoveDown = { onMove(index, displayEntries.getOrNull(position + 1)?.index ?: (index + 1)) },
                         onRemove = { onRemove(entry.queueId) },
+                        modifier = if (reducedMotion) {
+                            Modifier
+                        } else {
+                            Modifier.animateItem(
+                                fadeInSpec = AnsimuzMotion.standardTween(200),
+                                placementSpec = AnsimuzMotion.sizeChangeSpring(),
+                                fadeOutSpec = AnsimuzMotion.exitTween(160),
+                            )
+                        },
                     )
                 }
             }
@@ -161,18 +198,21 @@ private fun ToggleModeChip(
     active: Boolean,
     onClick: () -> Unit,
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val containerColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+        label = "queue_chip_bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+        label = "queue_chip_fg",
+    )
     StatusPill(
         text = label,
-        containerColor = if (active) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        contentColor = if (active) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        containerColor = containerColor,
+        contentColor = contentColor,
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
@@ -191,14 +231,16 @@ private fun QueueEntryRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val bg = if (isCurrent) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
+    val reducedMotion = rememberReducedMotion()
+    val bg by animateColorAsState(
+        targetValue = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+        label = "queue_entry_bg",
+    )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(bg)

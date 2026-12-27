@@ -7,53 +7,93 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
+import com.greenbugx.ansimuz.artwork.ArtworkBackend
+import com.greenbugx.ansimuz.artwork.ArtworkFetcher
+import com.greenbugx.ansimuz.history.ListeningHistoryRecorder
+import com.greenbugx.ansimuz.history.ListeningHistoryRepository
+import com.greenbugx.ansimuz.history.SearchHistoryRepository
+import com.greenbugx.ansimuz.lyrics.DefaultLyricsRepository
+import com.greenbugx.ansimuz.lyrics.LyricsRepository
+import com.greenbugx.ansimuz.home.HomeFeedRepository
 import com.greenbugx.ansimuz.music.MusicBackendClient
+import com.greenbugx.ansimuz.ui.components.StaticBrandLogoCache
+import com.greenbugx.ansimuz.ui.theme.AnsimuzFonts
 import java.io.File
 
 /**
- * Process-level owner of Chaquopy lazy initialization, the ANSImuz Python music
- * backend client, and the single bounded Coil artwork [ImageLoader].
+ * Process-level owner of the native music backend and the single bounded Coil
+ * artwork [ImageLoader].
  *
  * Lifecycle rules:
  * - Activities, screens, ViewModels, navigation destinations, and services
  *   must access [musicBackend] instead of constructing their own instances.
- * - Python is initialized lazily off the main thread on first backend use
- *   (or post-first-frame warmup) to keep cold app startup fast.
+ * - The backend is Kotlin-native (InnerTube catalog, InnerTubeX streams)
+ *   NO Python runtime is started on Android.
  * - Coil artwork caching is dynamically bounded for low-RAM devices and shared
  *   across all screens.
  */
 class AnsimuzApplication : Application(), ImageLoaderFactory {
 
-    private val pythonStartLock = Any()
-
     /**
-     * Lazily obtained process-wide [MusicBackendClient] backed by Chaquopy and
-     * the existing ANSImuz Python `providers.ytdlp` resolver.
+     * Lazily obtained process-wide [MusicBackendClient] backed by the native
+     * Kotlin catalog and stream stack.
      *
-     * Accessing this property does not import Python modules or invoke the resolver;
-     * initialization happens asynchronously off the main thread.
+     * Accessing this property does not start any network work; the InnerTube
+     * session is created on first use, off the main thread.
      */
     val musicBackend: MusicBackendClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         MusicBackendClient(this)
     }
 
+    /** Room-backed Home feed cache and history-seeded recommendation feed. */
+    val homeFeedRepository: HomeFeedRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        musicBackend.homeFeed
+    }
+
     /**
-     * Thread-safe, idempotent Chaquopy initialization. Safe to call from
-     * background worker threads so `Application.onCreate()` stays light.
+     * Process-wide native Kotlin artwork backend (HTTPS download validation,
+     * square crop, JPEG normalization, `.img` disk cache, prewarming, palette)
+     * shared by Coil and UI palette consumers.
      */
-    fun ensurePythonStarted() {
-        if (Python.isStarted()) return
-        synchronized(pythonStartLock) {
-            if (!Python.isStarted()) {
-                Python.start(AndroidPlatform(this))
-            }
-        }
+    val artworkBackend: ArtworkBackend by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ArtworkBackend(File(cacheDir, ARTWORK_BACKEND_CACHE_DIR))
+    }
+
+    /**
+     * Process-wide Room-backed listening history store (`track` + `play`
+     * tables) powering the personalized Home feed. The playback service records
+     * plays through this; database work never touches the main thread.
+     */
+    val listeningHistory: ListeningHistoryRecorder by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ListeningHistoryRecorder(this)
+    }
+
+    /** Read side of the same local history, used to build the personal Home rows. */
+    val listeningHistoryReader: ListeningHistoryRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ListeningHistoryRepository(this)
+    }
+
+    /**
+     * Persistent Room-backed Search History store retaining up to 25 recently
+     * played search selections.
+     */
+    val searchHistoryRepository: SearchHistoryRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SearchHistoryRepository(this)
+    }
+
+    /**
+     * Self-contained native Kotlin lyrics backend (LRU + atomic disk cache,
+     * single-flight lookup, circuit breaker, and prioritized providers).
+     */
+    val lyricsRepository: LyricsRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DefaultLyricsRepository.create(this)
     }
 
     override fun onCreate() {
         super.onCreate()
+        StaticBrandLogoCache.prewarm(this, "images/logo_dark.json")
+        AnsimuzFonts.prewarm(this)
+        getSharedPreferences("ansimuz_ui_prefs", Context.MODE_PRIVATE)
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -62,6 +102,9 @@ class AnsimuzApplication : Application(), ImageLoaderFactory {
         val memPercent = if (isLowRam) LOW_RAM_MEMORY_CACHE_PERCENT else ARTWORK_MEMORY_CACHE_PERCENT
         val diskBytes = if (isLowRam) LOW_RAM_DISK_CACHE_BYTES else ARTWORK_DISK_CACHE_BYTES
         return ImageLoader.Builder(this)
+            .components {
+                add(ArtworkFetcher.Factory(artworkBackend))
+            }
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(memPercent)
@@ -83,6 +126,7 @@ class AnsimuzApplication : Application(), ImageLoaderFactory {
     }
 
     companion object {
+        internal const val ARTWORK_BACKEND_CACHE_DIR = "ansimuz/artwork"
         internal const val ARTWORK_DISK_CACHE_DIR = "artwork_cache"
         internal const val ARTWORK_DISK_CACHE_BYTES = 64L * 1024L * 1024L
         internal const val LOW_RAM_DISK_CACHE_BYTES = 32L * 1024L * 1024L

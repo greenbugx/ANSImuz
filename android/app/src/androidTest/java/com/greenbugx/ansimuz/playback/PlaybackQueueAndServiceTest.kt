@@ -438,7 +438,7 @@ class PlaybackQueueAndServiceTest {
         assertEquals(PreviousOutcome.SkipTo(b), mgr.previous(1_500L))
         assertEquals(PreviousOutcome.SkipTo(a), mgr.previous(0L))
         assertFalse(mgr.hasPrevious())
-        assertEquals(PreviousOutcome.None, mgr.previous(500L))
+        assertEquals(PreviousOutcome.RestartCurrent(a), mgr.previous(500L))
 
         // Repeat ONE: auto-advance replays current, manual next still advances.
         mgr.setRepeatMode(RepeatMode.ONE)
@@ -860,6 +860,75 @@ class PlaybackQueueAndServiceTest {
             assertEquals(0, PlaybackServiceDiagnostics.activeServiceCount.get())
             assertEquals(0, PlaybackServiceDiagnostics.activePlayerCount.get())
             assertEquals(0, PlaybackServiceDiagnostics.activeSessionCount.get())
+        }
+    }
+
+    @Test
+    fun serviceBackgroundPrefetchesUpcomingQueueTracksOnlyAndCancelsOnQueueChange() {
+        PlaybackServiceDiagnostics.resetForTest()
+        val wav = generateSilentWav(durationMs = 5_000)
+        val resolveCalls = CopyOnWriteArrayList<String>()
+        val prefetchCalls = CopyOnWriteArrayList<String>()
+        val resolver = object : StreamResolver {
+            override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
+                resolveCalls.add(sourceUrl)
+                val id = sourceUrl.substringAfter("v=")
+                return CompletableFuture.completedFuture(resolvedFor(id, durationS = 5.0))
+            }
+
+            override fun prefetch(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
+                prefetchCalls.add(sourceUrl)
+                val id = sourceUrl.substringAfter("v=")
+                return CompletableFuture.completedFuture(resolvedFor(id, durationS = 5.0))
+            }
+        }
+        AnsimuzPlaybackService.testStreamResolver = resolver
+        AnsimuzPlaybackService.testDataSourceFactoryProvider = object : HttpDataSourceFactoryProvider {
+            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
+                DataSource.Factory { ByteArrayDataSource(wav) }
+        }
+
+        val controller = AnsimuzPlaybackController(app)
+        try {
+            controller.connect().get(10L, TimeUnit.SECONDS)
+
+            val s1 = entry("s1")
+            val s2 = entry("s2")
+            val s3 = entry("s3")
+            val s4 = entry("s4")
+            val s5 = entry("s5")
+            controller.replaceQueue(listOf(s1, s2, s3, s4, s5), startIndex = 0, autoPlay = true)
+                .get(10L, TimeUnit.SECONDS)
+
+            awaitPlayback(controller, description = "s1 PLAYING") {
+                it.state == PlaybackState.PLAYING && it.activeStream?.videoId == "s1"
+            }
+            // Wait past the 2s settle delay + staggered prefetch for up to 3 upcoming queue tracks.
+            awaitCondition(timeoutMs = 8_000L, description = "upcoming 3 queue tracks prefetched") {
+                prefetchCalls.containsAll(listOf(s2.sourceUrl, s3.sourceUrl, s4.sourceUrl))
+            }
+            assertEquals(listOf(s1.sourceUrl), resolveCalls.toList())
+            assertEquals(
+                listOf(s2.sourceUrl, s3.sourceUrl, s4.sourceUrl),
+                prefetchCalls.toList(),
+            )
+            assertFalse("Track beyond lookahead window must not be prefetched yet", prefetchCalls.contains(s5.sourceUrl))
+
+            // Removing s2 brings s5 into the top-3 upcoming window.
+            controller.removeQueueEntry("s2").get(10L, TimeUnit.SECONDS)
+            awaitCondition(timeoutMs = 5_000L, description = "s5 prefetched after s2 removed") {
+                prefetchCalls.contains(s5.sourceUrl)
+            }
+
+            // Switching to Repeat ONE stops any further upcoming prefetching.
+            controller.setRepeatMode(RepeatMode.ONE).get(5L, TimeUnit.SECONDS)
+            awaitQueue(controller, description = "repeat ONE active") { it.repeatMode == RepeatMode.ONE }
+            val countAtRepeatOne = prefetchCalls.size
+            controller.addQueueEntry(entry("s6")).get(5L, TimeUnit.SECONDS)
+            Thread.sleep(900L)
+            assertEquals("Repeat ONE should not prefetch newly added tracks", countAtRepeatOne, prefetchCalls.size)
+        } finally {
+            controller.release()
         }
     }
 

@@ -1,33 +1,18 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.chaquopy)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.androidx.room)
 }
 
-val generatedBackendPythonDir = layout.buildDirectory.dir("generated/ansimuzBackendPython")
-
-// Package only Android-compatible backend modules directly from ../backend so
-// Android shares the single source of truth without copying desktop-only
-// providers (lyrics, artwork/Pillow, ytmusic wrapper which imports Pillow) or tests.
-val syncBackendPythonSources = tasks.register<Sync>("syncBackendPythonSources") {
-    from(rootProject.file("../backend")) {
-        include("exceptions.py")
-        include("providers/ytdlp/*.py")
-        include("providers/spotify/*.py")
-    }
-    into(generatedBackendPythonDir)
-    doLast {
-        val providersInit = generatedBackendPythonDir.get().file("providers/__init__.py").asFile
-        providersInit.parentFile.mkdirs()
-        if (!providersInit.exists()) {
-            providersInit.writeText("\"\"\"Subset of ANSImuz backend providers packaged for Android.\"\"\"\n")
-        }
-    }
-}
+val releaseStoreFile = providers.gradleProperty("ANSIMUZ_RELEASE_STORE_FILE").get()
+val releaseStorePassword = providers.gradleProperty("ANSIMUZ_RELEASE_STORE_PASSWORD").get()
+val releaseKeyAlias = providers.gradleProperty("ANSIMUZ_RELEASE_KEY_ALIAS").get()
+val releaseKeyPassword = providers.gradleProperty("ANSIMUZ_RELEASE_KEY_PASSWORD").get()
 
 android {
     namespace = "com.greenbugx.ansimuz"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.greenbugx.ansimuz"
@@ -35,13 +20,18 @@ android {
         minSdk = 24
         targetSdk = 35
 
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.0.0-alpha.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
             abiFilters += "arm64-v8a"
         }
+    }
+
+    sourceSets {
+        // Export schemas are also packaged for Room MigrationTestHelper.
+        getByName("androidTest").assets.directories.add("$projectDir/schemas")
     }
 
     buildFeatures {
@@ -56,25 +46,41 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                providers.gradleProperty("ANSIMUZ_RELEASE_STORE_FILE").get()
+            )
+            storePassword =
+                providers.gradleProperty("ANSIMUZ_RELEASE_STORE_PASSWORD").get()
+            keyAlias =
+                providers.gradleProperty("ANSIMUZ_RELEASE_KEY_ALIAS").get()
+            keyPassword =
+                providers.gradleProperty("ANSIMUZ_RELEASE_KEY_PASSWORD").get()
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+
+            signingConfig = signingConfigs.getByName("release")
+
+            // Release APKs use the configured real release keystore.
         }
     }
 
-    packaging {
-        jniLibs {
-            // Required so Android extracts libqjs.so into applicationInfo.nativeLibraryDir
-            // with execute permissions for subprocess execution under targetSdk 35 / API 29+.
-            useLegacyPackaging = true
-        }
-    }
+}
+
+room {
+    // Exports versioned schema JSON for future listening-history migrations.
+    schemaDirectory("$projectDir/schemas")
 }
 
 dependencies {
@@ -87,48 +93,33 @@ dependencies {
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.coil.compose)
+    implementation(libs.lottie.compose)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.datasource)
     implementation(libs.androidx.media3.session)
 
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+
+    // Pinned Kotlin-native YouTube InnerTube/catalog and stream extraction stack.
+    implementation(libs.innertubex)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.ktor.client.content.negotiation)
+    implementation(libs.ktor.serialization.kotlinx.json)
+    implementation(libs.kotlinx.coroutines.android)
+
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.org.json)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
-}
-
-chaquopy {
-    defaultConfig {
-        version = "3.14"
-
-        pip {
-            // Exact YouTube resolver and pure-Python search dependencies pinned in ../requirements.lock.
-            install("yt-dlp==2026.11.23")
-            install("yt-dlp-ejs==0.8.0")
-            install("ytmusicapi==1.12.4")
-            install("spotifyscraper==3.9.2")
-            install("httpx==0.29.0")
-            install("httpcore==1.0.9")
-            install("h11==0.16.0")
-            install("anyio==4.16.0")
-            install("typing-extensions==4.16.0")
-            install("requests==2.34.2")
-            install("urllib3==2.8.0")
-            install("certifi==2026.11.20")
-            install("idna==3.20")
-            install("charset-normalizer==3.5.3")
-        }
-    }
-
-    sourceSets {
-        getByName("main") {
-            srcDir(generatedBackendPythonDir)
-        }
-    }
-}
-
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("PythonSources") }.configureEach {
-    dependsOn(syncBackendPythonSources)
+    androidTestImplementation(libs.androidx.room.testing)
 }

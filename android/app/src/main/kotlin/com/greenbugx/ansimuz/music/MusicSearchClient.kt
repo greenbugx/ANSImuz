@@ -1,7 +1,10 @@
 package com.greenbugx.ansimuz.music
 
 import com.greenbugx.ansimuz.playback.AnsimuzPlaybackController
+import com.greenbugx.ansimuz.playback.PlaybackContextType
 import com.greenbugx.ansimuz.playback.QueueEntry
+import com.greenbugx.ansimuz.playback.QueueEntryOrigin
+import com.greenbugx.ansimuz.playback.QueuePlaybackContext
 import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -13,8 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Android discovery API layered over the existing [MusicBackendClient] and
- * Python `ansimuz.music` bridge.
+ * Android discovery API layered over the native [MusicBackendClient].
  *
  * Design rules:
  * - Reuses `MusicBackendClient`'s single daemon executor (`ansimuz-music-backend`).
@@ -23,8 +25,8 @@ import java.util.concurrent.atomic.AtomicReference
  * - Uses monotonic request-generation tracking (`latestRequestId`) so late
  *   responses or errors from superseded searches never overwrite newer results.
  * - Cooperative cancellation: cancelling a previous Kotlin future discards its
- *   result and skips queued work, but cannot forcibly interrupt an in-flight
- *   Python HTTP read.
+ *   result and skips queued work and an in-flight coroutine request is cancelled
+ *   cooperatively.
  * - Queue helpers delegate strictly to [AnsimuzPlaybackController] without
  *   creating a second player/queue or pre-resolving audio streams.
  */
@@ -57,8 +59,8 @@ class MusicSearchClient internal constructor(
     /**
      * Cancels delivery of the currently active search request.
      *
-     * Note: If the Python provider call is already executing an HTTP read, it
-     * runs safely to completion and its stale result is discarded.
+     * Note: If the provider call is already executing, its stale result is
+     * discarded when it completes.
      */
     fun cancelActiveSearch() {
         latestRequestId.incrementAndGet()
@@ -160,9 +162,74 @@ class MusicSearchClient internal constructor(
     fun playSearchResult(
         result: MusicSearchResult,
         controller: AnsimuzPlaybackController,
+        contextType: PlaybackContextType = PlaybackContextType.STANDALONE_SONG,
     ): CompletableFuture<Unit> {
-        val entry = result.toQueueEntry() ?: return rejectedNotPlayable(result)
-        return controller.replaceQueue(listOf(entry), startIndex = 0, autoPlay = true)
+        val raw = result.toQueueEntry() ?: return rejectedNotPlayable(result)
+        val entry = if (contextType == PlaybackContextType.SEARCH_PLAYBACK) {
+            raw.copy(origin = QueueEntryOrigin.SEARCH_RESULT)
+        } else {
+            raw
+        }
+        val playbackContext = QueuePlaybackContext.create(
+            type = contextType,
+            initialSeedVideoId = result.providerId ?: entry.mediaId,
+        )
+        return controller.replaceQueue(
+            entries = listOf(entry),
+            startIndex = 0,
+            autoPlay = true,
+            playbackContext = playbackContext,
+        )
+    }
+
+    /**
+     * Replaces the queue with all playable items in [results] and starts playback
+     * at the mapped position of [startIndex] (skipping unplayable rows cleanly).
+     */
+    fun playSearchResults(
+        results: List<MusicSearchResult>,
+        startIndex: Int,
+        controller: AnsimuzPlaybackController,
+        contextType: PlaybackContextType = PlaybackContextType.SEARCH_PLAYBACK,
+    ): CompletableFuture<Unit> {
+        val target = results.getOrNull(startIndex)
+            ?: return CompletableFuture<Unit>().apply {
+                completeExceptionally(
+                    MusicSearchException(
+                        MusicSearchError(MusicSearchErrorType.INVALID_QUERY, "startIndex is out of range."),
+                    ),
+                )
+            }
+        if (!target.isPlayable) return rejectedNotPlayable(target)
+        val origin = when {
+            contextType == PlaybackContextType.SEARCH_PLAYBACK -> QueueEntryOrigin.SEARCH_RESULT
+            contextType.isProtectedCollection -> QueueEntryOrigin.COLLECTION
+            else -> QueueEntryOrigin.DEFAULT
+        }
+        val entries = ArrayList<QueueEntry>(results.size)
+        var mappedStart = -1
+        for ((index, item) in results.withIndex()) {
+            val raw = item.toQueueEntry() ?: continue
+            val entry = if (raw.origin == origin) raw else raw.copy(origin = origin)
+            if (index == startIndex) mappedStart = entries.size
+            entries.add(entry)
+        }
+        if (mappedStart < 0 || entries.isEmpty()) return rejectedNotPlayable(target)
+        val effectiveType = if (entries.size == 1 && contextType == PlaybackContextType.SEARCH_PLAYBACK) {
+            PlaybackContextType.STANDALONE_SONG
+        } else {
+            contextType
+        }
+        val playbackContext = QueuePlaybackContext.create(
+            type = effectiveType,
+            initialSeedVideoId = target.providerId ?: entries[mappedStart].mediaId,
+        )
+        return controller.replaceQueue(
+            entries = entries,
+            startIndex = mappedStart,
+            autoPlay = true,
+            playbackContext = playbackContext,
+        )
     }
 
     /**
@@ -172,9 +239,20 @@ class MusicSearchClient internal constructor(
     fun addSearchResultToQueue(
         result: MusicSearchResult,
         controller: AnsimuzPlaybackController,
+        contextType: PlaybackContextType = PlaybackContextType.MANUAL_QUEUE,
     ): CompletableFuture<Unit> {
-        val entry = result.toQueueEntry() ?: return rejectedNotPlayable(result)
-        return controller.addQueueEntry(entry)
+        val raw = result.toQueueEntry() ?: return rejectedNotPlayable(result)
+        val origin = if (contextType.isProtectedCollection) {
+            QueueEntryOrigin.COLLECTION
+        } else {
+            QueueEntryOrigin.MANUAL
+        }
+        val entry = raw.copy(origin = origin)
+        val hint = QueuePlaybackContext.create(
+            type = contextType,
+            initialSeedVideoId = result.providerId ?: entry.mediaId,
+        )
+        return controller.addQueueEntry(entry, contextHint = hint)
     }
 
     /**
@@ -185,13 +263,21 @@ class MusicSearchClient internal constructor(
     fun addPlayableResultsToQueue(
         results: List<MusicSearchResult>,
         controller: AnsimuzPlaybackController,
+        contextType: PlaybackContextType = PlaybackContextType.MANUAL_QUEUE,
     ): CompletableFuture<Int> {
         if (results.isEmpty()) {
             return CompletableFuture.completedFuture(0)
         }
+        val origin = if (contextType.isProtectedCollection) {
+            QueueEntryOrigin.COLLECTION
+        } else {
+            QueueEntryOrigin.MANUAL
+        }
         val entries = ArrayList<QueueEntry>(results.size)
         for (item in results) {
-            item.toQueueEntry()?.let { entries.add(it) }
+            item.toQueueEntry()?.let { raw ->
+                entries.add(raw.copy(origin = origin))
+            }
         }
         if (entries.isEmpty()) {
             return CompletableFuture<Int>().apply {
@@ -205,7 +291,11 @@ class MusicSearchClient internal constructor(
                 )
             }
         }
-        return controller.addQueueEntries(entries).thenApply { entries.size }
+        val hint = QueuePlaybackContext.create(
+            type = contextType,
+            initialSeedVideoId = entries.firstOrNull()?.mediaId,
+        )
+        return controller.addQueueEntries(entries, contextHint = hint).thenApply { entries.size }
     }
 
     private fun <T> rejectedNotPlayable(result: MusicSearchResult): CompletableFuture<T> =
@@ -269,21 +359,21 @@ class MusicSearchClient internal constructor(
                 provider = requestedProvider,
                 error = MusicSearchError(
                     errorType = MusicSearchErrorType.MALFORMED_RESPONSE,
-                    message = "Search bridge returned invalid JSON.",
+                    message = "Music backend returned invalid JSON.",
                 ),
             )
         }
 
         if (!json.optBoolean("ok", false)) {
-            val pyErrorType = json.optString("errorType").takeIf { it.isNotBlank() }
+            val providerErrorType = json.optString("errorType").takeIf { it.isNotBlank() }
             val message = sanitizeMessage(json.optString("error"))
             return MusicSearchResponse(
                 query = requestedQuery,
                 provider = requestedProvider,
                 error = MusicSearchError(
-                    errorType = mapPythonErrorType(pyErrorType),
+                    errorType = mapProviderErrorType(providerErrorType),
                     message = message,
-                    providerErrorName = pyErrorType,
+                    providerErrorName = providerErrorType,
                 ),
             )
         }
@@ -372,7 +462,7 @@ class MusicSearchClient internal constructor(
                     else -> MusicSearchErrorType.PROVIDER_INIT_FAILED
                 },
                 message = sanitizeMessage(cause.message ?: "Music search failed."),
-                providerErrorName = cause.pythonErrorName,
+                providerErrorName = cause.providerErrorName,
             )
         }
         return MusicSearchError(
@@ -382,7 +472,7 @@ class MusicSearchClient internal constructor(
         )
     }
 
-    private fun mapPythonErrorType(pyErrorName: String?): MusicSearchErrorType = when (pyErrorName) {
+    private fun mapProviderErrorType(providerErrorName: String?): MusicSearchErrorType = when (providerErrorName) {
         "EmptyQueryError" -> MusicSearchErrorType.EMPTY_QUERY
         "ValueError" -> MusicSearchErrorType.INVALID_QUERY
         "UnsupportedProviderError" -> MusicSearchErrorType.UNSUPPORTED_PROVIDER

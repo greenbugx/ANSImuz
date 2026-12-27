@@ -551,7 +551,7 @@ class AnsimuzPlaybackServiceTest {
             // 2) HTTP 403 error from DataSource propagates via sessionExtras and survives reconnect.
             controller1.play(fakeStream(url = secretUrl, videoId = "err-403")).get(10L, TimeUnit.SECONDS)
             val errSnap = awaitSnapshot(controller1, description = "HTTP 403 ERROR") {
-                it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.HTTP_ERROR
+                it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.HTTP_AUTH_ERROR
             }
             assertEquals(403, errSnap.lastError?.httpStatusCode)
             assertFalse(errSnap.lastError!!.message.contains("SERVICE_SUPER_SECRET_403"))
@@ -560,7 +560,7 @@ class AnsimuzPlaybackServiceTest {
             controller2 = AnsimuzPlaybackController(app)
             controller2.connect().get(10L, TimeUnit.SECONDS)
             val reconnectedErr = awaitSnapshot(controller2, description = "reconnected ERROR") {
-                it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.HTTP_ERROR
+                it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.HTTP_AUTH_ERROR
             }
             assertEquals(403, reconnectedErr.lastError?.httpStatusCode)
             assertFalse(reconnectedErr.lastError!!.message.contains("SERVICE_SUPER_SECRET_403"))

@@ -295,6 +295,13 @@ You can safely clear all caches at any time from within ANSImuz by opening **Set
 
 ---
 
+## Credits
+
+- **Monochrome** ([monochrome-music/monochrome](https://github.com/monochrome-music/monochrome)): Android Home feed recommendations are powered by Monochrome's discovery service.
+- See [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for third-party software notices.
+
+---
+
 ## License
 
 See [LICENSE](LICENSE) for license information.

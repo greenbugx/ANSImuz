@@ -1,8 +1,15 @@
 package com.greenbugx.ansimuz.ui.screens
 
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,31 +19,361 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.greenbugx.ansimuz.playback.PlaybackConnectionState
 import com.greenbugx.ansimuz.playback.PlaybackSnapshot
+import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
+import com.greenbugx.ansimuz.ui.components.StatusPill
 import com.greenbugx.ansimuz.ui.state.SettingsUiState
 import com.greenbugx.ansimuz.ui.state.ThemePreference
+import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
+import com.greenbugx.ansimuz.ui.theme.LocalAnsimuzTypography
+import com.greenbugx.ansimuz.ui.theme.pressScale
+import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
 
 @Composable
 fun SettingsScreen(
+    onBack: () -> Unit,
+    onOpenAppearance: () -> Unit,
+    onOpenPlaybackService: () -> Unit,
+    onOpenResolverBackend: () -> Unit,
+    bottomPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val appVersion = remember(context) {
+        runCatching {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            info.versionName?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: "1.0.0"
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = 12.dp,
+            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        item(key = "settings_header", contentType = "settings_header") {
+            SettingsSubScreenHeader(
+                title = "Settings",
+                onBack = onBack,
+            )
+        }
+
+        item(key = "others_section", contentType = "settings_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsCategoryTitle("Others")
+                SettingsOptionCard(
+                    icon = AnsimuzIcons.Brush,
+                    title = "Appearance",
+                    subtitle = "Customize the look of the app",
+                    onClick = onOpenAppearance,
+                )
+            }
+        }
+
+        item(key = "developer_section", contentType = "settings_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsCategoryTitle("Developer")
+                SettingsOptionCard(
+                    icon = AnsimuzIcons.Disc,
+                    title = "Playback Service",
+                    subtitle = "Services status",
+                    onClick = onOpenPlaybackService,
+                )
+                SettingsOptionCard(
+                    icon = AnsimuzIcons.Terminal,
+                    title = "Resolver Backend",
+                    subtitle = "Realtime Backend Information",
+                    onClick = onOpenResolverBackend,
+                )
+            }
+        }
+
+        item(key = "settings_footer", contentType = "settings_footer") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "ANSImuz Android - Composed with \uD83D\uDC97 by 0xNA",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "Version $appVersion",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsAppearanceScreen(
     state: SettingsUiState,
+    onBack: () -> Unit,
+    onSelectTheme: (ThemePreference) -> Unit,
+    bottomPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = 12.dp,
+            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(key = "appearance_header", contentType = "settings_header") {
+            SettingsSubScreenHeader(
+                title = "Appearance",
+                onBack = onBack,
+            )
+        }
+
+        item(key = "theme_card", contentType = "settings_card") {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = AnsimuzIcons.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = "Theme",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    val reducedMotion = rememberReducedMotion()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ThemePreference.entries.forEach { pref ->
+                            val selected = state.themePreference == pref
+                            val interactionSource = remember { MutableInteractionSource() }
+                            val bgColor by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+                                label = "theme_chip_bg",
+                            )
+                            val fgColor by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+                                label = "theme_chip_fg",
+                            )
+                            val icon = when (pref) {
+                                ThemePreference.SYSTEM -> AnsimuzIcons.ThemeSystem
+                                ThemePreference.LIGHT -> AnsimuzIcons.ThemeLight
+                                ThemePreference.DARK -> AnsimuzIcons.ThemeDark
+                            }
+                            Surface(
+                                color = bgColor,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .pressScale(interactionSource, pressedScale = 0.95f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(
+                                        interactionSource = interactionSource,
+                                        indication = null,
+                                    ) { onSelectTheme(pref) },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = fgColor,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = pref.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = fgColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsPlaybackServiceScreen(
     connectionState: PlaybackConnectionState,
     playback: PlaybackSnapshot,
-    onSelectTheme: (ThemePreference) -> Unit,
+    onBack: () -> Unit,
     onReconnect: () -> Unit,
+    bottomPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = 12.dp,
+            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(key = "playback_header", contentType = "settings_header") {
+            SettingsSubScreenHeader(
+                title = "Playback Service",
+                onBack = onBack,
+            )
+        }
+
+        item(key = "playback_card", contentType = "settings_card") {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = AnsimuzIcons.Disc,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "Service Status",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        StatusPill(text = connectionState.name)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SettingsInfoRow(
+                        icon = AnsimuzIcons.Globe,
+                        label = "Connection",
+                        value = connectionState.name,
+                    )
+                    SettingsInfoRow(
+                        icon = AnsimuzIcons.Play,
+                        label = "State",
+                        value = playback.state.name,
+                    )
+                    playback.detectedMimeType?.let { mime ->
+                        SettingsInfoRow(
+                            icon = AnsimuzIcons.MusicNote,
+                            label = "Format",
+                            value = mime,
+                        )
+                    }
+                    playback.detectedSampleRateHz?.let { rate ->
+                        SettingsInfoRow(
+                            icon = AnsimuzIcons.Equalizer,
+                            label = "Sample rate",
+                            value = "$rate Hz",
+                        )
+                    }
+                    if (connectionState != PlaybackConnectionState.CONNECTED) {
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = onReconnect, shape = RoundedCornerShape(18.dp)) {
+                            Text("Reconnect")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsResolverBackendScreen(
+    state: SettingsUiState,
+    onBack: () -> Unit,
     onRefreshStatus: () -> Unit,
     bottomPadding: PaddingValues,
     modifier: Modifier = Modifier,
@@ -55,66 +392,22 @@ fun SettingsScreen(
             start = 18.dp,
             end = 18.dp,
             top = 12.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
-            Text(
-                text = "settings",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground,
+        item(key = "resolver_header", contentType = "settings_header") {
+            SettingsSubScreenHeader(
+                title = "Resolver Backend",
+                onBack = onBack,
             )
         }
 
-        item {
+        item(key = "resolver_runtime_card", contentType = "settings_card") {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Text(
-                        text = "Appearance",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemePreference.entries.forEach { pref ->
-                            val selected = state.themePreference == pref
-                            Surface(
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onSelectTheme(pref) },
-                            ) {
-                                Text(
-                                    text = pref.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -123,71 +416,50 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Playback service",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = connectionState.name,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    InfoRow("State", playback.state.name)
-                    playback.detectedMimeType?.let { InfoRow("Format", it) }
-                    playback.detectedSampleRateHz?.let { InfoRow("Sample rate", "$it Hz") }
-                    if (connectionState != PlaybackConnectionState.CONNECTED) {
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(onClick = onReconnect, shape = RoundedCornerShape(18.dp)) {
-                            Text("Reconnect")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = AnsimuzIcons.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "Backend",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Resolver backend",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
                         if (state.isLoadingStatus) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            StatusPill(text = "Refreshing…")
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     when {
                         state.resolverStatus != null -> {
                             val s = state.resolverStatus
-                            InfoRow("Python", s.pythonVersion)
-                            InfoRow("yt-dlp", s.ytdlpVersion)
-                            InfoRow("yt-dlp-ejs", s.ejsVersion)
-                            InfoRow("JS runtime", "${s.jsRuntime.engine ?: s.jsRuntime.mode} ${s.jsRuntime.version ?: ""}".trim())
-                            state.debugMetrics?.let { m ->
-                                InfoRow(
-                                    "Metadata cache",
-                                    "fresh ${m.metadataCacheHitsFresh} · stale ${m.metadataCacheHitsStale} · miss ${m.metadataCacheMisses}",
-                                )
-                                InfoRow(
-                                    "Stream cache",
-                                    "hits ${m.streamCacheHits} · entries ${m.streamCacheEntries} · probe ${m.probeSuccess}/${m.probeSuccess + m.probeFail}",
-                                )
-                                InfoRow("Endpoints", m.endpointSummary)
-                            }
+                            SettingsInfoRow(
+                                icon = AnsimuzIcons.Terminal,
+                                label = "Backend",
+                                value = s.pythonVersion,
+                            )
+                            SettingsInfoRow(
+                                icon = AnsimuzIcons.Play,
+                                label = "Stream resolver",
+                                value = s.ytdlpVersion,
+                            )
+                            SettingsInfoRow(
+                                icon = AnsimuzIcons.Sparkle,
+                                label = "Challenge JS",
+                                value = s.ejsVersion,
+                            )
+                            SettingsInfoRow(
+                                icon = AnsimuzIcons.Bolt,
+                                label = "JS runtime",
+                                value = "${s.jsRuntime.engine ?: s.jsRuntime.mode} ${s.jsRuntime.version ?: ""}".trim(),
+                            )
                         }
                         state.statusError != null -> {
                             Text(
@@ -204,42 +476,295 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     OutlinedButton(onClick = onRefreshStatus, shape = RoundedCornerShape(18.dp)) {
+                        Icon(
+                            imageVector = AnsimuzIcons.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text("Refresh status")
                     }
                 }
             }
         }
 
-        item {
-            Text(
-                text = "ANSImuz Android · YouTube Music playback · Spotify metadata-only search",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
+        state.debugMetrics?.let { m ->
+            item(key = "metadata_cache_card", contentType = "settings_card") {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        SettingsCardHeader(
+                            icon = AnsimuzIcons.Database,
+                            title = "Metadata cache",
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        SettingsInfoRow(label = "Fresh hits", value = m.metadataCacheHitsFresh.toString())
+                        SettingsInfoRow(label = "Stale hits", value = m.metadataCacheHitsStale.toString())
+                        SettingsInfoRow(label = "Misses", value = m.metadataCacheMisses.toString())
+                    }
+                }
+            }
+
+            item(key = "stream_cache_card", contentType = "settings_card") {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        SettingsCardHeader(
+                            icon = AnsimuzIcons.Bolt,
+                            title = "Stream cache",
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        SettingsInfoRow(label = "Hits", value = m.streamCacheHits.toString())
+                        SettingsInfoRow(label = "Entries", value = m.streamCacheEntries.toString())
+                        SettingsInfoRow(label = "Misses", value = m.streamCacheMisses.toString())
+                    }
+                }
+            }
+
+            item(key = "endpoints_card", contentType = "settings_card") {
+                val parsedEndpoints = remember(m.endpointSummary) {
+                    parseEndpointSummaryRows(m.endpointSummary)
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        SettingsCardHeader(
+                            icon = AnsimuzIcons.Globe,
+                            title = "Endpoints",
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        if (parsedEndpoints.isNotEmpty()) {
+                            parsedEndpoints.forEach { (label, value) ->
+                                SettingsInfoRow(label = label, value = value)
+                            }
+                        } else {
+                            Text(
+                                text = m.endpointSummary,
+                                style = LocalAnsimuzTypography.current.monoDiagnostic,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSubScreenHeader(
+    title: String,
+    onBack: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onBack),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = AnsimuzIcons.ArrowBack,
+                    contentDescription = "Back",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SettingsCategoryTitle(title: String) {
+    Text(
+        text = title,
+        style = LocalAnsimuzTypography.current.sectionHeader,
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.padding(horizontal = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsCardHeader(
+    icon: ImageVector,
+    title: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun SettingsOptionCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = AnsimuzIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
+private fun SettingsInfoRow(
+    label: String,
+    value: String,
+    icon: ImageVector? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp),
+            .padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
+            style = LocalAnsimuzTypography.current.monoDiagnostic,
             color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.2f),
         )
+    }
+}
+
+private fun parseEndpointSummaryRows(summary: String): List<Pair<String, String>> {
+    if (summary.isBlank()) return emptyList()
+    return summary.split(',').mapNotNull { part ->
+        val idx = part.indexOf('=')
+        if (idx <= 0) return@mapNotNull null
+        val rawKey = part.substring(0, idx).trim()
+        val rawValue = part.substring(idx + 1).trim()
+        if (rawKey.isEmpty() || rawValue.isEmpty()) return@mapNotNull null
+        val label = when (rawKey) {
+            "requests" -> "Requests"
+            "failures" -> "Failures"
+            "rateLimited" -> "Rate limited"
+            "avgLatencyMs" -> "Avg latency"
+            "statusCodes" -> "Status codes"
+            else -> rawKey
+        }
+        val value = if (rawKey == "avgLatencyMs") "$rawValue ms" else rawValue
+        label to value
     }
 }

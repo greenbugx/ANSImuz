@@ -54,9 +54,10 @@ fun AnsimuzArtwork(
     containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onLoadedDimensions: ((widthPx: Int, heightPx: Int) -> Unit)? = null,
+    crossfade: Boolean = true,
 ) {
     val resolvedUrl = remember(url, sizeTier) {
-        selectArtworkUrlForTier(url, sizeTier)
+        resolveArtworkData(url, sizeTier)
     }
     var loadFailed by remember(resolvedUrl) { mutableStateOf(false) }
 
@@ -74,7 +75,7 @@ fun AnsimuzArtwork(
         )
         if (resolvedUrl != null && !loadFailed) {
             val context = LocalContext.current
-            val request = remember(resolvedUrl, sizeTier, contentScale) {
+            val request = remember(resolvedUrl, sizeTier, contentScale, crossfade) {
                 ImageRequest.Builder(context)
                     .data(resolvedUrl)
                     .memoryCacheKey(resolvedUrl)
@@ -84,7 +85,7 @@ fun AnsimuzArtwork(
                     .size(Size(sizeTier.targetPx, sizeTier.targetPx))
                     .precision(Precision.INEXACT)
                     .scale(if (contentScale == ContentScale.Fit) Scale.FIT else Scale.FILL)
-                    .crossfade(true)
+                    .crossfade(crossfade)
                     .build()
             }
             AsyncImage(
@@ -102,4 +103,14 @@ fun AnsimuzArtwork(
             )
         }
     }
+}
+
+private fun resolveArtworkData(rawUrl: String?, sizeTier: ArtworkSizeTier): String? {
+    val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (trimmed.startsWith("file://", ignoreCase = true) ||
+        trimmed.startsWith("content://", ignoreCase = true)
+    ) {
+        return trimmed
+    }
+    return selectArtworkUrlForTier(trimmed, sizeTier)
 }

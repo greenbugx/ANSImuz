@@ -1,7 +1,11 @@
 package com.greenbugx.ansimuz.music
 
+import com.greenbugx.ansimuz.music.catalog.SongAboutParser
 import com.greenbugx.ansimuz.playback.AnsimuzPlaybackController
+import com.greenbugx.ansimuz.playback.PlaybackContextType
 import com.greenbugx.ansimuz.playback.QueueEntry
+import com.greenbugx.ansimuz.playback.QueueEntryOrigin
+import com.greenbugx.ansimuz.playback.QueuePlaybackContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
@@ -18,12 +22,12 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * Design rules:
  * - Reuses `MusicBackendClient`'s single daemon executor (`ansimuz-music-backend`).
- * - Never blocks the Android main thread, never initializes Spotify or yt-dlp,
+ * - Never blocks the Android main thread, never initializes legacy providers,
  *   and never sends large catalog payloads over MediaSession Binder extras.
  * - Uses per-family monotonic request-generation tracking and cooperative
  *   cancellation so late responses from superseded requests are marked
- *   [MusicCatalogErrorType.CANCELLED] (note: in-flight Python HTTP calls run
- *   safely to completion and their stale results are discarded).
+ *   [MusicCatalogErrorType.CANCELLED] (in-flight work completes and its stale
+ *   result is discarded).
  * - Catalog-to-queue helpers preserve original track ordering, generate unique
  *   [QueueEntry.queueId] values, never pre-resolve audio streams, and report
  *   unavailable/skipped tracks explicitly.
@@ -34,6 +38,9 @@ class MusicCatalogClient internal constructor(
     private val albumInvoker: (String) -> CompletableFuture<String>,
     private val playlistInvoker: (String, Int, Int) -> CompletableFuture<String>,
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    private val songAboutInvoker: (String) -> CompletableFuture<SongAboutDetails> = {
+        CompletableFuture.completedFuture(SongAboutDetails())
+    },
 ) {
     constructor(backend: MusicBackendClient) : this(
         artistInvoker = { id -> backend.getArtistJson(id) },
@@ -43,27 +50,45 @@ class MusicCatalogClient internal constructor(
         albumInvoker = { id -> backend.getAlbumJson(id) },
         playlistInvoker = { id, limit, offset -> backend.getPlaylistJson(id, limit, offset) },
         timeoutMs = DEFAULT_TIMEOUT_MS,
+        songAboutInvoker = { videoId -> backend.getSongAbout(videoId) },
     )
 
     private val artistGen = AtomicLong(0L)
     private val artistAlbumsGen = AtomicLong(0L)
     private val albumGen = AtomicLong(0L)
     private val playlistGen = AtomicLong(0L)
+    private val playlistPageGen = AtomicLong(0L)
 
     private val activeArtistFuture = AtomicReference<CompletableFuture<String>?>(null)
     private val activeArtistAlbumsFuture = AtomicReference<CompletableFuture<String>?>(null)
     private val activeAlbumFuture = AtomicReference<CompletableFuture<String>?>(null)
     private val activePlaylistFuture = AtomicReference<CompletableFuture<String>?>(null)
+    private val activePlaylistPageFuture = AtomicReference<CompletableFuture<String>?>(null)
 
     fun cancelActiveRequests() {
         artistGen.incrementAndGet()
         artistAlbumsGen.incrementAndGet()
         albumGen.incrementAndGet()
         playlistGen.incrementAndGet()
+        playlistPageGen.incrementAndGet()
         activeArtistFuture.getAndSet(null)?.cancel(true)
         activeArtistAlbumsFuture.getAndSet(null)?.cancel(true)
         activeAlbumFuture.getAndSet(null)?.cancel(true)
         activePlaylistFuture.getAndSet(null)?.cancel(true)
+        activePlaylistPageFuture.getAndSet(null)?.cancel(true)
+    }
+
+    private fun cancelActivePlaylistPages() {
+        playlistPageGen.incrementAndGet()
+        activePlaylistPageFuture.getAndSet(null)?.cancel(true)
+    }
+
+    fun getSongAbout(videoId: String): CompletableFuture<SongAboutDetails> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty() || validateId(cleanId, "videoId") != null) {
+            return CompletableFuture.completedFuture(SongAboutDetails())
+        }
+        return songAboutInvoker(cleanId)
     }
 
     fun getArtist(artistId: String): CompletableFuture<MusicCatalogResponse<MusicArtist>> {
@@ -133,6 +158,25 @@ class MusicCatalogClient internal constructor(
         playlistId: String,
         limit: Int = DEFAULT_PLAYLIST_PAGE_LIMIT,
         offset: Int = 0,
+    ): CompletableFuture<MusicCatalogResponse<MusicPlaylist>> =
+        getPlaylistInternal(playlistId, limit, offset, isPage = false)
+
+    /**
+     * Requests a playlist page using an independent cancellation slot so loading
+     * page 2+ never cancels (or is cancelled by) initial playlist details.
+     */
+    fun getPlaylistPage(
+        playlistId: String,
+        limit: Int = DEFAULT_PLAYLIST_PAGE_LIMIT,
+        offset: Int = 0,
+    ): CompletableFuture<MusicCatalogResponse<MusicPlaylist>> =
+        getPlaylistInternal(playlistId, limit, offset, isPage = true)
+
+    private fun getPlaylistInternal(
+        playlistId: String,
+        limit: Int,
+        offset: Int,
+        isPage: Boolean,
     ): CompletableFuture<MusicCatalogResponse<MusicPlaylist>> {
         val cleanId = playlistId.trim()
         validateId(cleanId, "playlistId")?.let { err ->
@@ -160,60 +204,127 @@ class MusicCatalogClient internal constructor(
                 ),
             )
         }
+        if (!isPage) {
+            cancelActivePlaylistPages()
+        }
         return executeRequest(
-            genCounter = playlistGen,
-            activeRef = activePlaylistFuture,
+            genCounter = if (isPage) playlistPageGen else playlistGen,
+            activeRef = if (isPage) activePlaylistPageFuture else activePlaylistFuture,
             invoke = { playlistInvoker(cleanId, limit, offset) },
             parse = ::parsePlaylist,
         )
     }
 
-    // --- Catalog-to-Queue integration ---
+    // Catalog-to-Queue integration
+
+    fun playCatalogTracks(
+        tracks: List<MusicCatalogTrack>,
+        startTrackIndex: Int,
+        controller: AnsimuzPlaybackController,
+        contextType: PlaybackContextType = PlaybackContextType.MANUAL_QUEUE,
+        sourceId: String? = null,
+    ): CompletableFuture<CatalogQueueResult> =
+        replaceQueueWithTracks(
+            tracks = tracks,
+            controller = controller,
+            startTrackIndex = startTrackIndex,
+            autoPlay = true,
+            contextType = contextType,
+            sourceId = sourceId,
+        )
 
     fun playCatalogTrack(
         track: MusicCatalogTrack,
         controller: AnsimuzPlaybackController,
+        contextType: PlaybackContextType = PlaybackContextType.STANDALONE_SONG,
+        sourceId: String? = null,
     ): CompletableFuture<Unit> {
-        val entry = track.toQueueEntry() ?: return failedCatalogFuture(
+        val raw = track.toQueueEntry() ?: return failedCatalogFuture(
             MusicCatalogErrorType.TRACK_UNAVAILABLE,
             track.unavailableReason ?: "Selected catalog track is unavailable for playback.",
         )
-        return controller.replaceQueue(listOf(entry), startIndex = 0, autoPlay = true)
+        val entry = if (contextType.isProtectedCollection) {
+            raw.copy(origin = QueueEntryOrigin.COLLECTION)
+        } else {
+            raw
+        }
+        val playbackContext = QueuePlaybackContext.create(
+            type = contextType,
+            initialSeedVideoId = track.providerId ?: entry.mediaId,
+            sourceId = sourceId,
+        )
+        return controller.replaceQueue(
+            entries = listOf(entry),
+            startIndex = 0,
+            autoPlay = true,
+            playbackContext = playbackContext,
+        )
     }
 
     fun addAlbumToQueue(
         album: MusicAlbum,
         controller: AnsimuzPlaybackController,
-    ): CompletableFuture<CatalogQueueResult> = addTracksToQueue(album.tracks, controller)
+    ): CompletableFuture<CatalogQueueResult> = addTracksToQueue(
+        tracks = album.tracks,
+        controller = controller,
+        contextType = PlaybackContextType.ALBUM,
+        sourceId = album.albumId,
+    )
 
     fun replaceQueueWithAlbum(
         album: MusicAlbum,
         controller: AnsimuzPlaybackController,
         startTrackIndex: Int = 0,
         autoPlay: Boolean = true,
+        shuffleEnabled: Boolean? = null,
     ): CompletableFuture<CatalogQueueResult> =
-        replaceQueueWithTracks(album.tracks, controller, startTrackIndex, autoPlay)
+        replaceQueueWithTracks(
+            tracks = album.tracks,
+            controller = controller,
+            startTrackIndex = startTrackIndex,
+            autoPlay = autoPlay,
+            shuffleEnabled = shuffleEnabled,
+            contextType = PlaybackContextType.ALBUM,
+            sourceId = album.albumId,
+        )
 
     fun addPlaylistToQueue(
         playlist: MusicPlaylist,
         controller: AnsimuzPlaybackController,
-    ): CompletableFuture<CatalogQueueResult> = addTracksToQueue(playlist.tracks, controller)
+    ): CompletableFuture<CatalogQueueResult> = addTracksToQueue(
+        tracks = playlist.tracks,
+        controller = controller,
+        contextType = PlaybackContextType.PLAYLIST,
+        sourceId = playlist.playlistId,
+    )
 
     fun replaceQueueWithPlaylist(
         playlist: MusicPlaylist,
         controller: AnsimuzPlaybackController,
         startTrackIndex: Int = 0,
         autoPlay: Boolean = true,
+        shuffleEnabled: Boolean? = null,
     ): CompletableFuture<CatalogQueueResult> =
-        replaceQueueWithTracks(playlist.tracks, controller, startTrackIndex, autoPlay)
+        replaceQueueWithTracks(
+            tracks = playlist.tracks,
+            controller = controller,
+            startTrackIndex = startTrackIndex,
+            autoPlay = autoPlay,
+            shuffleEnabled = shuffleEnabled,
+            contextType = PlaybackContextType.PLAYLIST,
+            sourceId = playlist.playlistId,
+        )
 
-    private fun convertTracks(tracks: List<MusicCatalogTrack>): Pair<List<QueueEntry>, List<SkippedCatalogTrack>> {
+    private fun convertTracks(
+        tracks: List<MusicCatalogTrack>,
+        origin: QueueEntryOrigin,
+    ): Pair<List<QueueEntry>, List<SkippedCatalogTrack>> {
         val entries = ArrayList<QueueEntry>(tracks.size)
         val skipped = ArrayList<SkippedCatalogTrack>()
         for ((index, track) in tracks.withIndex()) {
-            val entry = track.toQueueEntry()
-            if (entry != null) {
-                entries.add(entry)
+            val raw = track.toQueueEntry()
+            if (raw != null) {
+                entries.add(if (raw.origin == origin) raw else raw.copy(origin = origin))
             } else {
                 skipped.add(
                     SkippedCatalogTrack(
@@ -231,12 +342,24 @@ class MusicCatalogClient internal constructor(
     private fun addTracksToQueue(
         tracks: List<MusicCatalogTrack>,
         controller: AnsimuzPlaybackController,
+        contextType: PlaybackContextType = PlaybackContextType.MANUAL_QUEUE,
+        sourceId: String? = null,
     ): CompletableFuture<CatalogQueueResult> {
-        val (entries, skipped) = convertTracks(tracks)
+        val origin = if (contextType.isProtectedCollection) {
+            QueueEntryOrigin.COLLECTION
+        } else {
+            QueueEntryOrigin.MANUAL
+        }
+        val (entries, skipped) = convertTracks(tracks, origin)
         if (entries.isEmpty()) {
             return CompletableFuture.completedFuture(CatalogQueueResult(addedCount = 0, skippedTracks = skipped))
         }
-        return controller.addQueueEntries(entries).thenApply {
+        val hint = QueuePlaybackContext.create(
+            type = contextType,
+            initialSeedVideoId = entries.firstOrNull()?.mediaId,
+            sourceId = sourceId,
+        )
+        return controller.addQueueEntries(entries, contextHint = hint).thenApply {
             CatalogQueueResult(addedCount = entries.size, skippedTracks = skipped)
         }
     }
@@ -246,6 +369,9 @@ class MusicCatalogClient internal constructor(
         controller: AnsimuzPlaybackController,
         startTrackIndex: Int,
         autoPlay: Boolean,
+        shuffleEnabled: Boolean? = null,
+        contextType: PlaybackContextType = PlaybackContextType.MANUAL_QUEUE,
+        sourceId: String? = null,
     ): CompletableFuture<CatalogQueueResult> {
         if (tracks.isEmpty()) {
             return controller.clearQueue().thenApply { CatalogQueueResult(addedCount = 0) }
@@ -257,13 +383,19 @@ class MusicCatalogClient internal constructor(
             )
         }
 
+        val origin = if (contextType.isProtectedCollection) {
+            QueueEntryOrigin.COLLECTION
+        } else {
+            QueueEntryOrigin.DEFAULT
+        }
         val entries = ArrayList<QueueEntry>(tracks.size)
         val skipped = ArrayList<SkippedCatalogTrack>()
         var mappedStartIndex = -1
 
         for ((index, track) in tracks.withIndex()) {
-            val entry = track.toQueueEntry()
-            if (entry != null) {
+            val raw = track.toQueueEntry()
+            if (raw != null) {
+                val entry = if (raw.origin == origin) raw else raw.copy(origin = origin)
                 if (index == startTrackIndex) {
                     mappedStartIndex = entries.size
                 }
@@ -292,7 +424,23 @@ class MusicCatalogClient internal constructor(
                 "Selected starting track is unavailable for playback.",
             )
         }
-        return controller.replaceQueue(entries, startIndex = mappedStartIndex, autoPlay = autoPlay).thenApply {
+        val effectiveType = if (entries.size == 1 && !contextType.isProtectedCollection) {
+            PlaybackContextType.STANDALONE_SONG
+        } else {
+            contextType
+        }
+        val playbackContext = QueuePlaybackContext.create(
+            type = effectiveType,
+            initialSeedVideoId = entries[mappedStartIndex].mediaId,
+            sourceId = sourceId,
+        )
+        return controller.replaceQueue(
+            entries,
+            startIndex = mappedStartIndex,
+            autoPlay = autoPlay,
+            shuffleEnabled = shuffleEnabled,
+            playbackContext = playbackContext,
+        ).thenApply {
             CatalogQueueResult(addedCount = entries.size, skippedTracks = skipped)
         }
     }
@@ -380,19 +528,19 @@ class MusicCatalogClient internal constructor(
                 provider = MusicProvider.YOUTUBE_MUSIC,
                 error = MusicCatalogError(
                     MusicCatalogErrorType.MALFORMED_RESPONSE,
-                    "Catalog bridge returned invalid JSON.",
+                    "Music backend returned invalid JSON.",
                 ),
             )
         }
         if (!json.optBoolean("ok", false)) {
-            val pyType = json.optString("errorType").takeIf { it.isNotBlank() }
+            val providerErrorType = json.optString("errorType").takeIf { it.isNotBlank() }
             val message = sanitizeMessage(json.optString("error"))
             return MusicCatalogResponse(
                 provider = MusicProvider.YOUTUBE_MUSIC,
                 error = MusicCatalogError(
-                    errorType = mapPythonErrorType(pyType),
+                    errorType = mapProviderErrorType(providerErrorType),
                     message = message,
-                    providerErrorName = pyType,
+                    providerErrorName = providerErrorType,
                 ),
             )
         }
@@ -460,7 +608,8 @@ class MusicCatalogClient internal constructor(
 
     private fun parseAlbum(json: JSONObject): MusicCatalogResponse<MusicAlbum> {
         val obj = json.getJSONObject("album")
-        val tracks = parseTracks(obj.optJSONArray("tracks"))
+        val albumArtists = parseArtistRefs(obj.optJSONArray("artists"))
+        val tracks = parseTracks(obj.optJSONArray("tracks"), fallbackArtists = albumArtists)
         val album = MusicAlbum(
             provider = MusicProvider.YOUTUBE_MUSIC,
             albumId = obj.requireNonBlank("albumId"),
@@ -468,7 +617,7 @@ class MusicCatalogClient internal constructor(
             type = obj.optNullable("type"),
             description = obj.optNullable("description"),
             year = obj.optNullable("year"),
-            artists = parseArtistRefs(obj.optJSONArray("artists")),
+            artists = albumArtists,
             artworkUrl = obj.optHttpsUrl("artworkUrl"),
             audioPlaylistId = obj.optNullable("audioPlaylistId"),
             trackCount = obj.optInt("trackCount", tracks.size).coerceAtLeast(0),
@@ -550,7 +699,10 @@ class MusicCatalogClient internal constructor(
         }
     }
 
-    private fun parseTracks(arr: JSONArray?): List<MusicCatalogTrack> {
+    private fun parseTracks(
+        arr: JSONArray?,
+        fallbackArtists: List<CatalogArtistRef> = emptyList(),
+    ): List<MusicCatalogTrack> {
         if (arr == null) return emptyList()
         return buildList(arr.length()) {
             for (i in 0 until arr.length()) {
@@ -563,13 +715,21 @@ class MusicCatalogClient internal constructor(
                 } else {
                     TrackPlayability.METADATA_ONLY
                 }
+                val rawArtists = parseArtistRefs(item.optJSONArray("artists"))
+                val extractedPlayCount = item.optNullable("playCount")
+                    ?.let { SongAboutParser.normalizePlayCount(it) }
+                    ?: rawArtists.firstOrNull {
+                        it.artistId.isNullOrBlank() && SongAboutParser.isPlayOrViewCountText(it.name)
+                    }?.name?.let { SongAboutParser.normalizePlayCount(it) }
+                val parsedArtists = rawArtists
+                    .filterNot { it.artistId.isNullOrBlank() && SongAboutParser.isPlayOrViewCountText(it.name) }
                 add(
                     MusicCatalogTrack(
                         provider = MusicProvider.YOUTUBE_MUSIC,
                         providerId = item.optNullable("providerId"),
                         setVideoId = item.optNullable("setVideoId"),
                         title = title,
-                        artists = parseArtistRefs(item.optJSONArray("artists")),
+                        artists = parsedArtists.ifEmpty { fallbackArtists },
                         album = item.optNullable("album"),
                         albumId = item.optNullable("albumId"),
                         durationMs = item.optPositiveLong("durationMs"),
@@ -577,6 +737,7 @@ class MusicCatalogClient internal constructor(
                         sourceUrl = sourceUrl,
                         position = item.optInt("position", i).coerceAtLeast(0),
                         trackNumber = item.optPositiveInt("trackNumber"),
+                        playCount = extractedPlayCount,
                         playability = playability,
                         unavailableReason = item.optNullable("unavailableReason"),
                     ),
@@ -604,7 +765,7 @@ class MusicCatalogClient internal constructor(
                 MusicBackendErrorType.INVALID_URL -> MusicCatalogErrorType.INVALID_ID
                 else -> MusicCatalogErrorType.PROVIDER_INIT_FAILED
             }
-            return MusicCatalogError(type, sanitizeMessage(cause.message ?: "Catalog error."), cause.pythonErrorName)
+            return MusicCatalogError(type, sanitizeMessage(cause.message ?: "Catalog error."), cause.providerErrorName)
         }
         return MusicCatalogError(
             MusicCatalogErrorType.UNEXPECTED_ERROR,
@@ -613,7 +774,7 @@ class MusicCatalogClient internal constructor(
         )
     }
 
-    private fun mapPythonErrorType(pyType: String?): MusicCatalogErrorType = when (pyType) {
+    private fun mapProviderErrorType(providerErrorType: String?): MusicCatalogErrorType = when (providerErrorType) {
         "InvalidCatalogIdError" -> MusicCatalogErrorType.INVALID_ID
         "ValueError" -> MusicCatalogErrorType.INVALID_ARGUMENT
         "CatalogUnavailableError", "TrackNotFoundError" -> MusicCatalogErrorType.UNAVAILABLE

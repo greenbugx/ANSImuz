@@ -76,6 +76,9 @@ class AnsimuzPlaybackController(
     private var detectedSampleRateHz: Int? = null
     private var detectedChannelCount: Int? = null
     private var lastControllerExtras: Bundle = Bundle.EMPTY
+    private var pendingLocalSeekMs: Long? = null
+    private var pendingLocalSeekSeq: Long = 0L
+    private var inFlightLocalSeeks: Int = 0
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) = publishPlaybackState()
@@ -106,6 +109,9 @@ class AnsimuzPlaybackController(
     private val sessionControllerListener = object : MediaController.Listener {
         override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
             lastControllerExtras = extras
+            if (inFlightLocalSeeks == 0) {
+                pendingLocalSeekMs = null
+            }
             publishAllState()
         }
 
@@ -250,12 +256,36 @@ class AnsimuzPlaybackController(
         runOnMain {
             val controller = mediaController ?: return@runOnMain
             val duration = controller.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                ?: currentQueueSnapshot.currentEntry?.durationMs?.takeIf { it > 0L }
             val clamped = if (duration != null) {
                 positionMs.coerceIn(0L, duration)
             } else {
                 positionMs.coerceAtLeast(0L)
             }
-            controller.seekTo(clamped)
+            if (currentSnapshot.activeStream != null && currentSnapshot.lastError == null) {
+                controller.seekTo(clamped)
+                return@runOnMain
+            }
+            if (currentQueueSnapshot.currentEntry == null) return@runOnMain
+            val seq = ++pendingLocalSeekSeq
+            inFlightLocalSeeks += 1
+            pendingLocalSeekMs = clamped
+            publishPlaybackState()
+            val args = Bundle().apply {
+                putLong(PlaybackSessionContract.ARG_POSITION_MS, clamped)
+            }
+            sendInternalCommand(PlaybackSessionContract.COMMAND_SEEK_POSITION, args)
+                .whenComplete { _, err ->
+                    runOnMain {
+                        inFlightLocalSeeks = (inFlightLocalSeeks - 1).coerceAtLeast(0)
+                        if (pendingLocalSeekSeq == seq || inFlightLocalSeeks == 0) {
+                            pendingLocalSeekMs = null
+                            if (err != null || inFlightLocalSeeks == 0) {
+                                publishPlaybackState()
+                            }
+                        }
+                    }
+                }
         }
     }
 
@@ -263,12 +293,14 @@ class AnsimuzPlaybackController(
         sendInternalCommand(PlaybackSessionContract.COMMAND_STOP_AND_CLEAR, Bundle.EMPTY)
     }
 
-    // --- Queue operations (async, fail explicitly when disconnected) ---
+    // Queue operations (async, fail explicitly when disconnected)
 
     fun replaceQueue(
         entries: List<QueueEntry>,
         startIndex: Int = 0,
         autoPlay: Boolean = false,
+        shuffleEnabled: Boolean? = null,
+        playbackContext: QueuePlaybackContext? = null,
     ): CompletableFuture<Unit> = sendInternalCommand(
         PlaybackSessionContract.COMMAND_REPLACE_QUEUE,
         Bundle().apply {
@@ -278,31 +310,49 @@ class AnsimuzPlaybackController(
             )
             putInt(PlaybackSessionContract.ARG_START_INDEX, startIndex)
             putBoolean(PlaybackSessionContract.ARG_AUTO_PLAY, autoPlay)
+            if (shuffleEnabled != null) {
+                putBoolean(PlaybackSessionContract.ARG_HAS_SHUFFLE, true)
+                putBoolean(PlaybackSessionContract.ARG_SHUFFLE_ENABLED, shuffleEnabled)
+            }
+            PlaybackSessionContract.encodePlaybackContextArgs(this, playbackContext)
         },
     )
 
-    fun addQueueEntry(entry: QueueEntry): CompletableFuture<Unit> = sendInternalCommand(
+    fun addQueueEntry(
+        entry: QueueEntry,
+        contextHint: QueuePlaybackContext? = null,
+    ): CompletableFuture<Unit> = sendInternalCommand(
         PlaybackSessionContract.COMMAND_ADD_QUEUE_ENTRY,
         Bundle().apply {
             putBundle(PlaybackSessionContract.ARG_QUEUE_ENTRY, PlaybackSessionContract.encodeQueueEntry(entry))
+            PlaybackSessionContract.encodePlaybackContextArgs(this, contextHint)
         },
     )
 
-    fun addQueueEntries(entries: List<QueueEntry>): CompletableFuture<Unit> = sendInternalCommand(
+    fun addQueueEntries(
+        entries: List<QueueEntry>,
+        contextHint: QueuePlaybackContext? = null,
+    ): CompletableFuture<Unit> = sendInternalCommand(
         PlaybackSessionContract.COMMAND_ADD_QUEUE_ENTRIES,
         Bundle().apply {
             putParcelableArrayList(
                 PlaybackSessionContract.ARG_QUEUE_ENTRIES,
                 PlaybackSessionContract.encodeQueueEntries(entries),
             )
+            PlaybackSessionContract.encodePlaybackContextArgs(this, contextHint)
         },
     )
 
-    fun insertQueueEntry(index: Int, entry: QueueEntry): CompletableFuture<Unit> = sendInternalCommand(
+    fun insertQueueEntry(
+        index: Int,
+        entry: QueueEntry,
+        contextHint: QueuePlaybackContext? = null,
+    ): CompletableFuture<Unit> = sendInternalCommand(
         PlaybackSessionContract.COMMAND_INSERT_QUEUE_ENTRY,
         Bundle().apply {
             putInt(PlaybackSessionContract.ARG_INDEX, index)
             putBundle(PlaybackSessionContract.ARG_QUEUE_ENTRY, PlaybackSessionContract.encodeQueueEntry(entry))
+            PlaybackSessionContract.encodePlaybackContextArgs(this, contextHint)
         },
     )
 
@@ -471,6 +521,8 @@ class AnsimuzPlaybackController(
         }
         mediaController?.removeListener(playerListener)
         mediaController = null
+        pendingLocalSeekMs = null
+        inFlightLocalSeeks = 0
         controllerFuture?.let { future ->
             controllerFuture = null
             MediaController.releaseFuture(future)
@@ -543,8 +595,9 @@ class AnsimuzPlaybackController(
             ?: controller.mediaMetadata.durationMs?.takeIf { it >= 0L }
 
         val restoredPosMs = if (activeStream == null && controller.playbackState == Player.STATE_IDLE) {
-            PlaybackSessionContract.decodeRestoredPositionMs(extras)
+            pendingLocalSeekMs ?: PlaybackSessionContract.decodeRestoredPositionMs(extras)
         } else {
+            pendingLocalSeekMs = null
             null
         }
 
@@ -578,7 +631,10 @@ class AnsimuzPlaybackController(
         val controller = mediaController ?: return
         val playbackSnap = buildPlaybackSnapshot(controller)
         currentSnapshot = playbackSnap
-        val queueSnap = PlaybackSessionContract.decodeQueueSnapshot(lastControllerExtras)
+        val queueSnap = PlaybackSessionContract.decodeQueueSnapshot(
+            lastControllerExtras,
+            fallbackEntries = currentQueueSnapshot.entries,
+        )
         currentQueueSnapshot = queueSnap
         notifyPlaybackListeners(playbackSnap)
         for (listener in queueListeners) {

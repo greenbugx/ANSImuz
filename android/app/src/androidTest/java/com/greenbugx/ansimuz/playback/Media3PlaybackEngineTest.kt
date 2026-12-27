@@ -499,7 +499,7 @@ class Media3PlaybackEngineTest {
         ) { _, engine ->
             runOnMain { engine.play(fakeStream(url = secretUrl)) }
             val errSnap = awaitSnapshot(engine, description = "HTTP 403 error") { it.state == PlaybackState.ERROR }
-            assertEquals(PlaybackErrorKind.HTTP_ERROR, errSnap.lastError?.kind)
+            assertEquals(PlaybackErrorKind.HTTP_AUTH_ERROR, errSnap.lastError?.kind)
             assertEquals(403, errSnap.lastError?.httpStatusCode)
             assertNotNull(errSnap.lastError?.media3ErrorCode)
             assertFalse(errSnap.lastError!!.message.contains("SUPER_SECRET_403"))
@@ -507,7 +507,7 @@ class Media3PlaybackEngineTest {
             Thread.sleep(250L)
             val persisted = mainSnapshot(engine)
             assertEquals(PlaybackState.ERROR, persisted.state)
-            assertEquals(PlaybackErrorKind.HTTP_ERROR, persisted.lastError?.kind)
+            assertEquals(PlaybackErrorKind.HTTP_AUTH_ERROR, persisted.lastError?.kind)
 
             runOnMain { engine.stop() }
             assertEquals(PlaybackState.IDLE, mainSnapshot(engine).state)
@@ -542,7 +542,7 @@ class Media3PlaybackEngineTest {
         ) { _, engine ->
             runOnMain { engine.play(fakeStream(url = secretUrl)) }
             val errSnap = awaitSnapshot(engine, description = "network error") { it.state == PlaybackState.ERROR }
-            assertEquals(PlaybackErrorKind.NETWORK_ERROR, errSnap.lastError?.kind)
+            assertEquals(PlaybackErrorKind.CONNECTION_RESET, errSnap.lastError?.kind)
             assertFalse(errSnap.lastError!!.message.contains("SUPER_SECRET_403"))
             assertFalse((errSnap.lastError.causeSummary ?: "").contains("SUPER_SECRET_403"))
         }
@@ -713,6 +713,140 @@ class Media3PlaybackEngineTest {
             }
             assertNull(stopped.activeStream)
         }
+    }
+
+    @Test
+    fun boundedRangeDataSourceChunksByRangeAndServesStreamHeadCache() {
+        val totalSize = 210_000
+        val payload = ByteArray(totalSize) { idx -> ((idx * 31 + 7) and 0xFF).toByte() }
+        val chunkSize = 64 * 1024L
+        val openedRanges = CopyOnWriteArrayList<Pair<Long, Long>>()
+
+        val recordingUpstream = DataSource.Factory {
+            object : BaseDataSource(false) {
+                private var uri: Uri? = null
+                private var pos = 0
+                private var rem = 0
+                private var opened = false
+
+                override fun open(dataSpec: DataSpec): Long {
+                    uri = dataSpec.uri
+                    transferInitializing(dataSpec)
+                    openedRanges.add(dataSpec.position to dataSpec.length)
+                    pos = dataSpec.position.toInt().coerceIn(0, payload.size)
+                    rem = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                        dataSpec.length.toInt().coerceAtMost(payload.size - pos)
+                    } else {
+                        payload.size - pos
+                    }
+                    opened = true
+                    transferStarted(dataSpec)
+                    return rem.toLong()
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    if (length == 0) return 0
+                    if (rem <= 0) return C.RESULT_END_OF_INPUT
+                    val n = minOf(length, rem)
+                    System.arraycopy(payload, pos, buffer, offset, n)
+                    pos += n
+                    rem -= n
+                    bytesTransferred(n)
+                    return n
+                }
+
+                override fun getUri(): Uri? = uri
+
+                override fun close() {
+                    uri = null
+                    if (opened) {
+                        opened = false
+                        transferEnded()
+                    }
+                }
+            }
+        }
+
+        // 1) Without head cache: open() + read() splits into <= chunkSize range windows.
+        val headCache = StreamHeadCache(maxEntries = 2)
+        val rangedFactory = BoundedRangeDataSource.Factory(
+            upstreamFactory = recordingUpstream,
+            contentLengthHint = totalSize.toLong(),
+            chunkBytesHint = chunkSize,
+            headCache = headCache,
+        )
+        val streamUrl = "https://rr1---sn-test.googlevideo.com/videoplayback?c=ANDROID_VR&clen=$totalSize"
+        val ds1 = rangedFactory.createDataSource()
+        val out1 = ByteArray(totalSize)
+        try {
+            val reportedLen = ds1.open(DataSpec(Uri.parse(streamUrl)))
+            assertEquals(totalSize.toLong(), reportedLen)
+            var readTotal = 0
+            while (true) {
+                val n = ds1.read(out1, readTotal, minOf(16_384, totalSize - readTotal))
+                if (n == C.RESULT_END_OF_INPUT || readTotal >= totalSize) break
+                readTotal += n
+            }
+            assertEquals(totalSize, readTotal)
+            assertTrue("Ranged reads must match full payload byte-for-byte", payload.contentEquals(out1))
+        } finally {
+            ds1.close()
+        }
+        assertEquals(4, openedRanges.size)
+        assertTrue("Every upstream request must be bounded to <= chunkSize", openedRanges.all { it.second in 1L..chunkSize })
+        assertEquals(0L to chunkSize, openedRanges[0])
+        assertEquals(chunkSize to chunkSize, openedRanges[1])
+        assertEquals((chunkSize * 2) to chunkSize, openedRanges[2])
+        assertEquals((chunkSize * 3) to (totalSize - chunkSize * 3), openedRanges[3])
+
+        // 2) With head cache populated: first chunk comes from RAM without hitting upstream.
+        openedRanges.clear()
+        headCache.put(
+            url = streamUrl,
+            bytes = payload.copyOfRange(0, chunkSize.toInt()),
+            totalLength = totalSize.toLong(),
+            expiresAtEpochSeconds = (System.currentTimeMillis() / 1000L) + 3600L,
+        )
+        val ds2 = rangedFactory.createDataSource()
+        val out2 = ByteArray(totalSize)
+        try {
+            ds2.open(DataSpec(Uri.parse(streamUrl)))
+            assertTrue("Upstream must not open while reading from cached head", openedRanges.isEmpty())
+            var readTotal = 0
+            while (true) {
+                val n = ds2.read(out2, readTotal, minOf(16_384, totalSize - readTotal))
+                if (n == C.RESULT_END_OF_INPUT || readTotal >= totalSize) break
+                readTotal += n
+            }
+            assertEquals(totalSize, readTotal)
+            assertTrue("Cached head + ranged tail must match payload byte-for-byte", payload.contentEquals(out2))
+        } finally {
+            ds2.close()
+        }
+        assertEquals(3, openedRanges.size)
+        assertEquals(chunkSize to chunkSize, openedRanges[0])
+
+        // 3) StreamHeadCache bounds capacity (LRU maxEntries=2) and evicts expired entries.
+        val nowSec = System.currentTimeMillis() / 1000L
+        headCache.put("https://example.com/expired", ByteArray(8), 8L, nowSec - 10L)
+        assertNull(headCache.get("https://example.com/expired"))
+        headCache.put("https://example.com/a", ByteArray(8), 8L, nowSec + 3600L)
+        headCache.put("https://example.com/b", ByteArray(8), 8L, nowSec + 3600L)
+        assertEquals(2, headCache.size())
+        assertNull(headCache.get(streamUrl))
+
+        // 4) ANDROID_VR defaults to 512 KiB chunks while other clients use 1 MiB.
+        assertEquals(
+            BoundedRangeDataSource.NARROW_CHUNK_BYTES,
+            BoundedRangeDataSource.resolveChunkBytes(Uri.parse(streamUrl), hint = null),
+        )
+        assertEquals(
+            BoundedRangeDataSource.DEFAULT_CHUNK_BYTES,
+            BoundedRangeDataSource.resolveChunkBytes(
+                Uri.parse("https://rr1---sn-test.googlevideo.com/videoplayback?c=IOS"),
+                hint = null,
+            ),
+        )
     }
 
     companion object {

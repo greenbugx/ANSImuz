@@ -21,7 +21,7 @@ enum class MusicProvider(val id: String) {
  * audio by the existing Android playback backend.
  */
 enum class TrackPlayability {
-    /** Source URL is supported by Android's on-demand `yt-dlp` resolver. */
+    /** Source URL is supported by Android's on-demand native stream resolver. */
     PLAYABLE,
 
     /** Catalog metadata only; Android cannot currently resolve this source for playback. */

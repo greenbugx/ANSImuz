@@ -16,7 +16,7 @@ import com.greenbugx.ansimuz.music.ResolvedAudioStream
  *   (`controller.uid == Process.myUid() && !session.isMediaNotificationController(controller)`),
  *   never to external apps or the system media notification controller.
  * - [encodeSnapshotExtras] contains only redacted playback metadata, sanitized
- *   errors, and immutable queue entries (original source URLs only — never
+ *   errors, and immutable queue entries (original source URLs only & never
  *   signed stream URLs, cookies, or HTTP headers).
  */
 @OptIn(UnstableApi::class)
@@ -25,6 +25,7 @@ internal object PlaybackSessionContract {
 
     const val ACTION_PLAY_RESOLVED_STREAM = "com.greenbugx.ansimuz.playback.PLAY_RESOLVED_STREAM"
     const val ACTION_STOP_AND_CLEAR = "com.greenbugx.ansimuz.playback.STOP_AND_CLEAR"
+    const val ACTION_SEEK_POSITION = "com.greenbugx.ansimuz.playback.SEEK_POSITION"
 
     const val ACTION_REPLACE_QUEUE = "com.greenbugx.ansimuz.playback.REPLACE_QUEUE"
     const val ACTION_ADD_QUEUE_ENTRY = "com.greenbugx.ansimuz.playback.ADD_QUEUE_ENTRY"
@@ -39,6 +40,7 @@ internal object PlaybackSessionContract {
 
     val COMMAND_PLAY_RESOLVED_STREAM: SessionCommand = SessionCommand(ACTION_PLAY_RESOLVED_STREAM, Bundle.EMPTY)
     val COMMAND_STOP_AND_CLEAR: SessionCommand = SessionCommand(ACTION_STOP_AND_CLEAR, Bundle.EMPTY)
+    val COMMAND_SEEK_POSITION: SessionCommand = SessionCommand(ACTION_SEEK_POSITION, Bundle.EMPTY)
     val COMMAND_REPLACE_QUEUE: SessionCommand = SessionCommand(ACTION_REPLACE_QUEUE, Bundle.EMPTY)
     val COMMAND_ADD_QUEUE_ENTRY: SessionCommand = SessionCommand(ACTION_ADD_QUEUE_ENTRY, Bundle.EMPTY)
     val COMMAND_ADD_QUEUE_ENTRIES: SessionCommand = SessionCommand(ACTION_ADD_QUEUE_ENTRIES, Bundle.EMPTY)
@@ -53,6 +55,7 @@ internal object PlaybackSessionContract {
     val TRUSTED_INTERNAL_COMMANDS: List<SessionCommand> = listOf(
         COMMAND_PLAY_RESOLVED_STREAM,
         COMMAND_STOP_AND_CLEAR,
+        COMMAND_SEEK_POSITION,
         COMMAND_REPLACE_QUEUE,
         COMMAND_ADD_QUEUE_ENTRY,
         COMMAND_ADD_QUEUE_ENTRIES,
@@ -82,6 +85,10 @@ internal object PlaybackSessionContract {
     private const val ARG_YTDLP_VERSION = "stream.ytdlp_version"
     private const val ARG_JS_RUNTIME = "stream.js_runtime"
     private const val ARG_ELAPSED_MS = "stream.elapsed_ms"
+    private const val ARG_CONTENT_LENGTH = "stream.content_length"
+    private const val ARG_HAS_CONTENT_LENGTH = "stream.has_content_length"
+    private const val ARG_RANGE_CHUNK_BYTES = "stream.range_chunk_bytes"
+    private const val ARG_HAS_RANGE_CHUNK_BYTES = "stream.has_range_chunk_bytes"
 
     // Queue command arg keys (same-UID only).
     const val ARG_QUEUE_ENTRY = "queue.entry"
@@ -92,6 +99,14 @@ internal object PlaybackSessionContract {
     const val ARG_TO_INDEX = "queue.to_index"
     const val ARG_START_INDEX = "queue.start_index"
     const val ARG_AUTO_PLAY = "queue.auto_play"
+    const val ARG_POSITION_MS = "playback.position_ms"
+    const val ARG_HAS_SHUFFLE = "queue.has_shuffle_enabled"
+    const val ARG_SHUFFLE_ENABLED = "queue.shuffle_enabled"
+    const val ARG_CONTEXT_TYPE = "queue.context_type"
+    const val ARG_CONTEXT_PROVIDER = "queue.context_provider"
+    const val ARG_CONTEXT_REGION = "queue.context_region"
+    const val ARG_CONTEXT_SOURCE_ID = "queue.context_source_id"
+    const val ARG_CONTEXT_SEED_ID = "queue.context_seed_id"
 
     // Queue entry bundle keys.
     private const val ENTRY_QUEUE_ID = "e.qid"
@@ -103,6 +118,7 @@ internal object PlaybackSessionContract {
     private const val ENTRY_DURATION_MS = "e.dur"
     private const val ENTRY_HAS_DURATION = "e.hdur"
     private const val ENTRY_ARTWORK_URI = "e.art"
+    private const val ENTRY_ORIGIN = "e.origin"
 
     // Sanitized sessionExtras playback keys (no signed URLs or HTTP headers).
     private const val EXTRA_GENERATION = "ansimuz.stream_generation"
@@ -140,6 +156,15 @@ internal object PlaybackSessionContract {
     private const val EXTRA_QUEUE_IS_RESOLVING = "ansimuz.queue.is_resolving"
     private const val EXTRA_QUEUE_RESOLVING_ID = "ansimuz.queue.resolving_id"
     private const val EXTRA_QUEUE_VERSION = "ansimuz.queue.version"
+    private const val EXTRA_QUEUE_CONTEXT_TYPE = "ansimuz.queue.ctx.type"
+    private const val EXTRA_QUEUE_CONTEXT_ID = "ansimuz.queue.ctx.id"
+    private const val EXTRA_QUEUE_CONTEXT_SEED = "ansimuz.queue.ctx.seed"
+    private const val EXTRA_QUEUE_CONTEXT_USED_SEEDS = "ansimuz.queue.ctx.used_seeds"
+    private const val EXTRA_QUEUE_CONTEXT_BATCHES = "ansimuz.queue.ctx.batches"
+    private const val EXTRA_QUEUE_CONTEXT_ADDED = "ansimuz.queue.ctx.added"
+    private const val EXTRA_QUEUE_CONTEXT_PROVIDER = "ansimuz.queue.ctx.provider"
+    private const val EXTRA_QUEUE_CONTEXT_REGION = "ansimuz.queue.ctx.region"
+    private const val EXTRA_QUEUE_CONTEXT_SOURCE_ID = "ansimuz.queue.ctx.source_id"
     private const val EXTRA_RESTORED_POSITION_MS = "ansimuz.queue.restored_position_ms"
     private const val EXTRA_HAS_RESTORED_POSITION = "ansimuz.queue.has_restored_position"
 
@@ -157,12 +182,18 @@ internal object PlaybackSessionContract {
             putLong(ENTRY_DURATION_MS, entry.durationMs)
         }
         putString(ENTRY_ARTWORK_URI, entry.artworkUri)
+        if (entry.origin != QueueEntryOrigin.DEFAULT) {
+            putString(ENTRY_ORIGIN, entry.origin.name)
+        }
     }
 
     fun decodeQueueEntry(bundle: Bundle?): QueueEntry? {
         bundle ?: return null
         val queueId = bundle.getString(ENTRY_QUEUE_ID)?.takeIf { it.isNotBlank() } ?: return null
         val sourceUrl = bundle.getString(ENTRY_SOURCE_URL)?.takeIf { it.isNotBlank() } ?: return null
+        val origin = bundle.getString(ENTRY_ORIGIN)
+            ?.let { raw -> runCatching { QueueEntryOrigin.valueOf(raw) }.getOrNull() }
+            ?: QueueEntryOrigin.DEFAULT
         return QueueEntry(
             queueId = queueId,
             sourceUrl = sourceUrl,
@@ -172,6 +203,31 @@ internal object PlaybackSessionContract {
             album = bundle.getString(ENTRY_ALBUM),
             durationMs = if (bundle.getBoolean(ENTRY_HAS_DURATION, false)) bundle.getLong(ENTRY_DURATION_MS) else null,
             artworkUri = bundle.getString(ENTRY_ARTWORK_URI),
+            origin = origin,
+        )
+    }
+
+    fun encodePlaybackContextArgs(
+        bundle: Bundle,
+        playbackContext: QueuePlaybackContext?,
+    ) {
+        if (playbackContext == null || playbackContext == QueuePlaybackContext.EMPTY) return
+        bundle.putString(ARG_CONTEXT_TYPE, playbackContext.type.name)
+        bundle.putString(ARG_CONTEXT_PROVIDER, playbackContext.provider)
+        bundle.putString(ARG_CONTEXT_REGION, playbackContext.region)
+        playbackContext.sourceId?.let { bundle.putString(ARG_CONTEXT_SOURCE_ID, it) }
+        playbackContext.initialSeedVideoId?.let { bundle.putString(ARG_CONTEXT_SEED_ID, it) }
+    }
+
+    fun decodePlaybackContextArg(args: Bundle): QueuePlaybackContext? {
+        val rawType = args.getString(ARG_CONTEXT_TYPE) ?: return null
+        val type = runCatching { PlaybackContextType.valueOf(rawType) }.getOrNull() ?: return null
+        return QueuePlaybackContext.create(
+            type = type,
+            initialSeedVideoId = args.getString(ARG_CONTEXT_SEED_ID),
+            provider = args.getString(ARG_CONTEXT_PROVIDER) ?: QueuePlaybackContext.DEFAULT_PROVIDER,
+            region = args.getString(ARG_CONTEXT_REGION) ?: QueuePlaybackContext.DEFAULT_REGION,
+            sourceId = args.getString(ARG_CONTEXT_SOURCE_ID),
         )
     }
 
@@ -222,6 +278,14 @@ internal object PlaybackSessionContract {
         putString(ARG_YTDLP_VERSION, stream.ytdlpVersion)
         putString(ARG_JS_RUNTIME, stream.jsRuntime)
         putLong(ARG_ELAPSED_MS, stream.elapsedMs)
+        if (stream.contentLengthBytes != null) {
+            putBoolean(ARG_HAS_CONTENT_LENGTH, true)
+            putLong(ARG_CONTENT_LENGTH, stream.contentLengthBytes)
+        }
+        if (stream.rangeChunkSizeBytes != null) {
+            putBoolean(ARG_HAS_RANGE_CHUNK_BYTES, true)
+            putLong(ARG_RANGE_CHUNK_BYTES, stream.rangeChunkSizeBytes)
+        }
     }
 
     fun decodeStreamArgs(args: Bundle): ResolvedAudioStream? {
@@ -248,6 +312,8 @@ internal object PlaybackSessionContract {
             ytdlpVersion = args.getString(ARG_YTDLP_VERSION),
             jsRuntime = args.getString(ARG_JS_RUNTIME),
             elapsedMs = args.getLong(ARG_ELAPSED_MS, 0L),
+            contentLengthBytes = if (args.getBoolean(ARG_HAS_CONTENT_LENGTH, false)) args.getLong(ARG_CONTENT_LENGTH) else null,
+            rangeChunkSizeBytes = if (args.getBoolean(ARG_HAS_RANGE_CHUNK_BYTES, false)) args.getLong(ARG_RANGE_CHUNK_BYTES) else null,
         )
     }
 
@@ -255,6 +321,7 @@ internal object PlaybackSessionContract {
         snapshot: PlaybackSnapshot,
         queueSnapshot: QueueSnapshot,
         restoredPositionMs: Long? = null,
+        includeQueueEntries: Boolean = true,
     ): Bundle = Bundle().apply {
         putLong(EXTRA_GENERATION, snapshot.streamGeneration)
         val active = snapshot.activeStream
@@ -301,7 +368,9 @@ internal object PlaybackSessionContract {
             putBoolean(EXTRA_ERROR_PRESENT, false)
         }
 
-        putParcelableArrayList(EXTRA_QUEUE_ENTRIES, encodeQueueEntries(queueSnapshot.entries))
+        if (includeQueueEntries) {
+            putParcelableArrayList(EXTRA_QUEUE_ENTRIES, encodeQueueEntries(queueSnapshot.entries))
+        }
         putInt(EXTRA_QUEUE_CURRENT_INDEX, queueSnapshot.currentIndex)
         putBoolean(EXTRA_QUEUE_SHUFFLE, queueSnapshot.shuffleEnabled)
         putString(EXTRA_QUEUE_REPEAT, queueSnapshot.repeatMode.name)
@@ -310,6 +379,20 @@ internal object PlaybackSessionContract {
         putBoolean(EXTRA_QUEUE_IS_RESOLVING, queueSnapshot.isResolving)
         putString(EXTRA_QUEUE_RESOLVING_ID, queueSnapshot.resolvingQueueId)
         putLong(EXTRA_QUEUE_VERSION, queueSnapshot.queueVersion)
+        val ctx = queueSnapshot.playbackContext
+        if (ctx != QueuePlaybackContext.EMPTY) {
+            putString(EXTRA_QUEUE_CONTEXT_TYPE, ctx.type.name)
+            putString(EXTRA_QUEUE_CONTEXT_ID, ctx.contextId)
+            ctx.initialSeedVideoId?.let { putString(EXTRA_QUEUE_CONTEXT_SEED, it) }
+            if (ctx.usedSeedVideoIds.isNotEmpty()) {
+                putStringArrayList(EXTRA_QUEUE_CONTEXT_USED_SEEDS, ArrayList(ctx.usedSeedVideoIds))
+            }
+            putInt(EXTRA_QUEUE_CONTEXT_BATCHES, ctx.batchesRequested)
+            putInt(EXTRA_QUEUE_CONTEXT_ADDED, ctx.recommendationsAdded)
+            putString(EXTRA_QUEUE_CONTEXT_PROVIDER, ctx.provider)
+            putString(EXTRA_QUEUE_CONTEXT_REGION, ctx.region)
+            ctx.sourceId?.let { putString(EXTRA_QUEUE_CONTEXT_SOURCE_ID, it) }
+        }
         if (restoredPositionMs != null && restoredPositionMs > 0L) {
             putBoolean(EXTRA_HAS_RESTORED_POSITION, true)
             putLong(EXTRA_RESTORED_POSITION_MS, restoredPositionMs)
@@ -357,11 +440,29 @@ internal object PlaybackSessionContract {
         )
     }
 
-    fun decodeQueueSnapshot(extras: Bundle): QueueSnapshot {
-        val entries = decodeQueueEntries(extras, EXTRA_QUEUE_ENTRIES) ?: emptyList()
+    fun decodeQueueSnapshot(extras: Bundle, fallbackEntries: List<QueueEntry> = emptyList()): QueueSnapshot {
+        val entries = decodeQueueEntries(extras, EXTRA_QUEUE_ENTRIES) ?: fallbackEntries
         val repeatMode = extras.getString(EXTRA_QUEUE_REPEAT)
             ?.let { raw -> runCatching { RepeatMode.valueOf(raw) }.getOrNull() }
             ?: RepeatMode.OFF
+        val ctxType = extras.getString(EXTRA_QUEUE_CONTEXT_TYPE)
+            ?.let { raw -> runCatching { PlaybackContextType.valueOf(raw) }.getOrNull() }
+        val playbackContext = if (ctxType == null) {
+            QueuePlaybackContext.EMPTY
+        } else {
+            val ctxId = extras.getString(EXTRA_QUEUE_CONTEXT_ID)?.takeIf { it.isNotBlank() } ?: "unspecified"
+            QueuePlaybackContext(
+                type = ctxType,
+                contextId = ctxId,
+                initialSeedVideoId = extras.getString(EXTRA_QUEUE_CONTEXT_SEED),
+                usedSeedVideoIds = extras.getStringArrayList(EXTRA_QUEUE_CONTEXT_USED_SEEDS)?.toList().orEmpty(),
+                batchesRequested = extras.getInt(EXTRA_QUEUE_CONTEXT_BATCHES, 0),
+                recommendationsAdded = extras.getInt(EXTRA_QUEUE_CONTEXT_ADDED, 0),
+                provider = extras.getString(EXTRA_QUEUE_CONTEXT_PROVIDER) ?: QueuePlaybackContext.DEFAULT_PROVIDER,
+                region = extras.getString(EXTRA_QUEUE_CONTEXT_REGION) ?: QueuePlaybackContext.DEFAULT_REGION,
+                sourceId = extras.getString(EXTRA_QUEUE_CONTEXT_SOURCE_ID),
+            )
+        }
         return QueueSnapshot(
             entries = entries,
             currentIndex = extras.getInt(EXTRA_QUEUE_CURRENT_INDEX, -1),
@@ -372,6 +473,7 @@ internal object PlaybackSessionContract {
             isResolving = extras.getBoolean(EXTRA_QUEUE_IS_RESOLVING, false),
             resolvingQueueId = extras.getString(EXTRA_QUEUE_RESOLVING_ID),
             queueVersion = extras.getLong(EXTRA_QUEUE_VERSION, 0L),
+            playbackContext = playbackContext,
         )
     }
 

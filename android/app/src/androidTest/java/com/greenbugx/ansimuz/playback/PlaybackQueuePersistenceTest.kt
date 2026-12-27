@@ -184,6 +184,58 @@ class PlaybackQueuePersistenceTest {
     }
 
     @Test
+    fun endedOrNearEndResumePositionResetsToZeroOnLoad() {
+        val store = AtomicJsonQueueStore(tempDir)
+        val track = entry("q_end", durationMs = 180_000L)
+
+        assertTrue(store.saveSync(PersistedPlaybackSnapshot(
+            snapshotSeq = 10L,
+            entries = listOf(track),
+            currentQueueId = "q_end",
+            positionMs = 178_000L,
+            lastPlaybackState = PlaybackState.PAUSED,
+        )))
+        assertEquals(0L, store.load()!!.positionMs)
+
+        assertTrue(store.saveSync(PersistedPlaybackSnapshot(
+            snapshotSeq = 11L,
+            entries = listOf(track),
+            currentQueueId = "q_end",
+            positionMs = 120_000L,
+            lastPlaybackState = PlaybackState.ENDED,
+        )))
+        assertEquals(0L, store.load()!!.positionMs)
+
+        assertTrue(store.saveSync(PersistedPlaybackSnapshot(
+            snapshotSeq = 12L,
+            entries = listOf(track),
+            currentQueueId = "q_end",
+            positionMs = 60_000L,
+            lastPlaybackState = PlaybackState.PAUSED,
+        )))
+        assertEquals(60_000L, store.load()!!.positionMs)
+    }
+
+    @Test
+    fun oversizedQueueSanitizeKeepsCurrentEntryAndPosition() {
+        val store = AtomicJsonQueueStore(tempDir)
+        val entries = (1..520).map { entry("q_$it") }
+        assertTrue(store.saveSync(PersistedPlaybackSnapshot(
+            snapshotSeq = 20L,
+            entries = entries,
+            currentQueueId = "q_505",
+            positionMs = 12_345L,
+            repeatMode = RepeatMode.OFF,
+            lastPlaybackState = PlaybackState.PAUSED,
+        )))
+        val restored = store.load()!!
+        assertEquals(500, restored.entries.size)
+        assertEquals("q_505", restored.currentQueueId)
+        assertEquals(12_345L, restored.positionMs)
+        assertTrue(restored.entries.any { it.queueId == "q_505" })
+    }
+
+    @Test
     fun atomicStoreSavesRestoresEmptyAndPopulatedQueuesWithDuplicatesAndShuffle() {
         val store = AtomicJsonQueueStore(tempDir)
 
@@ -439,6 +491,75 @@ class PlaybackQueuePersistenceTest {
         assertTrue(clearedOnDisk.entries.isEmpty())
         assertNull(clearedOnDisk.currentQueueId)
         assertEquals(0L, clearedOnDisk.positionMs)
+    }
+
+    @Test
+    fun seekingRestoredIdleEntryUpdatesPositionAndStartsFromNewOffset() {
+        val store = AtomicJsonQueueStore(tempDir)
+        val wav = generateSilentWav(durationMs = 2_500)
+        val resolveCalls = CopyOnWriteArrayList<String>()
+        val resolver = object : StreamResolver {
+            override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
+                resolveCalls.add(sourceUrl)
+                return CompletableFuture.completedFuture(resolvedFor("v1_seek", durationS = 2.5))
+            }
+        }
+        AnsimuzPlaybackService.testQueueStore = store
+        AnsimuzPlaybackService.testStreamResolver = resolver
+        AnsimuzPlaybackService.testDataSourceFactoryProvider = object : HttpDataSourceFactoryProvider {
+            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
+                DataSource.Factory { ByteArrayDataSource(wav) }
+        }
+
+        val c1 = AnsimuzPlaybackController(app)
+        try {
+            c1.connect().get(10L, TimeUnit.SECONDS)
+            c1.replaceQueue(listOf(entry("e1", mediaId = "v1")), startIndex = 0, autoPlay = false).get(5L, TimeUnit.SECONDS)
+            AnsimuzPlaybackService.awaitPendingPersistenceForTest(2_000L)
+        } finally {
+            c1.release()
+        }
+        stopServiceAndWait()
+
+        val saved = store.load()!!
+        assertTrue(store.saveSync(saved.copy(snapshotSeq = saved.snapshotSeq + 1L, positionMs = 1_500L)))
+
+        val c2 = AnsimuzPlaybackController(app)
+        try {
+            c2.connect().get(10L, TimeUnit.SECONDS)
+            awaitCondition(description = "restored entry with 1500ms position") {
+                c2.queueSnapshot().currentEntry?.queueId == "e1" && c2.snapshot().positionMs == 1_500L
+            }
+
+            // Seek back to start while still IDLE (reproduces dragging seek bar after reopening app).
+            c2.seekTo(0L)
+            assertEquals(0L, c2.snapshot().positionMs)
+            awaitCondition(description = "seek to 0 persisted without snapping back to 1500ms") {
+                store.load()?.positionMs == 0L && c2.snapshot().positionMs == 0L
+            }
+
+            // Seek to another offset, then back to 0 before starting playback.
+            c2.seekTo(400L)
+            awaitCondition(description = "idle seek to 400ms reflected and persisted") {
+                store.load()?.positionMs == 400L && c2.snapshot().positionMs == 400L
+            }
+            c2.seekTo(0L)
+            awaitCondition(description = "idle seek back to 0ms reflected and persisted") {
+                store.load()?.positionMs == 0L && c2.snapshot().positionMs == 0L
+            }
+
+            c2.playCurrentQueueEntry().get(5L, TimeUnit.SECONDS)
+            awaitCondition(timeoutMs = 6_000L, description = "playback starts from seeked 0ms position") {
+                c2.snapshot().state == PlaybackState.PLAYING
+            }
+            assertTrue(
+                "Expected playback to start near 0ms after idle seek, got ${c2.snapshot().positionMs}",
+                c2.snapshot().positionMs < 1_000L,
+            )
+            c2.clearQueue().get(5L, TimeUnit.SECONDS)
+        } finally {
+            c2.release()
+        }
     }
 
     companion object {

@@ -1,6 +1,11 @@
 package com.greenbugx.ansimuz.ui.state
 
 import androidx.compose.runtime.Immutable
+import com.greenbugx.ansimuz.history.SearchHistoryEntry
+import com.greenbugx.ansimuz.library.CustomPlaylist
+import com.greenbugx.ansimuz.library.LibraryTrackItem
+import com.greenbugx.ansimuz.library.LikedAlbumItem
+import com.greenbugx.ansimuz.library.LikedPlaylistItem
 import com.greenbugx.ansimuz.music.BackendDebugMetrics
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicAlbumSummary
@@ -32,6 +37,7 @@ enum class HomeSectionLayout {
     SONG_ROW,
     ALBUM_ROW,
     PLAYLIST_ROW,
+    GRID,
 }
 
 enum class HomeItemKind {
@@ -82,10 +88,11 @@ data class HomeUiState(
     val sections: List<HomeFeedSection> = emptyList(),
     val recentTracks: List<MusicSearchResult> = emptyList(),
     val errorMessage: String? = null,
+    /** True when local history produced at least one personal Home row. */
+    val hasPersonalRows: Boolean = false,
     val recentQueries: List<String> = emptyList(),
 )
 
-@Immutable
 data class SearchUiState(
     val query: String = "",
     val provider: MusicProvider = MusicProvider.YOUTUBE_MUSIC,
@@ -93,6 +100,7 @@ data class SearchUiState(
     val hasSearched: Boolean = false,
     val results: List<MusicSearchResult> = emptyList(),
     val errorMessage: String? = null,
+    val history: List<SearchHistoryEntry> = emptyList(),
 )
 
 @Immutable
@@ -122,6 +130,13 @@ data class PlaylistUiState(
     val playlist: MusicPlaylist? = null,
     val errorMessage: String? = null,
     val paginationError: String? = null,
+)
+
+data class LibraryUiState(
+    val likedSongs: List<LibraryTrackItem> = emptyList(),
+    val customPlaylists: List<CustomPlaylist> = emptyList(),
+    val likedPlaylists: List<LikedPlaylistItem> = emptyList(),
+    val likedAlbums: List<LikedAlbumItem> = emptyList(),
 )
 
 @Immutable

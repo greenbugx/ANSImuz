@@ -2,6 +2,7 @@ package com.greenbugx.ansimuz.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -24,14 +26,22 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.greenbugx.ansimuz.app.AnsimuzApplication
 import com.greenbugx.ansimuz.app.MainActivity
+import com.greenbugx.ansimuz.history.ListeningHistoryRecorder
 import com.greenbugx.ansimuz.music.MusicBackendClient
 import com.greenbugx.ansimuz.music.MusicBackendErrorType
 import com.greenbugx.ansimuz.music.MusicBackendException
 import com.greenbugx.ansimuz.music.ResolvedAudioStream
+import com.greenbugx.ansimuz.music.recommendation.NegativeSignalReason
+import com.greenbugx.ansimuz.music.recommendation.QueueRecommendationBatchResult
+import com.greenbugx.ansimuz.music.recommendation.QueueRecommendationProvider
+import com.greenbugx.ansimuz.music.recommendation.QueueRecommendationRequest
+import com.greenbugx.ansimuz.music.recommendation.RecommendationRanker
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -182,6 +192,10 @@ class AnsimuzPlaybackService : MediaSessionService() {
         Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, PERSISTENCE_THREAD_NAME).apply { isDaemon = true }
         }
+    private val prefetchHeadExecutor: ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, HEAD_PREFETCH_THREAD_NAME).apply { isDaemon = true }
+        }
     private lateinit var queueStore: QueuePersistenceStore
 
     private var exoPlayer: ExoPlayer? = null
@@ -189,12 +203,27 @@ class AnsimuzPlaybackService : MediaSessionService() {
     private var playbackEngine: Media3PlaybackEngine? = null
     private var mediaSession: MediaSession? = null
     private var streamResolver: StreamResolver? = null
+    private var historyRecorder: ListeningHistoryRecorder? = null
+    private var recommendationProvider: QueueRecommendationProvider? = null
 
     private var isDestroyed = false
     private var resolveGeneration: Long = 0L
+
+    // Listen-session accounting (accessed strictly on mainHandler): one play row
+    // per ~30 s of accumulated real listening, at most once per listen session.
+    private var listenQueueId: String? = null
+    private var listenedAccumulatedMs: Long = 0L
+    private var listenRecorded: Boolean = false
+
     private var inFlightResolveFuture: CompletableFuture<ResolvedAudioStream>? = null
-    private var prefetchedQueueId: String? = null
+    private var prefetchJobToken: Long = 0L
+    private var prefetchDelayedRunnable: Runnable? = null
+    private var scheduledPrefetchUrls: List<String> = emptyList()
+    private var completedPrefetchWindow: List<String> = emptyList()
+    private val failedPrefetchUrls = HashSet<String>()
     private var inFlightPrefetchFuture: CompletableFuture<ResolvedAudioStream>? = null
+    private var inFlightHeadPrefetch: Future<*>? = null
+    private var headPrefetchCancelled: AtomicBoolean? = null
     private var resolutionError: PlaybackError? = null
     private var lastHandledEndedGeneration: Long = -1L
     private var lastHandledErrorGeneration: Long = -1L
@@ -216,6 +245,17 @@ class AnsimuzPlaybackService : MediaSessionService() {
     private var lastSavedPositionMs: Long = -1L
     private var lastObservedPlaybackState: PlaybackState = PlaybackState.IDLE
     private var positionCheckpointScheduled = false
+    private var desiredPlayWhenReady: Boolean = false
+
+    // Recommendation autoplay & fast-skip state (accessed strictly on mainHandler).
+    private var inFlightRecommendationFuture: CompletableFuture<QueueRecommendationBatchResult>? = null
+    private var inFlightRecommendationContextId: String? = null
+    private var lastTriggeredRecTriggerKey: String? = null
+    private var recCooldownUntilElapsedMs: Long = 0L
+    private var trackSelectionStartedElapsedMs: Long = 0L
+    private var trackStartQueueId: String? = null
+    private val sessionRemovedVideoIds = HashSet<String>()
+    private val sessionRemovedSignatures = HashSet<String>()
 
     private val positionCheckpointRunnable = object : Runnable {
         override fun run() {
@@ -230,7 +270,10 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 if (movedEnough) {
                     schedulePersist(immediate = false)
                 }
-                maybeScheduleNextTrackPrefetch(current, snap, pos)
+                // Position checkpoints only fire while isPlaying, so this tick is
+                // real listening time (pause/buffering excluded by construction).
+                accumulateListenProgress(current)
+                reconcileQueuePrefetch(initialDelayMs = 0L)
                 scheduleNextPositionCheckpoint()
             }
         }
@@ -252,9 +295,23 @@ class AnsimuzPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .setUsage(C.USAGE_MEDIA)
             .build()
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ BUFFER_MIN_MS,
+                /* maxBufferMs = */ BUFFER_MAX_MS,
+                /* bufferForPlaybackMs = */ BUFFER_FOR_PLAYBACK_MS,
+                /* bufferForPlaybackAfterRebufferMs = */ BUFFER_FOR_REBUFFER_MS,
+            )
+            .setBackBuffer(
+                /* backBufferDurationMs = */ BACK_BUFFER_MS,
+                /* retainBackBufferFromKeyframe = */ true,
+            )
+            .build()
         val player = ExoPlayer.Builder(applicationContext)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setLoadControl(loadControl)
             .build()
         val playerInitMs = (SystemClock.elapsedRealtime() - playerStartMs).coerceAtLeast(0L)
 
@@ -277,6 +334,8 @@ class AnsimuzPlaybackService : MediaSessionService() {
         queueStore = testQueueStore ?: AtomicJsonQueueStore(
             File(applicationContext.filesDir, AtomicJsonQueueStore.STORAGE_DIR_NAME),
         )
+        historyRecorder = testHistoryRecorder ?: app?.listeningHistory
+        recommendationProvider = testRecommendationProvider ?: app?.musicBackend?.queueRecommendations
 
         val forwarding = QueueForwardingPlayer(player)
         sessionPlayer = forwarding
@@ -334,14 +393,21 @@ class AnsimuzPlaybackService : MediaSessionService() {
         positionCheckpointScheduled = false
         pendingPersistFuture?.cancel(false)
         pendingPersistFuture = null
+        cancelInFlightRecommendations()
         cancelInFlightResolution()
 
-        if (finalSnapshot != null) {
+        val finalSaveFuture = if (finalSnapshot != null) {
             val store = queueStore
             lastPersistenceExecutorRef = persistenceExecutor
-            runCatching { persistenceExecutor.execute { store.saveSync(finalSnapshot) } }
+            runCatching { persistenceExecutor.submit<Boolean> { store.saveSync(finalSnapshot) } }.getOrNull()
+        } else {
+            null
         }
         persistenceExecutor.shutdown()
+        prefetchHeadExecutor.shutdownNow()
+        if (PlaybackServiceDiagnostics.activeServiceCount.get() <= 1) {
+            StreamHeadCache.shared.clear()
+        }
 
         playbackEngine?.let { engine ->
             engine.removeListener(snapshotListener)
@@ -363,7 +429,13 @@ class AnsimuzPlaybackService : MediaSessionService() {
         exoPlayer = null
 
         streamResolver = null
+        recommendationProvider = null
         PlaybackServiceDiagnostics.activeServiceCount.decrementAndGet()
+        // Give the bounded final queue write a chance to complete without unbounded main-thread blocking.
+        try {
+            finalSaveFuture?.get(400L, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+        }
         PlaybackServiceDiagnostics.onDestroyCount.incrementAndGet()
         super.onDestroy()
     }
@@ -386,6 +458,15 @@ class AnsimuzPlaybackService : MediaSessionService() {
             mainHandler.removeCallbacks(positionCheckpointRunnable)
             positionCheckpointScheduled = false
         }
+        if (snapshot.state == PlaybackState.PLAYING &&
+            snapshot.activeStream != null &&
+            !queueManager.snapshot().isResolving &&
+            resolutionError == null
+        ) {
+            reconcileQueuePrefetch(initialDelayMs = PREFETCH_START_DELAY_MS)
+        } else if (snapshot.state in NON_PLAYING_STATES) {
+            cancelInFlightQueuePrefetch()
+        }
 
         // Bounded automatic stream recovery:
         // 1) HTTP 403/410 refreshes the stream URL once per selection even if
@@ -398,12 +479,13 @@ class AnsimuzPlaybackService : MediaSessionService() {
         ) {
             val err = snapshot.lastError
             val current = queueManager.currentEntry()
+            val resumeAtMs = snapshot.positionMs.takeIf { it > 0L } ?: current?.let { pendingPositionFor(it.queueId) } ?: 0L
             if (current != null && shouldRefreshOnAuthRejection(current.queueId, err)) {
                 lastHandledErrorGeneration = snapshot.streamGeneration
                 activeExpiredRetryQueueId = current.queueId
                 activeExpiredRetryAttempts += 1
                 PlaybackServiceDiagnostics.expiredRetryCount.incrementAndGet()
-                selectAndResolveEntry(current, resetRetry = false, forceRefresh = true)
+                selectAndResolveEntry(current, resetRetry = false, resumePositionMs = resumeAtMs, forceRefresh = true)
                 return
             }
             if (current != null && shouldRetryTransientError(current.queueId, err)) {
@@ -416,7 +498,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
                         (err.retryAfterSeconds * 1000L).coerceIn(500L, MAX_AUTO_RETRY_DELAY_MS)
                     else -> TRANSIENT_RETRY_DELAY_MS
                 }
-                scheduleDelayedRetry(current, delayMs)
+                scheduleDelayedRetry(current, delayMs, resumeAtMs)
                 return
             }
         }
@@ -429,12 +511,15 @@ class AnsimuzPlaybackService : MediaSessionService() {
         ) {
             lastHandledEndedGeneration = snapshot.streamGeneration
             if (queueManager.repeatMode() == RepeatMode.ONE) {
+                // A Repeat ONE restart begins a brand-new listen even though the queueId is unchanged.
+                resetListenAccumulation()
                 playbackEngine?.seekTo(0L)
                 playbackEngine?.resume()
             } else {
                 val nextEntry = queueManager.next(forAutoAdvance = true)
                 if (nextEntry != null) {
                     selectAndResolveEntry(nextEntry, resetRetry = true)
+                    maybeReplenishRecommendations()
                     return
                 }
             }
@@ -466,9 +551,10 @@ class AnsimuzPlaybackService : MediaSessionService() {
             PlaybackErrorKind.SERVER_ERROR,
             PlaybackErrorKind.NETWORK_TIMEOUT,
             PlaybackErrorKind.CONNECTION_RESET,
-            PlaybackErrorKind.NETWORK_ERROR -> true
+            PlaybackErrorKind.NETWORK_ERROR,
+            PlaybackErrorKind.DNS_ERROR -> true
             PlaybackErrorKind.RATE_LIMITED ->
-                error.retryAfterSeconds != null && error.retryAfterSeconds in 1L..MAX_AUTO_RETRY_AFTER_SECONDS
+                error.retryAfterSeconds == null || error.retryAfterSeconds in 1L..MAX_AUTO_RETRY_AFTER_SECONDS
             else -> false
         }
         if (!retryable) return false
@@ -476,14 +562,18 @@ class AnsimuzPlaybackService : MediaSessionService() {
         return attempts < MAX_TRANSIENT_RETRIES
     }
 
-    private fun scheduleDelayedRetry(entry: QueueEntry, delayMs: Long) {
+    private fun scheduleDelayedRetry(
+        entry: QueueEntry,
+        delayMs: Long,
+        resumePositionMs: Long = 0L,
+    ) {
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         val expectedGen = resolveGeneration
         val runnable = Runnable {
             pendingRetryRunnable = null
             if (isDestroyed || resolveGeneration != expectedGen) return@Runnable
             if (queueManager.currentEntry()?.queueId != entry.queueId) return@Runnable
-            selectAndResolveEntry(entry, resetRetry = false)
+            selectAndResolveEntry(entry, resetRetry = false, resumePositionMs = resumePositionMs)
         }
         pendingRetryRunnable = runnable
         queueManager.setResolving(entry.queueId)
@@ -496,6 +586,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
         resetRetry: Boolean,
         resumePositionMs: Long = 0L,
         forceRefresh: Boolean = false,
+        startPlayback: Boolean = true,
     ) {
         val dispatchStartMs = SystemClock.elapsedRealtime()
         val resolver = streamResolver
@@ -511,8 +602,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
         cancelInFlightResolution()
         val generation = ++resolveGeneration
+        desiredPlayWhenReady = startPlayback
         resolutionError = null
         lastKnownExpiresAtEpochSeconds = null
+        trackStartQueueId = entry.queueId
+        trackSelectionStartedElapsedMs = SystemClock.elapsedRealtime()
+        beginListenSession(entry.queueId)
         if (resumePositionMs > 0L) {
             pendingResumeQueueId = entry.queueId
             pendingResumePositionMs = resumePositionMs
@@ -556,11 +651,32 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     (SystemClock.elapsedRealtime() - resolveStartMs).coerceAtLeast(0L)
 
                 if (throwable != null) {
-                    resolutionError = mapResolverError(throwable)
+                    val mapped = mapResolverError(throwable)
+                    resolutionError = mapped
+                    val priorTransientAttempts = if (activeTransientRetryQueueId == entry.queueId) {
+                        activeTransientRetryAttempts
+                    } else {
+                        0
+                    }
+                    if (shouldRetryTransientError(entry.queueId, mapped) && priorTransientAttempts < MAX_TRANSIENT_RETRIES) {
+                        activeTransientRetryQueueId = entry.queueId
+                        activeTransientRetryAttempts = priorTransientAttempts + 1
+                        PlaybackServiceDiagnostics.transientRetryCount.incrementAndGet()
+                        val delayMs = if (mapped.kind == PlaybackErrorKind.RATE_LIMITED) {
+                            (mapped.retryAfterSeconds?.times(1000L) ?: 2_000L).coerceIn(500L, MAX_AUTO_RETRY_DELAY_MS)
+                        } else {
+                            TRANSIENT_RETRY_DELAY_MS
+                        }
+                        publishSessionState()
+                        scheduleDelayedRetry(entry, delayMs)
+                        return@post
+                    }
+                    desiredPlayWhenReady = false
                     publishSessionState()
                     return@post
                 }
                 if (stream == null) {
+                    desiredPlayWhenReady = false
                     resolutionError = PlaybackError(
                         kind = PlaybackErrorKind.UNEXPECTED_ERROR,
                         message = "Resolver returned no stream data.",
@@ -580,45 +696,194 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     durationMs = entry.durationMs,
                     artworkUri = entry.artworkUri,
                 )
-                playbackEngine?.play(stream, metadata, initialPositionMs = startPosMs)
+                playbackEngine?.play(stream, metadata, initialPositionMs = startPosMs, autoPlay = desiredPlayWhenReady)
                 publishSessionState()
             }
         }
     }
 
-    private fun cancelNextTrackPrefetch() {
-        inFlightPrefetchFuture?.cancel(true)
-        inFlightPrefetchFuture = null
-        prefetchedQueueId = null
+    // Listening history (recorded from the service so background and
+    // auto-advanced playback count; database work never touches the main thread)
+
+    private fun beginListenSession(queueId: String) {
+        listenQueueId = queueId
+        listenedAccumulatedMs = 0L
+        listenRecorded = false
     }
 
-    private fun maybeScheduleNextTrackPrefetch(
-        current: QueueEntry,
-        snap: PlaybackSnapshot,
-        positionMs: Long,
+    private fun resetListenAccumulation() {
+        listenedAccumulatedMs = 0L
+        listenRecorded = false
+    }
+
+    /**
+     * Accumulates real listening time for the current queue entry and records
+     * exactly one play row after about 30 s of accumulated listening. Pausing,
+     * resuming, or seeking never duplicates the record, and a Repeat ONE
+     * restart or a new selection begins a fresh listen session.
+     */
+    private fun accumulateListenProgress(entry: QueueEntry) {
+        if (entry.queueId != listenQueueId) {
+            beginListenSession(entry.queueId)
+        }
+        if (listenRecorded) return
+        listenedAccumulatedMs += POSITION_CHECKPOINT_INTERVAL_MS
+        if (listenedAccumulatedMs < LISTEN_RECORD_THRESHOLD_MS) return
+        listenRecorded = true
+        listenedAccumulatedMs = 0L
+        recordPlayForEntry(entry)
+    }
+
+    private fun recordPlayForEntry(entry: QueueEntry) {
+        val recorder = historyRecorder ?: return
+        val videoId = entry.mediaId?.takeIf { it.isNotBlank() }
+            ?: entry.sourceUrl.takeIf { it.contains("v=") }?.let { raw ->
+                raw.substringAfter("v=", "").substringBefore('&').takeIf { it.isNotBlank() }
+            }
+            ?: return
+        recorder.recordPlay(
+            videoId = videoId,
+            title = entry.title.orEmpty(),
+            artist = entry.artist.orEmpty(),
+            artworkUrl = entry.artworkUri.orEmpty(),
+            playedAtEpochMs = System.currentTimeMillis(),
+        )
+    }
+
+    private fun cancelInFlightQueuePrefetch() {
+        prefetchJobToken += 1L
+        prefetchDelayedRunnable?.let { mainHandler.removeCallbacks(it) }
+        prefetchDelayedRunnable = null
+        inFlightPrefetchFuture?.cancel(true)
+        inFlightPrefetchFuture = null
+        headPrefetchCancelled?.set(true)
+        headPrefetchCancelled = null
+        inFlightHeadPrefetch?.cancel(true)
+        inFlightHeadPrefetch = null
+        scheduledPrefetchUrls = emptyList()
+    }
+
+    private fun cancelNextTrackPrefetch() {
+        cancelInFlightQueuePrefetch()
+        completedPrefetchWindow = emptyList()
+        failedPrefetchUrls.clear()
+    }
+
+    private fun reconcileQueuePrefetch(initialDelayMs: Long = QUEUE_EDIT_PREFETCH_DEBOUNCE_MS) {
+        if (isDestroyed || queueManager.snapshot().isResolving || resolutionError != null) {
+            cancelInFlightQueuePrefetch()
+            return
+        }
+        val snap = playbackEngine?.snapshot()
+        if (snap == null || snap.state != PlaybackState.PLAYING || snap.activeStream == null) {
+            return
+        }
+
+        val upcomingUrls = queueManager.peekUpcoming(MAX_PREFETCH_QUEUE_AHEAD)
+            .map { it.sourceUrl }
+            .distinct()
+        if (upcomingUrls.isEmpty()) {
+            cancelInFlightQueuePrefetch()
+            completedPrefetchWindow = emptyList()
+            return
+        }
+
+        val allFailed = upcomingUrls.all { it in failedPrefetchUrls }
+        if (allFailed) return
+
+        val alreadyActiveForSameWindow = upcomingUrls == scheduledPrefetchUrls &&
+            (prefetchDelayedRunnable != null ||
+                inFlightPrefetchFuture != null ||
+                inFlightHeadPrefetch != null ||
+                upcomingUrls == completedPrefetchWindow)
+        if (alreadyActiveForSameWindow) return
+
+        cancelInFlightQueuePrefetch()
+        completedPrefetchWindow = emptyList()
+        scheduledPrefetchUrls = upcomingUrls
+        val token = prefetchJobToken
+        val startTask = Runnable {
+            prefetchDelayedRunnable = null
+            if (isDestroyed || token != prefetchJobToken) return@Runnable
+            dispatchUpcomingPrefetch(token = token, upcomingUrls = upcomingUrls, index = 0)
+        }
+        prefetchDelayedRunnable = startTask
+        if (initialDelayMs <= 0L) {
+            mainHandler.post(startTask)
+        } else {
+            mainHandler.postDelayed(startTask, initialDelayMs)
+        }
+    }
+
+    private fun dispatchUpcomingPrefetch(
+        token: Long,
+        upcomingUrls: List<String>,
+        index: Int,
     ) {
-        if (isDestroyed || queueManager.snapshot().isResolving) return
+        if (isDestroyed || token != prefetchJobToken) return
+        if (index >= upcomingUrls.size) return
+        val snap = playbackEngine?.snapshot()
+        if (queueManager.snapshot().isResolving || snap?.state != PlaybackState.PLAYING) return
         val resolver = streamResolver ?: return
-        val durationMs = (exoPlayer?.duration?.takeIf { it > 0L }) ?: snap.durationMs ?: current.durationMs ?: 0L
-        val pastThreshold = positionMs >= PREFETCH_MIN_POSITION_MS ||
-            (durationMs > 0L && positionMs >= (durationMs * PREFETCH_MIN_RATIO).toLong())
-        if (!pastThreshold) return
 
-        val next = queueManager.peekNext() ?: return
-        if (next.queueId == current.queueId || prefetchedQueueId == next.queueId) return
+        val url = upcomingUrls[index]
+        if (url in failedPrefetchUrls) {
+            dispatchUpcomingPrefetch(token = token, upcomingUrls = upcomingUrls, index = index + 1)
+            return
+        }
 
-        cancelNextTrackPrefetch()
-        val targetId = next.queueId
-        prefetchedQueueId = targetId
-        val future = resolver.prefetch(next.sourceUrl)
+        val future = resolver.prefetch(url)
         inFlightPrefetchFuture = future
-        future.whenComplete { _, _ ->
+        future.whenComplete { stream, throwable ->
             mainHandler.post {
                 if (inFlightPrefetchFuture === future) {
                     inFlightPrefetchFuture = null
                 }
+                if (isDestroyed || token != prefetchJobToken) return@post
+                if (throwable != null || stream == null) {
+                    if (!future.isCancelled) {
+                        failedPrefetchUrls.add(url)
+                    }
+                } else {
+                    failedPrefetchUrls.remove(url)
+                    if (index == 0 &&
+                        testDataSourceFactoryProvider == null &&
+                        StreamHeadCache.shared.get(stream.url) == null
+                    ) {
+                        scheduleHeadBytesPrefetch(token = token, stream = stream)
+                    }
+                }
+                if (index + 1 < upcomingUrls.size) {
+                    val nextStep = Runnable {
+                        prefetchDelayedRunnable = null
+                        dispatchUpcomingPrefetch(token = token, upcomingUrls = upcomingUrls, index = index + 1)
+                    }
+                    prefetchDelayedRunnable = nextStep
+                    mainHandler.postDelayed(nextStep, PREFETCH_STAGGER_MS)
+                } else {
+                    completedPrefetchWindow = upcomingUrls
+                }
             }
         }
+    }
+
+    private fun scheduleHeadBytesPrefetch(token: Long, stream: ResolvedAudioStream) {
+        if (isDestroyed || token != prefetchJobToken || prefetchHeadExecutor.isShutdown) return
+        headPrefetchCancelled?.set(true)
+        inFlightHeadPrefetch?.cancel(true)
+        val cancelFlag = AtomicBoolean(false)
+        headPrefetchCancelled = cancelFlag
+        inFlightHeadPrefetch = runCatching {
+            prefetchHeadExecutor.submit {
+                if (cancelFlag.get() || Thread.currentThread().isInterrupted) return@submit
+                StreamHeadPrefetcher.prefetchHead(
+                    stream = stream,
+                    headBytesTarget = PREFETCH_HEAD_BYTES,
+                    headCache = StreamHeadCache.shared,
+                    isCancelled = { cancelFlag.get() || isDestroyed },
+                )
+            }
+        }.getOrNull()
     }
 
     private fun cancelInFlightResolution() {
@@ -651,7 +916,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
             return PlaybackError(
                 kind = kind,
                 message = "Failed to resolve stream (${cause.errorType}).",
-                causeSummary = cause.pythonErrorName ?: cause::class.java.simpleName,
+                causeSummary = cause.providerErrorName ?: cause::class.java.simpleName,
                 isTransient = kind == PlaybackErrorKind.NETWORK_ERROR || kind == PlaybackErrorKind.RATE_LIMITED,
             )
         }
@@ -662,10 +927,190 @@ class AnsimuzPlaybackService : MediaSessionService() {
         )
     }
 
+    private fun cancelInFlightRecommendations() {
+        inFlightRecommendationFuture?.cancel(true)
+        inFlightRecommendationFuture = null
+        inFlightRecommendationContextId = null
+        lastTriggeredRecTriggerKey = null
+        recCooldownUntilElapsedMs = 0L
+        sessionRemovedVideoIds.clear()
+        sessionRemovedSignatures.clear()
+    }
+
+    private fun activeRecommendationProvider(): QueueRecommendationProvider? =
+        testRecommendationProvider ?: recommendationProvider
+
+    private fun maybeReplenishRecommendationsIfActive() {
+        val engineSnap = playbackEngine?.snapshot()
+        if (desiredPlayWhenReady ||
+            engineSnap?.isPlaying == true ||
+            engineSnap?.activeStream != null ||
+            queueManager.snapshot().isResolving
+        ) {
+            maybeReplenishRecommendations()
+        }
+    }
+
+    private fun maybeReplenishRecommendations() {
+        if (isDestroyed) return
+        val provider = activeRecommendationProvider() ?: return
+        val snap = queueManager.snapshot()
+        val context = snap.playbackContext
+        if (!context.isRecommendationEligible || snap.repeatMode != RepeatMode.OFF) return
+        val current = snap.currentEntry ?: return
+        val playableUpcoming = queueManager.playableUpcomingForAutoplay()
+        if (playableUpcoming > REPLENISH_UPCOMING_THRESHOLD) return
+
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (nowElapsed < recCooldownUntilElapsedMs) return
+
+        if (inFlightRecommendationFuture != null && inFlightRecommendationContextId == context.contextId) {
+            return
+        }
+
+        val triggerKey = "${context.contextId}|${current.queueId}|$playableUpcoming|${context.batchesRequested}"
+        if (triggerKey == lastTriggeredRecTriggerKey) return
+
+        val seedVideoId = extractVideoId(current)
+            ?: context.initialSeedVideoId
+            ?: snap.entries.firstNotNullOfOrNull { extractVideoId(it) }
+            ?: return
+
+        val excludeIds = HashSet<String>(snap.entries.size + sessionRemovedVideoIds.size).apply {
+            for (entry in snap.entries) {
+                extractVideoId(entry)?.let(::add)
+            }
+            addAll(sessionRemovedVideoIds)
+        }
+        val excludeSigs = HashSet<String>(snap.entries.size + sessionRemovedSignatures.size).apply {
+            for (entry in snap.entries) {
+                RecommendationRanker.signatureKey(entry.title, entry.artist)?.let(::add)
+            }
+            addAll(sessionRemovedSignatures)
+        }
+        val alternateSeeds = buildAlternateSeeds(
+            entries = snap.entries,
+            current = current,
+            primarySeed = seedVideoId,
+            usedSeeds = context.usedSeedVideoIds,
+        )
+
+        lastTriggeredRecTriggerKey = triggerKey
+        inFlightRecommendationFuture?.cancel(true)
+        inFlightRecommendationFuture = null
+        inFlightRecommendationContextId = context.contextId
+
+        val request = QueueRecommendationRequest(
+            seedVideoId = seedVideoId,
+            seedTitle = current.title,
+            seedArtist = current.artist,
+            seedAlbum = current.album,
+            contextType = context.type,
+            contextId = context.contextId,
+            provider = context.provider,
+            region = context.region,
+            batchSize = DEFAULT_RECOMMENDATION_BATCH_SIZE,
+            excludeVideoIds = excludeIds,
+            excludeTrackSignatures = excludeSigs,
+            usedSeedVideoIds = context.usedSeedVideoIds,
+            alternateSeedVideoIds = alternateSeeds,
+        )
+
+        val future = provider.recommendTracksForQueue(request)
+        inFlightRecommendationFuture = future
+        val requestedContextId = context.contextId
+
+        future.whenComplete { result, throwable ->
+            mainHandler.post {
+                if (inFlightRecommendationFuture === future) {
+                    inFlightRecommendationFuture = null
+                    inFlightRecommendationContextId = null
+                }
+                if (isDestroyed || future.isCancelled || throwable != null || result == null) {
+                    if (!future.isCancelled && throwable != null) {
+                        recCooldownUntilElapsedMs = SystemClock.elapsedRealtime() + RECOMMENDATION_FAILURE_COOLDOWN_MS
+                    }
+                    return@post
+                }
+                val liveContext = queueManager.playbackContext()
+                if (liveContext.contextId != requestedContextId || !liveContext.isRecommendationEligible) {
+                    return@post
+                }
+                if (result.cooldownActive && result.retryAfterMs > 0L) {
+                    recCooldownUntilElapsedMs = SystemClock.elapsedRealtime() + result.retryAfterMs
+                } else if (result.tracks.isEmpty()) {
+                    recCooldownUntilElapsedMs = SystemClock.elapsedRealtime() + RECOMMENDATION_EMPTY_COOLDOWN_MS
+                }
+
+                if (result.tracks.isEmpty()) {
+                    return@post
+                }
+
+                val insertResult = queueManager.insertRecommendations(
+                    expectedContextId = requestedContextId,
+                    recommendations = result.tracks,
+                    usedSeedVideoId = result.usedSeedVideoId.ifBlank { seedVideoId },
+                )
+                if (insertResult.applied && insertResult.addedCount > 0) {
+                    schedulePersist(immediate = false)
+                    publishSessionState()
+                }
+            }
+        }
+    }
+
+    private fun recordFastSkipIfApplicable(entry: QueueEntry?) {
+        val target = entry ?: return
+        if (trackStartQueueId != target.queueId || trackSelectionStartedElapsedMs <= 0L) return
+        val engineSnap = playbackEngine?.snapshot() ?: return
+        if (engineSnap.activeStream == null || resolutionError != null) return
+        val elapsedSinceStart = (SystemClock.elapsedRealtime() - trackSelectionStartedElapsedMs).coerceAtLeast(0L)
+        val positionMs = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: engineSnap.positionMs
+        if (elapsedSinceStart in 1L..FAST_SKIP_MAX_LISTEN_MS && positionMs < FAST_SKIP_MAX_LISTEN_MS) {
+            activeRecommendationProvider()?.recordNegativeSignal(
+                videoId = extractVideoId(target),
+                title = target.title,
+                artist = target.artist,
+                reason = NegativeSignalReason.FAST_SKIP,
+            )
+        }
+    }
+
+    private fun buildAlternateSeeds(
+        entries: List<QueueEntry>,
+        current: QueueEntry,
+        primarySeed: String,
+        usedSeeds: List<String>,
+    ): List<String> {
+        val alt = ArrayList<String>(4)
+        for (entry in entries) {
+            if (entry.queueId == current.queueId) continue
+            if (entry.origin == QueueEntryOrigin.SEARCH_RESULT) continue
+            val vid = extractVideoId(entry) ?: continue
+            if (vid != primarySeed && vid !in usedSeeds && vid !in alt) {
+                alt.add(vid)
+                if (alt.size >= 4) break
+            }
+        }
+        return alt
+    }
+
+    private fun extractVideoId(entry: QueueEntry): String? {
+        entry.mediaId?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val rawUrl = entry.sourceUrl.trim()
+        if (rawUrl.isEmpty()) return null
+        return runCatching { Uri.parse(rawUrl).getQueryParameter("v") }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
     private fun handleNextCommand() {
+        recordFastSkipIfApplicable(queueManager.currentEntry())
         val next = queueManager.next(forAutoAdvance = false)
         if (next != null) {
             selectAndResolveEntry(next, resetRetry = true)
+            maybeReplenishRecommendations()
         } else {
             publishSessionState()
         }
@@ -698,23 +1143,74 @@ class AnsimuzPlaybackService : MediaSessionService() {
         queueManager.setShuffleEnabled(enabled)
         schedulePersist(immediate = false)
         publishSessionState()
+        maybeReplenishRecommendations()
     }
 
     private fun handleSetRepeatMode(mode: RepeatMode) {
         queueManager.setRepeatMode(mode)
         schedulePersist(immediate = false)
         publishSessionState()
+        maybeReplenishRecommendations()
     }
 
     private fun handlePlayCommand() {
+        desiredPlayWhenReady = true
         val current = queueManager.currentEntry()
         val snap = playbackEngine?.snapshot()
         if (current != null && snap?.activeStream == null && !queueManager.snapshot().isResolving) {
             val resumePos = pendingPositionFor(current.queueId)
             selectAndResolveEntry(current, resetRetry = true, resumePositionMs = resumePos)
+            maybeReplenishRecommendations()
         } else {
+            if (exoPlayer?.playbackState == Player.STATE_ENDED) {
+                exoPlayer?.seekTo(0L)
+            }
             exoPlayer?.play()
+            maybeReplenishRecommendations()
         }
+    }
+
+    private fun handlePauseCommand() {
+        desiredPlayWhenReady = false
+        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRetryRunnable = null
+        playbackEngine?.pause()
+        exoPlayer?.pause()
+        schedulePersist(immediate = false)
+        publishSessionState()
+    }
+
+    private fun handleSeekPosition(positionMs: Long) {
+        val engine = playbackEngine
+        val snap = engine?.snapshot()
+        if (snap?.activeStream != null && snap.lastError == null) {
+            val duration = exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+                ?: queueManager.currentEntry()?.durationMs?.takeIf { it > 0L }
+            val clamped = if (duration != null) {
+                positionMs.coerceIn(0L, duration)
+            } else {
+                positionMs.coerceAtLeast(0L)
+            }
+            engine.seekTo(clamped)
+            pendingResumeQueueId = null
+            pendingResumePositionMs = 0L
+            schedulePersist(immediate = false)
+            publishSessionState()
+            return
+        }
+        val current = queueManager.currentEntry() ?: return
+        val maxDur = current.durationMs?.takeIf { it > 0L }
+        val clamped = if (maxDur != null) {
+            positionMs.coerceIn(0L, maxDur)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        pendingResumeQueueId = current.queueId
+        pendingResumePositionMs = clamped
+        lastSavedPositionQueueId = current.queueId
+        lastSavedPositionMs = clamped
+        schedulePersist(immediate = true)
+        publishSessionState()
     }
 
     private fun pendingPositionFor(queueId: String): Long =
@@ -763,6 +1259,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
                         restoredShuffleEnabled = restored.shuffleEnabled,
                         restoredShuffleOrder = restored.shuffleOrder,
                         restoredShuffleIndex = restored.shuffleIndex,
+                        restoredPlaybackContext = restored.playbackContext,
                     )
                     if (!ok) return@post
                     val currentId = queueManager.currentEntry()?.queueId
@@ -803,6 +1300,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
             shuffleOrder = queueManager.shuffleOrderSnapshot(),
             shuffleIndex = queueManager.shuffleIndexSnapshot(),
             lastPlaybackState = currentEffectivePlaybackSnapshot().state,
+            playbackContext = queueManager.playbackContext(),
         )
     }
 
@@ -816,7 +1314,10 @@ class AnsimuzPlaybackService : MediaSessionService() {
         val store = queueStore
         if (immediate) {
             lastPersistenceExecutorRef = persistenceExecutor
-            runCatching { persistenceExecutor.execute { store.saveSync(snapshot) } }
+            try {
+                persistenceExecutor.execute { store.saveSync(snapshot) }
+            } catch (_: Exception) {
+            }
         } else {
             lastPersistenceExecutorRef = persistenceExecutor
             pendingPersistFuture = runCatching {
@@ -850,10 +1351,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
     private fun publishSessionState() {
         if (isDestroyed) return
-        val nextQueuedId = queueManager.peekNext()?.queueId
-        if (prefetchedQueueId != null && nextQueuedId != prefetchedQueueId) {
-            cancelNextTrackPrefetch()
-        }
+        reconcileQueuePrefetch(initialDelayMs = QUEUE_EDIT_PREFETCH_DEBOUNCE_MS)
         val session = mediaSession ?: return
         val playbackSnap = currentEffectivePlaybackSnapshot()
         val queueSnap = queueManager.snapshot()
@@ -866,8 +1364,14 @@ class AnsimuzPlaybackService : MediaSessionService() {
         } else {
             null
         }
+        // Always include the queue entries: a newly connected controller (or a
+        // restored session) has no other way to learn the current queue.
         session.setSessionExtras(
-            PlaybackSessionContract.encodeSnapshotExtras(playbackSnap, queueSnap, restoredPos),
+            PlaybackSessionContract.encodeSnapshotExtras(
+                playbackSnap,
+                queueSnap,
+                restoredPos,
+            ),
         )
         sessionPlayer?.notifyQueueStateChanged()
     }
@@ -926,6 +1430,9 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 builder.remove(Player.COMMAND_SEEK_TO_PREVIOUS)
                 builder.remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
             }
+            if (queueManager.currentEntry() != null) {
+                builder.add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+            }
             builder.add(Player.COMMAND_SET_SHUFFLE_MODE)
             builder.add(Player.COMMAND_SET_REPEAT_MODE)
             return builder.build()
@@ -936,9 +1443,22 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
         override fun hasNextMediaItem(): Boolean = queueManager.hasNext()
 
-        override fun hasPreviousMediaItem(): Boolean = queueManager.hasPrevious()
+        override fun hasPreviousMediaItem(): Boolean = queueManager.hasPrevious() || queueManager.currentEntry() != null
 
         override fun play() = handlePlayCommand()
+
+        override fun pause() = handlePauseCommand()
+
+        override fun seekTo(positionMs: Long) = handleSeekPosition(positionMs)
+
+        override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+            val player = exoPlayer
+            if (playbackEngine?.snapshot()?.activeStream == null || player == null || player.mediaItemCount == 0) {
+                handleSeekPosition(positionMs)
+            } else {
+                super.seekTo(mediaItemIndex, positionMs)
+            }
+        }
 
         override fun seekToNext() = handleNextCommand()
 
@@ -959,14 +1479,25 @@ class AnsimuzPlaybackService : MediaSessionService() {
         override fun setRepeatMode(repeatMode: Int) =
             handleSetRepeatMode(PlaybackSessionContract.media3ToRepeatMode(repeatMode))
 
+        private var lastNotifiedCommands: Player.Commands? = null
+        private var lastNotifiedShuffle: Boolean? = null
+        private var lastNotifiedRepeat: Int? = null
+
         fun notifyQueueStateChanged() {
             val commands = availableCommands
             val shuffle = queueManager.shuffleEnabled()
             val repeat = PlaybackSessionContract.repeatModeToMedia3(queueManager.repeatMode())
+            val prevCommands = lastNotifiedCommands
+            val prevShuffle = lastNotifiedShuffle
+            val prevRepeat = lastNotifiedRepeat
+            if (prevCommands == commands && prevShuffle == shuffle && prevRepeat == repeat) return
+            lastNotifiedCommands = commands
+            lastNotifiedShuffle = shuffle
+            lastNotifiedRepeat = repeat
             for (listener in listeners) {
-                listener.onAvailableCommandsChanged(commands)
-                listener.onShuffleModeEnabledChanged(shuffle)
-                listener.onRepeatModeChanged(repeat)
+                if (prevCommands != commands) listener.onAvailableCommandsChanged(commands)
+                if (prevShuffle != shuffle) listener.onShuffleModeEnabledChanged(shuffle)
+                if (prevRepeat != repeat) listener.onRepeatModeChanged(repeat)
             }
         }
     }
@@ -1013,6 +1544,8 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     if (err != null) errorResult(SessionError.ERROR_BAD_VALUE, err.message) else okResult()
                 }
                 PlaybackSessionContract.ACTION_STOP_AND_CLEAR -> {
+                    desiredPlayWhenReady = false
+                    cancelInFlightRecommendations()
                     cancelInFlightResolution()
                     resolutionError = null
                     engine.stop()
@@ -1020,16 +1553,28 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     publishSessionState()
                     okResult()
                 }
+                PlaybackSessionContract.ACTION_SEEK_POSITION -> {
+                    val posMs = args.getLong(PlaybackSessionContract.ARG_POSITION_MS, 0L)
+                    handleSeekPosition(posMs)
+                    okResult()
+                }
                 PlaybackSessionContract.ACTION_REPLACE_QUEUE -> {
                     val entries = PlaybackSessionContract.decodeQueueEntries(args, PlaybackSessionContract.ARG_QUEUE_ENTRIES)
                         ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entries.")
                     val startIndex = args.getInt(PlaybackSessionContract.ARG_START_INDEX, 0)
                     val autoPlay = args.getBoolean(PlaybackSessionContract.ARG_AUTO_PLAY, false)
+                    val newContext = PlaybackSessionContract.decodePlaybackContextArg(args)
+                        ?: QueuePlaybackContext.EMPTY
+                    cancelInFlightRecommendations()
                     cancelInFlightResolution()
                     resolutionError = null
                     pendingResumeQueueId = null
                     pendingResumePositionMs = 0L
-                    if (!queueManager.replaceQueue(entries, startIndex)) {
+                    desiredPlayWhenReady = autoPlay
+                    if (args.getBoolean(PlaybackSessionContract.ARG_HAS_SHUFFLE, false)) {
+                        queueManager.setShuffleEnabled(args.getBoolean(PlaybackSessionContract.ARG_SHUFFLE_ENABLED, false))
+                    }
+                    if (!queueManager.replaceQueue(entries, startIndex, newContext)) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Invalid queue entries or start index.")
                     }
                     val current = queueManager.currentEntry()
@@ -1038,9 +1583,11 @@ class AnsimuzPlaybackService : MediaSessionService() {
                         schedulePersist(immediate = true)
                         publishSessionState()
                     } else if (autoPlay) {
-                        selectAndResolveEntry(current, resetRetry = true)
+                        selectAndResolveEntry(current, resetRetry = true, startPlayback = autoPlay)
                         schedulePersist(immediate = true)
+                        maybeReplenishRecommendations()
                     } else {
+                        desiredPlayWhenReady = false
                         engine.stop()
                         schedulePersist(immediate = true)
                         publishSessionState()
@@ -1050,42 +1597,71 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 PlaybackSessionContract.ACTION_ADD_QUEUE_ENTRY -> {
                     val entry = PlaybackSessionContract.decodeQueueEntry(args.getBundle(PlaybackSessionContract.ARG_QUEUE_ENTRY))
                         ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entry.")
-                    if (!queueManager.addEntry(entry)) {
+                    val contextHint = PlaybackSessionContract.decodePlaybackContextArg(args)
+                    if (!queueManager.addEntry(entry, contextHint)) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Duplicate queue entry ID.")
+                    }
+                    if (!queueManager.playbackContext().isRecommendationEligible) {
+                        cancelInFlightRecommendations()
                     }
                     schedulePersist(immediate = false)
                     publishSessionState()
+                    maybeReplenishRecommendationsIfActive()
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_ADD_QUEUE_ENTRIES -> {
                     val entries = PlaybackSessionContract.decodeQueueEntries(args, PlaybackSessionContract.ARG_QUEUE_ENTRIES)
                         ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entries.")
-                    if (!queueManager.addEntries(entries)) {
+                    val contextHint = PlaybackSessionContract.decodePlaybackContextArg(args)
+                    if (!queueManager.addEntries(entries, contextHint)) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Duplicate queue entry ID in batch.")
+                    }
+                    if (!queueManager.playbackContext().isRecommendationEligible) {
+                        cancelInFlightRecommendations()
                     }
                     schedulePersist(immediate = false)
                     publishSessionState()
+                    maybeReplenishRecommendationsIfActive()
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_INSERT_QUEUE_ENTRY -> {
                     val index = args.getInt(PlaybackSessionContract.ARG_INDEX, -1)
                     val entry = PlaybackSessionContract.decodeQueueEntry(args.getBundle(PlaybackSessionContract.ARG_QUEUE_ENTRY))
                         ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entry.")
-                    if (!queueManager.insertEntry(index, entry)) {
+                    val contextHint = PlaybackSessionContract.decodePlaybackContextArg(args)
+                    if (!queueManager.insertEntry(index, entry, contextHint)) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Invalid insert index or duplicate queue entry ID.")
+                    }
+                    if (!queueManager.playbackContext().isRecommendationEligible) {
+                        cancelInFlightRecommendations()
                     }
                     schedulePersist(immediate = false)
                     publishSessionState()
+                    maybeReplenishRecommendationsIfActive()
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_REMOVE_QUEUE_ENTRY -> {
                     val queueId = args.getString(PlaybackSessionContract.ARG_QUEUE_ID)
                         ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Missing queueId.")
+                    val removedEntry = queueManager.snapshot().entries.firstOrNull { it.queueId == queueId }
                     val wasPlayingOrResolving =
                         engine.snapshot().playWhenReady || queueManager.snapshot().isResolving || inFlightResolveFuture != null
                     val result = queueManager.removeEntry(queueId)
                     if (!result.removed) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Queue entry not found.")
+                    }
+                    if (removedEntry != null) {
+                        extractVideoId(removedEntry)?.let { sessionRemovedVideoIds.add(it) }
+                        RecommendationRanker.signatureKey(removedEntry.title, removedEntry.artist)
+                            ?.let { sessionRemovedSignatures.add(it) }
+                    }
+                    if (removedEntry != null && removedEntry.origin == QueueEntryOrigin.RECOMMENDATION) {
+                        activeRecommendationProvider()?.recordNegativeSignal(
+                            videoId = extractVideoId(removedEntry),
+                            title = removedEntry.title,
+                            artist = removedEntry.artist,
+                            reason = NegativeSignalReason.DISLIKED_OR_REMOVED,
+                        )
                     }
                     if (result.removedWasCurrent) {
                         cancelInFlightResolution()
@@ -1099,6 +1675,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
                             publishSessionState()
                         } else if (wasPlayingOrResolving) {
                             selectAndResolveEntry(nextEntry, resetRetry = true)
+                            maybeReplenishRecommendations()
                         } else {
                             engine.stop()
                             schedulePersist(immediate = false)
@@ -1107,6 +1684,9 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     } else {
                         schedulePersist(immediate = false)
                         publishSessionState()
+                        if (wasPlayingOrResolving) {
+                            maybeReplenishRecommendations()
+                        }
                     }
                     okResult()
                 }
@@ -1121,6 +1701,8 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_CLEAR_QUEUE -> {
+                    desiredPlayWhenReady = false
+                    cancelInFlightRecommendations()
                     cancelInFlightResolution()
                     resolutionError = null
                     lastKnownExpiresAtEpochSeconds = null
@@ -1136,15 +1718,22 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     val queueId = args.getString(PlaybackSessionContract.ARG_QUEUE_ID)
                         ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Missing queueId.")
                     val autoPlay = args.getBoolean(PlaybackSessionContract.ARG_AUTO_PLAY, true)
+                    val previousEntry = queueManager.currentEntry()
                     val target = queueManager.skipTo(queueId)
                         ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Queue entry not found.")
+                    if (previousEntry != null && previousEntry.queueId != target.queueId) {
+                        recordFastSkipIfApplicable(previousEntry)
+                    }
                     if (autoPlay) {
                         selectAndResolveEntry(target, resetRetry = true)
+                        maybeReplenishRecommendations()
                     } else {
+                        desiredPlayWhenReady = false
                         cancelInFlightResolution()
                         resolutionError = null
                         pendingResumeQueueId = null
                         pendingResumePositionMs = 0L
+                        engine.stop()
                         schedulePersist(immediate = false)
                         publishSessionState()
                     }
@@ -1153,15 +1742,22 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 PlaybackSessionContract.ACTION_SKIP_TO_QUEUE_INDEX -> {
                     val index = args.getInt(PlaybackSessionContract.ARG_INDEX, -1)
                     val autoPlay = args.getBoolean(PlaybackSessionContract.ARG_AUTO_PLAY, true)
+                    val previousEntry = queueManager.currentEntry()
                     val target = queueManager.skipToIndex(index)
                         ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Invalid queue index.")
+                    if (previousEntry != null && previousEntry.queueId != target.queueId) {
+                        recordFastSkipIfApplicable(previousEntry)
+                    }
                     if (autoPlay) {
                         selectAndResolveEntry(target, resetRetry = true)
+                        maybeReplenishRecommendations()
                     } else {
+                        desiredPlayWhenReady = false
                         cancelInFlightResolution()
                         resolutionError = null
                         pendingResumeQueueId = null
                         pendingResumePositionMs = 0L
+                        engine.stop()
                         schedulePersist(immediate = false)
                         publishSessionState()
                     }
@@ -1183,6 +1779,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
                         0L
                     }
                     selectAndResolveEntry(current, resetRetry = true, resumePositionMs = resumePos)
+                    maybeReplenishRecommendations()
                     okResult()
                 }
                 else -> Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
@@ -1192,16 +1789,37 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
     companion object {
         private const val PERSISTENCE_THREAD_NAME = "ansimuz-queue-store"
+        private const val HEAD_PREFETCH_THREAD_NAME = "ansimuz-head-prefetch"
         private const val PERSIST_DEBOUNCE_MS = 400L
         private const val POSITION_CHECKPOINT_INTERVAL_MS = 10_000L
+        private const val LISTEN_RECORD_THRESHOLD_MS = 30_000L
         private const val POSITION_SAVE_MIN_DELTA_MS = 1_000L
-        private const val PREFETCH_MIN_POSITION_MS = 60_000L
-        private const val PREFETCH_MIN_RATIO = 0.40
+        private const val BUFFER_MIN_MS = 30_000
+        private const val BUFFER_MAX_MS = 90_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 1_000
+        private const val BUFFER_FOR_REBUFFER_MS = 2_500
+        private const val BACK_BUFFER_MS = 15_000
+        private const val PREFETCH_START_DELAY_MS = 2_000L
+        private const val QUEUE_EDIT_PREFETCH_DEBOUNCE_MS = 500L
+        private const val PREFETCH_STAGGER_MS = 400L
+        private const val MAX_PREFETCH_QUEUE_AHEAD = 3
+        private const val PREFETCH_HEAD_BYTES = StreamHeadCache.DEFAULT_PREFETCH_HEAD_BYTES
+        private val NON_PLAYING_STATES = setOf(
+            PlaybackState.IDLE,
+            PlaybackState.PAUSED,
+            PlaybackState.ERROR,
+            PlaybackState.ENDED,
+        )
         private const val MAX_EXPIRED_STREAM_RETRIES = 1
         private const val MAX_TRANSIENT_RETRIES = 1
         private const val TRANSIENT_RETRY_DELAY_MS = 800L
         private const val MAX_AUTO_RETRY_AFTER_SECONDS = 15L
         private const val MAX_AUTO_RETRY_DELAY_MS = 15_000L
+        private const val REPLENISH_UPCOMING_THRESHOLD = 3
+        private const val DEFAULT_RECOMMENDATION_BATCH_SIZE = 7
+        private const val FAST_SKIP_MAX_LISTEN_MS = 15_000L
+        private const val RECOMMENDATION_FAILURE_COOLDOWN_MS = 30_000L
+        private const val RECOMMENDATION_EMPTY_COOLDOWN_MS = 60_000L
 
         internal fun isTrustedUid(
             controllerUid: Int,
@@ -1218,18 +1836,25 @@ class AnsimuzPlaybackService : MediaSessionService() {
         @VisibleForTesting
         internal var testQueueStore: QueuePersistenceStore? = null
 
+        @VisibleForTesting
+        internal var testHistoryRecorder: ListeningHistoryRecorder? = null
+
+        @VisibleForTesting
+        internal var testRecommendationProvider: QueueRecommendationProvider? = null
+
         @Volatile
         private var lastPersistenceExecutorRef: ScheduledExecutorService? = null
 
         @VisibleForTesting
         internal fun awaitPendingPersistenceForTest(timeoutMs: Long = 2_000L) {
             val exec = lastPersistenceExecutorRef ?: return
-            runCatching {
+            try {
                 if (exec.isShutdown) {
                     exec.awaitTermination(timeoutMs, TimeUnit.MILLISECONDS)
                 } else {
                     exec.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
                 }
+            } catch (_: Exception) {
             }
         }
     }

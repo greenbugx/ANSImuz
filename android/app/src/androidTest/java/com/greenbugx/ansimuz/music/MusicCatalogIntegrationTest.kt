@@ -35,13 +35,13 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Permanent instrumentation tests for [MusicCatalogClient] and YouTube Music
- * artist, album, and playlist bridge operations.
+ * Permanent instrumentation tests for [MusicCatalogClient] and native YouTube
+ * Music artist, album, and playlist catalog operations.
  *
- * The live end-to-end test accepts either:
- * - `-e catalog_query "never gonna give you up"` (discovers real artist/album/playlist IDs dynamically), or
- * - `-e artist_id ... -e album_id ... -e playlist_id ...`
- * Without arguments, the live test is assumption-skipped and reported clearly.
+ * The live end-to-end test accepts explicit IDs:
+ * - `-e artist_id ... -e album_id ...` and optionally `-e playlist_id ...`
+ * Without the required arguments, the live test is assumption-skipped and
+ * reported clearly.
  */
 @RunWith(AndroidJUnit4::class)
 class MusicCatalogIntegrationTest {
@@ -291,31 +291,18 @@ class MusicCatalogIntegrationTest {
     @Test
     fun liveArtistAlbumPlaylistAndQueuePlaybackDoNotInterruptEachOther() {
         val args = InstrumentationRegistry.getArguments()
-        val query = args.getString("catalog_query")?.trim()
-        var artistId = args.getString("artist_id")?.trim()
-        var albumId = args.getString("album_id")?.trim()
-        var playlistId = args.getString("playlist_id")?.trim()
+        val artistId = args.getString("artist_id")?.trim()
+        val albumId = args.getString("album_id")?.trim()
+        val playlistId = args.getString("playlist_id")?.trim()
 
+        // IDs must be supplied explicitly: the native catalog backend does not
+        // translate a free-text query into provider IDs.
         assumeTrue(
-            "Provide -e catalog_query \"...\" or -e artist_id/-e album_id/-e playlist_id to run live catalog test",
-            !query.isNullOrEmpty() || (!artistId.isNullOrEmpty() && !albumId.isNullOrEmpty() && !playlistId.isNullOrEmpty()),
+            "Provide -e artist_id and -e album_id (optionally -e playlist_id) for the live catalog test",
+            !artistId.isNullOrEmpty() && !albumId.isNullOrEmpty(),
         )
 
         val catalogClient = MusicCatalogClient(app.musicBackend)
-
-        // Dynamically resolve real catalog IDs from ytmusicapi when catalog_query is supplied.
-        if (artistId.isNullOrEmpty() || albumId.isNullOrEmpty()) {
-            val py = com.chaquo.python.Python.getInstance()
-            val yt = py.getModule("ytmusicapi").callAttr("YTMusic")
-            val hits = yt.callAttr("search", query!!, "songs", null, 1)
-            val firstHit = hits.callAttr("__getitem__", 0)
-            if (artistId.isNullOrEmpty()) {
-                artistId = firstHit.callAttr("get", "artists")!!.callAttr("__getitem__", 0).callAttr("get", "id").toString()
-            }
-            if (albumId.isNullOrEmpty()) {
-                albumId = firstHit.callAttr("get", "album")!!.callAttr("get", "id").toString()
-            }
-        }
 
         // Verify non-blocking main-thread call for getArtist.
         val mainElapsed = AtomicLong(-1L)
@@ -339,7 +326,7 @@ class MusicCatalogIntegrationTest {
         val artist = artistResp.data!!
         Log.i(
             BENCH_TAG,
-            "artist pyMs=${artistResp.elapsedMs} normMs=${artistResp.normalizationMs} " +
+            "artist backendMs=${artistResp.elapsedMs} normMs=${artistResp.normalizationMs} " +
                 "name=${artist.name} topTracks=${artist.topTracks.size} albums=${artist.albums.size} " +
                 "vmHwmKb=${peakRssKb()}",
         )
@@ -353,7 +340,7 @@ class MusicCatalogIntegrationTest {
         assertTrue("getArtistAlbums failed: ${albumsResp.error}", albumsResp.isSuccess)
         Log.i(
             BENCH_TAG,
-            "artistAlbums pyMs=${albumsResp.elapsedMs} normMs=${albumsResp.normalizationMs} " +
+            "artistAlbums backendMs=${albumsResp.elapsedMs} normMs=${albumsResp.normalizationMs} " +
                 "count=${albumsResp.data!!.itemCount} vmHwmKb=${peakRssKb()}",
         )
 
@@ -363,7 +350,7 @@ class MusicCatalogIntegrationTest {
         assertTrue("Expected album tracks", album.tracks.isNotEmpty())
         Log.i(
             BENCH_TAG,
-            "album pyMs=${albumResp.elapsedMs} normMs=${albumResp.normalizationMs} " +
+            "album backendMs=${albumResp.elapsedMs} normMs=${albumResp.normalizationMs} " +
                 "title=${album.title} trackCount=${album.tracks.size} vmHwmKb=${peakRssKb()}",
         )
 
@@ -377,7 +364,7 @@ class MusicCatalogIntegrationTest {
         assertTrue("Expected playlist page 1 tracks", page1.tracks.isNotEmpty())
         Log.i(
             BENCH_TAG,
-            "playlistPage1 pyMs=${page1Resp.elapsedMs} normMs=${page1Resp.normalizationMs} " +
+            "playlistPage1 backendMs=${page1Resp.elapsedMs} normMs=${page1Resp.normalizationMs} " +
                 "title=${page1.title} pageLen=${page1.tracks.size} total=${page1.trackCount} " +
                 "hasMore=${page1.hasMore} nextOffset=${page1.nextOffset} vmHwmKb=${peakRssKb()}",
         )
@@ -388,7 +375,7 @@ class MusicCatalogIntegrationTest {
             assertTrue("getPlaylist page2 failed: ${page2Resp.error}", page2Resp.isSuccess)
             Log.i(
                 BENCH_TAG,
-                "playlistPage2 pyMs=${page2Resp.elapsedMs} normMs=${page2Resp.normalizationMs} " +
+                "playlistPage2 backendMs=${page2Resp.elapsedMs} normMs=${page2Resp.normalizationMs} " +
                     "pageLen=${page2Resp.data!!.tracks.size} hasMore=${page2Resp.data!!.hasMore} " +
                     "vmHwmKb=${peakRssKb()}",
             )

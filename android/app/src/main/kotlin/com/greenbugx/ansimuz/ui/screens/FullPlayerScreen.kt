@@ -2,19 +2,28 @@ package com.greenbugx.ansimuz.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,6 +44,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,24 +69,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -83,40 +103,55 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.graphics.ColorUtils
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
-import com.greenbugx.ansimuz.R
+import com.greenbugx.ansimuz.app.AnsimuzApplication
+import com.greenbugx.ansimuz.lyrics.LyricsRepository
+import com.greenbugx.ansimuz.music.SongAboutDetails
+import com.greenbugx.ansimuz.music.catalog.SongAboutParser
 import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.playback.PlaybackState
 import com.greenbugx.ansimuz.playback.QueueEntry
 import com.greenbugx.ansimuz.playback.QueueSnapshot
 import com.greenbugx.ansimuz.playback.RepeatMode
+import com.greenbugx.ansimuz.ui.components.AboutSongDialog
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
+import com.greenbugx.ansimuz.ui.components.AnsimuzLyricsPanelContent
+import com.greenbugx.ansimuz.ui.components.StaticBrandLogo
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
+import com.greenbugx.ansimuz.ui.components.CatalogOptionsMenu
+import com.greenbugx.ansimuz.ui.components.displayEntries
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
+import com.greenbugx.ansimuz.ui.components.rememberCollapsedLyricsHeaderStatus
+import com.greenbugx.ansimuz.ui.components.rememberMatchedLyricsUiState
 import com.greenbugx.ansimuz.ui.components.selectArtworkUrlForTier
+import com.greenbugx.ansimuz.ui.components.toCurrentLyricsTrack
 import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
+import com.greenbugx.ansimuz.ui.theme.LocalAnsimuzTypography
 import com.greenbugx.ansimuz.ui.theme.performSubtleTick
+import com.greenbugx.ansimuz.ui.theme.pressScale
+import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.max
 import kotlin.math.roundToInt
 
-private val PlayerBackground = Color(0xFF000000)
-private val PlayerCardSurface = Color(0xFF141416)
-private val PlayerControlPill = Color(0xFF262629)
-private val PlayerPlayPill = Color(0xFF2E2E32)
-private val PlayerOnSurface = Color(0xFFFFFFFF)
-private val PlayerOnSurfaceMuted = Color(0xFF93939A)
 private val PlayerDefaultAccent = Color(0xFFFF6B2B)
 
 private const val PAGE_QUEUE = 0
@@ -158,8 +193,14 @@ fun FullPlayerScreen(
     onHeroArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     hideHeroArtworkProvider: (() -> Boolean)? = null,
     positionProvider: (() -> Long)? = null,
+    isPlayerVisible: Boolean = true,
+    isCurrentLiked: Boolean = false,
+    onToggleLike: () -> Unit = {},
+    onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
+    lyricsRepository: LyricsRepository? = null,
 ) {
     val haptics = LocalHapticFeedback.current
+    val reducedMotion = rememberReducedMotion()
     val activeEntry = queue.currentEntry
     val title = activeEntry?.title ?: playback.activeStream?.title ?: "Nothing playing"
     val artist = activeEntry?.artist?.takeIf { it.isNotBlank() }
@@ -169,9 +210,12 @@ fun FullPlayerScreen(
     val isBuffering = queue.isResolving || playback.state == PlaybackState.BUFFERING
     val artworkUrl = activeEntry?.artworkUri?.takeIf { it.startsWith("https://", ignoreCase = true) }
 
-    var isDraggingSeek by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-    var showTrackInfo by remember { mutableStateOf(false) }
+    val lyricsDragJob = remember { mutableStateOf<Job?>(null) }
+    val queueDragJob = remember { mutableStateOf<Job?>(null) }
+    var preloadQueuePage by remember { mutableStateOf(false) }
+    var expandedMenuOpen by remember { mutableStateOf(false) }
+    var compactMenuOpen by remember { mutableStateOf(false) }
+    var showSongAbout by remember { mutableStateOf(false) }
     var accentColor by remember(artworkUrl) { mutableStateOf(PlayerDefaultAccent) }
     var playerRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var controlsTitleBounds by remember { mutableStateOf<Rect?>(null) }
@@ -185,27 +229,74 @@ fun FullPlayerScreen(
 
     // Continuous proximity to PAGE_QUEUE (1f on Queue, 0f on Controls) so swiping
     // back to Controls from an extended Queue smoothly reverses everything in real time.
-    val queuePagePosition = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-    val queuePageWeight = (1f - queuePagePosition).coerceIn(0f, 1f)
-    val effectiveQueueExpandP = queueProgress.value * queuePageWeight
+    // Exposed via lambdas so Layout and Draw phases read them without recomposing.
+    val lyricsPProvider: () -> Float = remember(lyricsProgress) {
+        { lyricsProgress.value.coerceIn(0f, 1f) }
+    }
+    val queuePageWeightProvider: () -> Float = remember(pagerState) {
+        {
+            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+            (1f - pos).coerceIn(0f, 1f)
+        }
+    }
+    val queuePProvider: () -> Float = remember(queueProgress, queuePageWeightProvider) {
+        { (queueProgress.value * queuePageWeightProvider()).coerceIn(0f, 1f) }
+    }
+    val expandPProvider: () -> Float = remember(lyricsPProvider, queuePProvider) {
+        { (lyricsPProvider() + queuePProvider()).coerceIn(0f, 1f) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!preloadQueuePage) {
+            kotlinx.coroutines.delay(320L)
+            preloadQueuePage = true
+        }
+    }
+
+    // Whenever the full player closes completely, reset panel/pager state silently for next open.
+    LaunchedEffect(isPlayerVisible) {
+        if (!isPlayerVisible) {
+            if (lyricsProgress.value != 0f) lyricsProgress.snapTo(0f)
+            if (queueProgress.value != 0f) queueProgress.snapTo(0f)
+            if (pagerState.currentPage != PAGE_CONTROLS) pagerState.scrollToPage(PAGE_CONTROLS)
+        }
+    }
 
     // Whenever the user settles back on Controls, collapse queue expansion state cleanly.
+    // Opening Queue while Lyrics is extended must NOT minimize Lyrics
+    // Queue stays at its normal/idle height beneath the compact header while Lyrics remains open.
     LaunchedEffect(pagerState.currentPage) {
         if (pagerState.currentPage == PAGE_CONTROLS && queueProgress.value > 0f) {
-            queueProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = AnsimuzMotion.PanelExpandSpring,
-            )
-        }
-        if (pagerState.currentPage == PAGE_QUEUE && lyricsProgress.value > 0f) {
-            lyricsProgress.animateTo(
-                targetValue = 0f,
-                animationSpec = AnsimuzMotion.PanelExpandSpring,
-            )
+            if (reducedMotion) {
+                queueProgress.snapTo(0f)
+            } else {
+                queueProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = AnsimuzMotion.PanelExpandSpring,
+                )
+            }
         }
     }
 
     val context = LocalContext.current
+    val resolvedLyricsRepository = remember(context, lyricsRepository) {
+        lyricsRepository ?: (context.applicationContext as? AnsimuzApplication)?.lyricsRepository
+    }
+    val currentLyricsTrack = remember(queue.currentEntry, playback.activeStream, durationMs) {
+        toCurrentLyricsTrack(queue = queue, playback = playback)
+    }
+    val (matchedLyricsState, isLyricsLifecycleStarted) = rememberMatchedLyricsUiState(
+        repository = resolvedLyricsRepository,
+        currentTrack = currentLyricsTrack,
+        shouldLoad = isPlayerVisible,
+    )
+    val collapsedLyricsStatus = rememberCollapsedLyricsHeaderStatus(
+        uiState = matchedLyricsState,
+        hasTrack = currentLyricsTrack != null,
+    )
+    val isLyricsPaneVisible by remember {
+        derivedStateOf { isPlayerVisible && lyricsProgress.value > 0.05f }
+    }
     LaunchedEffect(artworkUrl) {
         if (artworkUrl == null) {
             accentColor = PlayerDefaultAccent
@@ -220,58 +311,100 @@ fun FullPlayerScreen(
         positionProvider ?: { livePositionMs }
     }
 
-    val techLabel = remember(playback.detectedMimeType, playback.detectedSampleRateHz) {
-        buildList {
-            playback.detectedMimeType?.substringAfter("/")?.uppercase()?.let { add(it) }
-            playback.detectedSampleRateHz?.let { add("${it / 1000} kHz") }
-        }.joinToString(" · ")
-    }
+    val lyricsDragStartQueueRef = remember { floatArrayOf(0f) }
+    val queueDragStartLyricsRef = remember { floatArrayOf(0f) }
 
-    val animateLyricsTo: (Float) -> Unit = { target ->
+    fun animateLyricsTo(target: Float, restoreQueueTo: Float = 0f) {
+        lyricsDragJob.value?.cancel()
+        lyricsDragJob.value = null
+        queueDragJob.value?.cancel()
+        queueDragJob.value = null
         scope.launch {
-            if (target > 0f && queueProgress.value > 0f) {
-                queueProgress.snapTo(0f)
+            val clamped = target.coerceIn(0f, 1f)
+            val queueTarget = if (clamped > 0f) 0f else restoreQueueTo.coerceIn(0f, 1f)
+            if (reducedMotion) {
+                if (queueProgress.value != queueTarget) queueProgress.snapTo(queueTarget)
+                lyricsProgress.snapTo(clamped)
+            } else {
+                if (queueProgress.value != queueTarget) {
+                    launch {
+                        queueProgress.animateTo(
+                            targetValue = queueTarget,
+                            animationSpec = AnsimuzMotion.PanelExpandSpring,
+                        )
+                    }
+                }
+                launch {
+                    lyricsProgress.animateTo(
+                        targetValue = clamped,
+                        animationSpec = AnsimuzMotion.PanelExpandSpring,
+                    )
+                }
             }
-            lyricsProgress.animateTo(
-                targetValue = target.coerceIn(0f, 1f),
-                animationSpec = AnsimuzMotion.PanelExpandSpring,
-            )
         }
     }
 
-    val animateQueueTo: (Float) -> Unit = { target ->
+    fun animateQueueTo(target: Float, restoreLyricsTo: Float = 0f) {
+        queueDragJob.value?.cancel()
+        queueDragJob.value = null
+        lyricsDragJob.value?.cancel()
+        lyricsDragJob.value = null
         scope.launch {
-            if (target > 0f && lyricsProgress.value > 0f) {
-                lyricsProgress.snapTo(0f)
+            val clamped = target.coerceIn(0f, 1f)
+            val lyricsTarget = if (clamped > 0f) 0f else restoreLyricsTo.coerceIn(0f, 1f)
+            if (reducedMotion) {
+                if (lyricsProgress.value != lyricsTarget) lyricsProgress.snapTo(lyricsTarget)
+                queueProgress.snapTo(clamped)
+            } else {
+                if (lyricsProgress.value != lyricsTarget) {
+                    launch {
+                        lyricsProgress.animateTo(
+                            targetValue = lyricsTarget,
+                            animationSpec = AnsimuzMotion.PanelExpandSpring,
+                        )
+                    }
+                }
+                launch {
+                    queueProgress.animateTo(
+                        targetValue = clamped,
+                        animationSpec = AnsimuzMotion.PanelExpandSpring,
+                    )
+                }
             }
-            queueProgress.animateTo(
-                targetValue = target.coerceIn(0f, 1f),
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            )
         }
     }
+
+    val colorScheme = MaterialTheme.colorScheme
+    val HeroCollapsedArtShape = remember {
+        RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 40.dp, bottomEnd = 40.dp)
+    }
+    val HeroCompactArtShape = remember { RoundedCornerShape(10.dp) }
 
     Surface(
-        color = PlayerBackground,
-        contentColor = PlayerOnSurface,
+        color = colorScheme.background,
+        contentColor = colorScheme.onSurface,
         modifier = modifier
             .fillMaxSize()
             .testTag("full_player"),
     ) {
-        BoxWithConstraints(
+        val density = LocalDensity.current
+        val containerSize = LocalWindowInfo.current.containerSize
+        val totalHeight = with(density) {
+            if (containerSize.height > 0) containerSize.height.toDp() else 720.dp
+        }
+        val fullWidthDp = with(density) {
+            if (containerSize.width > 0) containerSize.width.toDp() else 360.dp
+        }
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(PlayerBackground),
+                .background(colorScheme.background)
+                .onPlaced { coords ->
+                    playerRootCoords = coords
+                },
         ) {
-            val totalHeight = maxHeight
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val lyricsP = lyricsProgress.value.coerceIn(0f, 1f)
-            val queueP = effectiveQueueExpandP.coerceIn(0f, 1f)
-            val p = max(lyricsP, queueP)
 
             val gapDp = 10.dp
             val controlsCardHeight = if (playback.state == PlaybackState.ERROR && playback.lastError != null) {
@@ -286,254 +419,276 @@ fun FullPlayerScreen(
             val expandedCenterHeight = (totalHeight - compactHeaderHeight - lyricsCollapsedHeight - gapDp * 2)
                 .coerceAtLeast(controlsCardHeight)
 
-            val currentHeaderHeight = lerp(heroHeightCollapsed, compactHeaderHeight, p)
-            val currentPagerHeight = lerp(controlsCardHeight, expandedCenterHeight, queueP)
-            val currentLyricsHeight = (totalHeight - currentHeaderHeight - currentPagerHeight - gapDp * 2)
-                .coerceAtLeast(lyricsCollapsedHeight)
-            val density = LocalDensity.current
-            val dragRangePx = with(density) {
-                (expandedCenterHeight - controlsCardHeight)
-                    .toPx()
-                    .coerceAtLeast(1f)
-            }
-            // Single-artwork GPU shared-element geometry (zero cross-fade, zero relayout).
-            val fullWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
-            val heroHeightPx = with(density) { heroHeightCollapsed.toPx().coerceAtLeast(1f) }
+            val gapPx = with(density) { gapDp.roundToPx() }
+            val controlsCardHeightPx = with(density) { controlsCardHeight.roundToPx() }
+            val lyricsCollapsedHeightPx = with(density) { lyricsCollapsedHeight.roundToPx() }
+            val compactHeaderHeightPx = with(density) { compactHeaderHeight.roundToPx() }
+            val heroHeightCollapsedPx = with(density) { heroHeightCollapsed.roundToPx() }
+            val expandedCenterHeightPx = with(density) { expandedCenterHeight.roundToPx() }
+            val maxLyricsHeightPx = (with(density) { totalHeight.roundToPx() } - compactHeaderHeightPx - controlsCardHeightPx - gapPx * 2)
+                .coerceAtLeast(lyricsCollapsedHeightPx)
+            val dragRangePx = (expandedCenterHeightPx - controlsCardHeightPx)
+                .toFloat()
+                .coerceAtLeast(1f)
+
+            // Single-artwork shared-element geometry. The artwork is laid out in
+            // Layout phase (never triggering Composition or non-uniform scaling).
+            val fullWidthPx = with(density) { fullWidthDp.toPx().coerceAtLeast(1f) }
+            val heroCollapsedPxFloat = with(density) { heroHeightCollapsed.toPx().coerceAtLeast(1f) }
             val targetArtSizePx = with(density) { 48.dp.toPx() }
-            val targetArtX = with(density) { 16.dp.toPx() }
-            val targetArtY = with(density) { (statusTop + 10.dp).toPx() }
-            val easedP = p * p * (3f - 2f * p) // Smoothstep for organic motion
+            val targetArtXPx = with(density) { 16.dp.toPx() }
+            val targetArtYPx = with(density) { (statusTop + 10.dp).toPx() }
+            var lastReportedHeroBounds by remember { mutableStateOf<Rect?>(null) }
 
             // Top container holds:
             // (a) Single GPU-morphed artwork (full-bleed hero -> shrinking card -> 48dp thumbnail)
             // (b) Top frosted controls fading out as artwork shrinks
             // (c) Compact title/artist/buttons gliding into the horizontal row beside the artwork
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onGloballyPositioned { coords ->
-                        playerRootCoords = coords
-                    },
+                modifier = Modifier.fillMaxSize(),
             ) {
-                // Bottom-to-top stacking: Controls card and Lyrics card sit cleanly below currentHeaderHeight.
-                Column(
+                // Layout-phase sizing & stacking of Header spacer, Pager, and Lyrics card:
+                // skips Composition completely on every animation/drag frame.
+                Layout(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(PlayerBackground),
-                ) {
-                    // Header vertical spacer reserving height for the morphed header & vertical drag gesture.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(currentHeaderHeight)
-                            .pointerInput(onDismiss, onDragDelta, onDragEnd, p > 0.25f) {
-                                val velocityTracker = VelocityTracker()
-                                var totalDrag = 0f
-                                detectVerticalDragGestures(
+                        .background(colorScheme.background),
+                    content = {
+                        // Child 0: Header vertical spacer reserving height for the morphed header & vertical drag gesture.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(onDismiss, onDragDelta, onDragEnd, dragRangePx) {
+                                    val velocityTracker = VelocityTracker()
+                                    var totalDrag = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            totalDrag = 0f
+                                            velocityTracker.resetTracking()
+                                        },
+                                        onDragEnd = {
+                                            val velY = velocityTracker.calculateVelocity().y
+                                            if (lyricsProgress.value > 0.05f) {
+                                                val target = if (velY > 450f || lyricsProgress.value < 0.72f) 0f else 1f
+                                                animateLyricsTo(target)
+                                            } else if (queueProgress.value > 0.05f) {
+                                                val target = if (velY > 450f || queueProgress.value < 0.72f) 0f else 1f
+                                                animateQueueTo(target)
+                                            } else if (onDragEnd != null) {
+                                                onDragEnd(velY)
+                                            } else if (totalDrag > 100f || velY > 600f) {
+                                                onDismiss()
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            if (lyricsProgress.value > 0.05f) {
+                                                animateLyricsTo(if (lyricsProgress.value > 0.5f) 1f else 0f)
+                                            } else if (queueProgress.value > 0.05f) {
+                                                animateQueueTo(if (queueProgress.value > 0.5f) 1f else 0f)
+                                            } else {
+                                                onDragEnd?.invoke(0f)
+                                            }
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                            totalDrag += dragAmount
+                                            if (lyricsProgress.value > 0.01f) {
+                                                change.consume()
+                                                val next = (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
+                                                lyricsDragJob.value?.cancel()
+                                                lyricsDragJob.value = scope.launch { lyricsProgress.snapTo(next) }
+                                            } else if (queueProgress.value > 0.01f) {
+                                                change.consume()
+                                                val next = (queueProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
+                                                queueDragJob.value?.cancel()
+                                                queueDragJob.value = scope.launch { queueProgress.snapTo(next) }
+                                            } else {
+                                                onDragDelta?.invoke(dragAmount)
+                                            }
+                                        },
+                                    )
+                                },
+                        )
+
+                        // Child 1: Horizontally-sliding Queue (page 0, left) <-> Controls (page 1, right).
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = if (preloadQueuePage) 1 else 0,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { page ->
+                            if (page == PAGE_QUEUE) {
+                                InlineQueueCard(
+                                    queue = queue,
+                                    expandProgressProvider = queuePProvider,
+                                    dragRangePx = dragRangePx,
                                     onDragStart = {
-                                        totalDrag = 0f
-                                        velocityTracker.resetTracking()
+                                        queueDragStartLyricsRef[0] = lyricsProgress.value
                                     },
-                                    onDragEnd = {
-                                        val velY = velocityTracker.calculateVelocity().y
-                                        if (lyricsProgress.value > 0.05f) {
-                                            val target = if (velY > 450f || lyricsProgress.value < 0.72f) 0f else 1f
-                                            animateLyricsTo(target)
-                                        } else if (queueProgress.value > 0.05f) {
-                                            val target = if (velY > 450f || queueProgress.value < 0.72f) 0f else 1f
-                                            animateQueueTo(target)
-                                        } else if (onDragEnd != null) {
-                                            onDragEnd(velY)
-                                        } else if (totalDrag > 100f || velY > 600f) {
-                                            onDismiss()
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        if (lyricsProgress.value > 0.05f) {
-                                            animateLyricsTo(if (lyricsProgress.value > 0.5f) 1f else 0f)
-                                        } else if (queueProgress.value > 0.05f) {
-                                            animateQueueTo(if (queueProgress.value > 0.5f) 1f else 0f)
+                                    onDragDelta = { dragAmount ->
+                                        val next = (queueProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
+                                        val startLyrics = queueDragStartLyricsRef[0]
+                                        queueDragJob.value?.cancel()
+                                        if (startLyrics > 0f) {
+                                            val nextLyrics = (startLyrics * (1f - next)).coerceIn(0f, 1f)
+                                            lyricsDragJob.value?.cancel()
+                                            queueDragJob.value = scope.launch {
+                                                queueProgress.snapTo(next)
+                                                lyricsProgress.snapTo(nextLyrics)
+                                            }
                                         } else {
-                                            onDragEnd?.invoke(0f)
+                                            queueDragJob.value = scope.launch { queueProgress.snapTo(next) }
                                         }
                                     },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                        totalDrag += dragAmount
-                                        if (lyricsProgress.value > 0.01f) {
-                                            change.consume()
-                                            val next = (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                            scope.launch { lyricsProgress.snapTo(next) }
-                                        } else if (queueProgress.value > 0.01f) {
-                                            change.consume()
-                                            val next = (queueProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                            scope.launch { queueProgress.snapTo(next) }
-                                        } else {
-                                            onDragDelta?.invoke(dragAmount)
-                                        }
-                                    },
-                                )
-                            },
-                    )
-
-                    Spacer(Modifier.height(gapDp))
-
-                    // 2) Horizontally-sliding Queue (page 0, left) <-> Controls (page 1, right).
-                    //    - Controls cannot be extended; stays compact & moves UP when Lyrics opens.
-                    //    - Queue starts compact (same height as Controls) and can be pulled UP to
-                    //      extend cleanly. Swiping back to Controls smoothly reverses everything.
-                    HorizontalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 1,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(currentPagerHeight),
-                    ) { page ->
-                        if (page == PAGE_QUEUE) {
-                            InlineQueueCard(
-                                queue = queue,
-                                expandProgress = queueP,
-                                dragRangePx = dragRangePx,
-                                onDragDelta = { dragAmount ->
-                                    val next = (queueProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                    scope.launch { queueProgress.snapTo(next) }
-                                },
-                                onDragEnd = { velY ->
-                                    val target = when {
-                                        velY < -450f -> 1f
-                                        velY > 450f -> 0f
-                                        queueProgress.value >= 0.42f -> 1f
-                                        else -> 0f
-                                    }
-                                    animateQueueTo(target)
-                                },
-                                onToggleExpand = {
-                                    animateQueueTo(if (queueProgress.value < 0.5f) 1f else 0f)
-                                },
-                                onBackToControls = {
-                                    scope.launch { pagerState.animateScrollToPage(PAGE_CONTROLS) }
-                                },
-                                onPlayEntry = { queueId ->
-                                    if (onPlayQueueEntry != null) {
-                                        onPlayQueueEntry(queueId)
-                                    } else {
-                                        onOpenQueue()
-                                    }
-                                },
-                                onRemoveEntry = { queueId -> onRemoveQueueEntry?.invoke(queueId) },
-                                onClearQueue = onClearQueue,
-                            )
-                        } else {
-                            ControlsCard(
-                                headerExpandProgress = p,
-                                playback = playback,
-                                queue = queue,
-                                durationMs = durationMs,
-                                accentColor = accentColor,
-                                isBuffering = isBuffering,
-                                positionProvider = effectivePosProvider,
-                                isDraggingSeek = isDraggingSeek,
-                                dragFraction = dragFraction,
-                                onTitleSlotBoundsChanged = { slotCoords ->
-                                    if (p < 0.02f && queuePageWeight < 0.02f && slotCoords.isAttached) {
-                                        val root = playerRootCoords
-                                        val rect = if (root != null && root.isAttached) {
-                                            root.localBoundingBoxOf(slotCoords, clipBounds = false)
-                                        } else {
-                                            slotCoords.boundsInRoot()
-                                        }
-                                        if (rect.width > 0f && rect.height > 0f) {
-                                            controlsTitleBounds = rect
-                                        }
-                                    }
-                                },
-                                onOpenInlineQueue = {
-                                    haptics.performSubtleTick()
-                                    scope.launch { pagerState.animateScrollToPage(PAGE_QUEUE) }
-                                },
-                                onLikeClick = {
-                                    // Intentionally no-op until Library feature is implemented.
-                                },
-                                onSeekPreview = { fraction ->
-                                    isDraggingSeek = true
-                                    dragFraction = fraction
-                                },
-                                onSeekCommit = { fraction ->
-                                    isDraggingSeek = false
-                                    if (durationMs > 0L) {
-                                        onSeekTo((fraction * durationMs).toLong())
-                                    }
-                                },
-                                onToggleShuffle = {
-                                    haptics.performSubtleTick()
-                                    onToggleShuffle()
-                                },
-                                onPrevious = {
-                                    haptics.performSubtleTick()
-                                    onPrevious()
-                                },
-                                onTogglePlayPause = {
-                                    haptics.performSubtleTick()
-                                    onTogglePlayPause()
-                                },
-                                onNext = {
-                                    haptics.performSubtleTick()
-                                    onNext()
-                                },
-                                onCycleRepeat = {
-                                    haptics.performSubtleTick()
-                                    onCycleRepeat()
-                                },
-                                onRetryCurrent = onRetryCurrent,
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(gapDp))
-
-                    // 3) Expandable bottom "Lyrics" card (placeholder, no fake lyrics).
-                    //    Smoothly drags/animates up to fill the remaining height from top to bottom.
-                    Surface(
-                        color = PlayerCardSurface,
-                        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(currentLyricsHeight)
-                            .padding(horizontal = 6.dp)
-                            .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                            .pointerInput(dragRangePx) {
-                                val velocityTracker = VelocityTracker()
-                                detectVerticalDragGestures(
-                                    onDragStart = { velocityTracker.resetTracking() },
-                                    onDragEnd = {
-                                        val velY = velocityTracker.calculateVelocity().y
+                                    onDragEnd = { velY ->
                                         val target = when {
                                             velY < -450f -> 1f
                                             velY > 450f -> 0f
-                                            lyricsProgress.value >= 0.45f -> 1f
+                                            queueProgress.value >= 0.42f -> 1f
                                             else -> 0f
                                         }
-                                        animateLyricsTo(target)
+                                        animateQueueTo(target, restoreLyricsTo = queueDragStartLyricsRef[0])
                                     },
-                                    onDragCancel = {
-                                        animateLyricsTo(if (lyricsProgress.value >= 0.5f) 1f else 0f)
+                                    onToggleExpand = {
+                                        animateQueueTo(if (queueProgress.value < 0.5f) 1f else 0f)
                                     },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                        val next = (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                        scope.launch { lyricsProgress.snapTo(next) }
+                                    onBackToControls = {
+                                        scope.launch {
+                                            if (reducedMotion) {
+                                                pagerState.scrollToPage(PAGE_CONTROLS)
+                                            } else {
+                                                pagerState.animateScrollToPage(PAGE_CONTROLS)
+                                            }
+                                        }
                                     },
+                                    onPlayEntry = { queueId ->
+                                        if (onPlayQueueEntry != null) {
+                                            onPlayQueueEntry(queueId)
+                                        } else {
+                                            onOpenQueue()
+                                        }
+                                    },
+                                    onRemoveEntry = { queueId -> onRemoveQueueEntry?.invoke(queueId) },
+                                    onClearQueue = onClearQueue,
                                 )
-                            },
-                    ) {
-                        Column(
+                            } else {
+                                ControlsCard(
+                                    headerExpandProgressProvider = expandPProvider,
+                                    queuePageWeightProvider = queuePageWeightProvider,
+                                    playback = playback,
+                                    queue = queue,
+                                    durationMs = durationMs,
+                                    accentColor = accentColor,
+                                    isBuffering = isBuffering,
+                                    positionProvider = effectivePosProvider,
+                                    onTitleSlotBoundsChanged = { slotCoords ->
+                                        if (expandPProvider() < 0.02f && queuePageWeightProvider() < 0.02f && slotCoords.isAttached) {
+                                            val root = playerRootCoords
+                                            val rect = if (root != null && root.isAttached) {
+                                                root.localBoundingBoxOf(slotCoords, clipBounds = false)
+                                            } else {
+                                                slotCoords.boundsInRoot()
+                                            }
+                                            if (rect.width > 0f && rect.height > 0f && controlsTitleBounds != rect) {
+                                                controlsTitleBounds = rect
+                                            }
+                                        }
+                                    },
+                                    onOpenInlineQueue = {
+                                        haptics.performSubtleTick()
+                                        scope.launch {
+                                            if (reducedMotion) {
+                                                pagerState.scrollToPage(PAGE_QUEUE)
+                                            } else {
+                                                pagerState.animateScrollToPage(PAGE_QUEUE)
+                                            }
+                                        }
+                                    },
+                                    isLiked = isCurrentLiked,
+                                    onLikeClick = {
+                                        haptics.performSubtleTick()
+                                        onToggleLike()
+                                    },
+                                    onSeekTo = onSeekTo,
+                                    onToggleShuffle = {
+                                        haptics.performSubtleTick()
+                                        onToggleShuffle()
+                                    },
+                                    onPrevious = {
+                                        haptics.performSubtleTick()
+                                        onPrevious()
+                                    },
+                                    onTogglePlayPause = {
+                                        haptics.performSubtleTick()
+                                        onTogglePlayPause()
+                                    },
+                                    onNext = {
+                                        haptics.performSubtleTick()
+                                        onNext()
+                                    },
+                                    onCycleRepeat = {
+                                        haptics.performSubtleTick()
+                                        onCycleRepeat()
+                                    },
+                                    onRetryCurrent = onRetryCurrent,
+                                )
+                            }
+                        }
+
+                        // Child 2: Expandable bottom "Lyrics" card.
+                        Surface(
+                            color = colorScheme.surface,
+                            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
                             modifier = Modifier
-                                .fillMaxSize()
-                                .navigationBarsPadding(),
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp)
+                                .pointerInput(dragRangePx) {
+                                    val velocityTracker = VelocityTracker()
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            lyricsDragStartQueueRef[0] = queueProgress.value
+                                            velocityTracker.resetTracking()
+                                        },
+                                        onDragEnd = {
+                                            val velY = velocityTracker.calculateVelocity().y
+                                            val target = when {
+                                                velY < -450f -> 1f
+                                                velY > 450f -> 0f
+                                                lyricsProgress.value >= 0.45f -> 1f
+                                                else -> 0f
+                                            }
+                                            animateLyricsTo(target, restoreQueueTo = lyricsDragStartQueueRef[0])
+                                        },
+                                        onDragCancel = {
+                                            val target = if (lyricsProgress.value >= 0.5f) 1f else 0f
+                                            animateLyricsTo(target, restoreQueueTo = lyricsDragStartQueueRef[0])
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                            val next = (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
+                                            val startQueue = lyricsDragStartQueueRef[0]
+                                            lyricsDragJob.value?.cancel()
+                                            if (startQueue > 0f) {
+                                                val nextQueue = (startQueue * (1f - next)).coerceIn(0f, 1f)
+                                                queueDragJob.value?.cancel()
+                                                lyricsDragJob.value = scope.launch {
+                                                    lyricsProgress.snapTo(next)
+                                                    queueProgress.snapTo(nextQueue)
+                                                }
+                                            } else {
+                                                lyricsDragJob.value = scope.launch { lyricsProgress.snapTo(next) }
+                                            }
+                                        },
+                                    )
+                                },
                         ) {
-                            // Subtle pull handle when expanding/expanded.
-                            if (p > 0.05f) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .navigationBarsPadding(),
+                            ) {
+                                // Subtle pull handle always composed
+                                // GPU alpha only avoids mid-drag relayout.
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -544,137 +699,206 @@ fun FullPlayerScreen(
                                         modifier = Modifier
                                             .width(36.dp)
                                             .height(4.dp)
+                                            .graphicsLayer {
+                                                val lp = lyricsPProvider()
+                                                alpha = (0.22f * lp).coerceIn(0f, 0.25f)
+                                            }
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(Color.White.copy(alpha = 0.22f * p)),
+                                            .background(colorScheme.onSurface),
                                     )
                                 }
-                            }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { animateLyricsTo(if (p < 0.5f) 1f else 0f) }
-                                    .padding(
-                                        start = 24.dp,
-                                        end = 20.dp,
-                                        top = if (p > 0.05f) 10.dp else 16.dp,
-                                        bottom = 12.dp,
-                                    ),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Lyrics",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp,
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { animateLyricsTo(if (lyricsPProvider() < 0.5f) 1f else 0f) }
+                                        .padding(
+                                            start = 24.dp,
+                                            end = 20.dp,
+                                            top = 10.dp,
+                                            bottom = 12.dp,
                                         ),
-                                        color = PlayerOnSurface,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = "Coming soon",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PlayerOnSurfaceMuted,
-                                        maxLines = 1,
-                                        modifier = Modifier.graphicsLayer {
-                                            alpha = (1f - p * 2.6f).coerceIn(0f, 1f)
-                                        },
-                                    )
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Lyrics",
+                                            style = LocalAnsimuzTypography.current.panelHeaderTitle,
+                                            color = colorScheme.onSurface,
+                                            maxLines = 1,
+                                        )
+                                        AnimatedVisibility(
+                                            visible = collapsedLyricsStatus.visible,
+                                            enter = if (reducedMotion) {
+                                                EnterTransition.None
+                                            } else {
+                                                fadeIn(animationSpec = AnsimuzMotion.standardTween()) +
+                                                    expandVertically(animationSpec = AnsimuzMotion.sizeChangeSpring())
+                                            },
+                                            exit = if (reducedMotion) {
+                                                ExitTransition.None
+                                            } else {
+                                                fadeOut(animationSpec = AnsimuzMotion.exitTween()) +
+                                                    shrinkVertically(animationSpec = AnsimuzMotion.sizeChangeSpring())
+                                            },
+                                        ) {
+                                            Text(
+                                                text = collapsedLyricsStatus.text,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                modifier = Modifier.graphicsLayer {
+                                                    val lp = lyricsPProvider()
+                                                    alpha = (1f - lp * 2.6f).coerceIn(0f, 1f)
+                                                },
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.surfaceVariant)
+                                            .semantics {
+                                                contentDescription = if (lyricsPProvider() > 0.5f) {
+                                                    "Collapse lyrics"
+                                                } else {
+                                                    "Expand lyrics"
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = AnsimuzIcons.ExpandDiagonal,
+                                            contentDescription = null,
+                                            tint = colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer {
+                                                    alpha = if (lyricsPProvider() > 0.5f) 0f else 1f
+                                                },
+                                        )
+                                        Icon(
+                                            imageVector = AnsimuzIcons.ChevronDown,
+                                            contentDescription = null,
+                                            tint = colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer {
+                                                    alpha = if (lyricsPProvider() > 0.5f) 1f else 0f
+                                                },
+                                        )
+                                    }
                                 }
-                                Spacer(Modifier.width(12.dp))
+
+                                // Expanded lyrics pane content (always composed & GPU alpha fade only).
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(PlayerControlPill),
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .graphicsLayer {
+                                            val lp = lyricsPProvider()
+                                            alpha = ((lp - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(
-                                        imageVector = if (p > 0.5f) AnsimuzIcons.ChevronDown else AnsimuzIcons.ExpandDiagonal,
-                                        contentDescription = if (p > 0.5f) "Collapse lyrics" else "Expand lyrics",
-                                        tint = PlayerOnSurface,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-
-                            // Expanded placeholder lyrics area (always composed; GPU alpha fade only).
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .padding(horizontal = 24.dp, vertical = 16.dp)
-                                    .graphicsLayer { alpha = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = AnsimuzIcons.MusicNote,
-                                        contentDescription = null,
-                                        tint = PlayerOnSurfaceMuted.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(36.dp),
-                                    )
-                                    Text(
-                                        text = "Lyrics coming soon",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = PlayerOnSurface,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        text = "Synchronized lyrics will appear here once Android lyrics support is added.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PlayerOnSurfaceMuted,
-                                        textAlign = TextAlign.Center,
+                                    AnsimuzLyricsPanelContent(
+                                        uiState = matchedLyricsState,
+                                        isPaneVisible = isLyricsPaneVisible,
+                                        isLifecycleStarted = isLyricsLifecycleStarted,
+                                        isPlaying = playback.isPlaying && playback.state == PlaybackState.PLAYING,
+                                        durationMs = durationMs,
+                                        positionProvider = effectivePosProvider,
+                                        onSeekTo = onSeekTo,
                                     )
                                 }
                             }
                         }
+                    },
+                ) { measurables, constraints ->
+                    val p = expandPProvider()
+                    val qp = queuePProvider()
+                    val curHeaderPx = (heroHeightCollapsedPx + (compactHeaderHeightPx - heroHeightCollapsedPx) * p)
+                        .roundToInt()
+                        .coerceAtLeast(0)
+                    val curPagerPx = (controlsCardHeightPx + (expandedCenterHeightPx - controlsCardHeightPx) * qp)
+                        .roundToInt()
+                        .coerceAtLeast(0)
+                    val headerPlaceable = measurables[0].measure(
+                        Constraints.fixed(constraints.maxWidth, curHeaderPx),
+                    )
+                    val pagerPlaceable = measurables[1].measure(
+                        Constraints.fixed(constraints.maxWidth, curPagerPx),
+                    )
+                    val lyricsPlaceable = measurables[2].measure(
+                        Constraints.fixed(constraints.maxWidth, maxLyricsHeightPx),
+                    )
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        headerPlaceable.placeRelative(0, 0)
+                        pagerPlaceable.placeRelative(0, curHeaderPx + gapPx)
+                        lyricsPlaceable.placeRelative(0, curHeaderPx + gapPx + curPagerPx + gapPx)
                     }
                 }
 
-                // Single GPU-transformed artwork: continuously shrinks & glides from full-bleed
-                // hero (p=0) -> mid-flight card (p=0.5, matching ezgif-frame-044/114) -> 48dp
-                // horizontal thumbnail (p=1, matching ezgif-frame-045/046). ZERO duplicate decode!
-                val curScaleX = 1f + (targetArtSizePx / fullWidthPx - 1f) * easedP
-                val curScaleY = 1f + (targetArtSizePx / heroHeightPx - 1f) * easedP
-                val curTx = targetArtX * easedP
-                val curTy = targetArtY * easedP
-                val cornerPx = with(density) { lerp(40.dp, 10.dp / ((curScaleX + curScaleY) * 0.5f).coerceAtLeast(0.15f), easedP) }
-
+                // Single shared artwork: continuously resizes & glides in Layout phase
+                // from full-bleed hero (p=0) -> mid-flight card -> 48dp square thumbnail (p=1).
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(heroHeightCollapsed)
-                        .onSizeChanged { sz ->
-                            if (sz.width > 0 && sz.height > 0) {
-                                onHeroArtworkBoundsChanged?.invoke(
-                                    Rect(0f, 0f, sz.width.toFloat(), sz.height.toFloat()),
-                                )
+                        .layout { measurable, constraints ->
+                            val ep = expandPProvider()
+                            val eased = ep * ep * (3f - 2f * ep)
+                            val curW = (fullWidthPx + (targetArtSizePx - fullWidthPx) * eased)
+                                .roundToInt()
+                                .coerceAtLeast(1)
+                            val curH = (heroCollapsedPxFloat + (targetArtSizePx - heroCollapsedPxFloat) * eased)
+                                .roundToInt()
+                                .coerceAtLeast(1)
+                            val curX = (targetArtXPx * eased).roundToInt()
+                            val curY = (targetArtYPx * eased).roundToInt()
+                            val placeable = measurable.measure(Constraints.fixed(curW, curH))
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.placeRelative(curX, curY)
+                            }
+                        }
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached && isPlayerVisible && expandPProvider() < 0.02f) {
+                                val bounds = coords.boundsInRoot()
+                                if (bounds.width > 0f &&
+                                    bounds.height > 0f &&
+                                    bounds.top <= 4f &&
+                                    lastReportedHeroBounds != bounds
+                                ) {
+                                    lastReportedHeroBounds = bounds
+                                    onHeroArtworkBoundsChanged?.invoke(bounds)
+                                }
                             }
                         }
                         .graphicsLayer {
+                            val ep = expandPProvider()
                             alpha = if (hideHeroArtworkProvider?.invoke() ?: hideHeroArtwork) 0f else 1f
-                            transformOrigin = TransformOrigin(0f, 0f)
-                            scaleX = curScaleX
-                            scaleY = curScaleY
-                            translationX = curTx
-                            translationY = curTy
-                            shape = RoundedCornerShape(
-                                topStart = if (easedP > 0.02f) cornerPx * easedP else 0.dp,
-                                topEnd = if (easedP > 0.02f) cornerPx * easedP else 0.dp,
-                                bottomStart = cornerPx,
-                                bottomEnd = cornerPx,
-                            )
+                            shape = when {
+                                ep <= 0.001f -> HeroCollapsedArtShape
+                                ep >= 0.999f -> HeroCompactArtShape
+                                else -> {
+                                    val eased = ep * ep * (3f - 2f * ep)
+                                    val topCorner = lerp(0.dp, 10.dp, eased)
+                                    val bottomCorner = lerp(40.dp, 10.dp, eased)
+                                    RoundedCornerShape(
+                                        topStart = topCorner,
+                                        topEnd = topCorner,
+                                        bottomStart = bottomCorner,
+                                        bottomEnd = bottomCorner,
+                                    )
+                                }
+                            }
                             clip = true
                         }
-                        .background(PlayerCardSurface),
+                        .background(colorScheme.surface),
                 ) {
                     AnsimuzArtwork(
                         url = artworkUrl,
@@ -683,18 +907,22 @@ fun FullPlayerScreen(
                         shape = RectangleShape,
                         placeholderIcon = AnsimuzIcons.MusicNote,
                         placeholderIconSize = 72.dp,
-                        containerColor = PlayerCardSurface,
-                        iconTint = PlayerOnSurfaceMuted,
+                        containerColor = colorScheme.surface,
+                        iconTint = colorScheme.onSurfaceVariant,
+                        crossfade = false,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
 
-                // Top frosted hero controls (always composed; GPU alpha fade only).
+                // Top frosted hero controls (always composed & GPU alpha fade only).
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(124.dp)
-                        .graphicsLayer { alpha = (1f - p * 2.1f).coerceIn(0f, 1f) }
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            alpha = (1f - expandPProvider() * 2.1f).coerceIn(0f, 1f)
+                        }
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
@@ -717,22 +945,31 @@ fun FullPlayerScreen(
                             contentDescription = "Close player",
                             icon = AnsimuzIcons.ChevronDown,
                         )
-                        GlassCircleButton(
-                            onClick = { showTrackInfo = true },
-                            contentDescription = "Track details",
-                            icon = AnsimuzIcons.MoreHoriz,
-                        )
+                        Box {
+                            GlassCircleButton(
+                                onClick = { expandedMenuOpen = true },
+                                contentDescription = "Song options",
+                                icon = AnsimuzIcons.MoreHoriz,
+                            )
+                            CatalogOptionsMenu(
+                                expanded = expandedMenuOpen,
+                                onAbout = { showSongAbout = true },
+                                onDismissRequest = { expandedMenuOpen = false },
+                            )
+                        }
                     }
                 }
 
-                // Compact header action buttons (always composed; GPU alpha fade only).
+                // Compact header action buttons (always composed & GPU alpha fade only).
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(compactHeaderHeight)
                         .statusBarsPadding()
                         .padding(end = 12.dp)
-                        .graphicsLayer { alpha = ((p - 0.18f) / 0.62f).coerceIn(0f, 1f) },
+                        .graphicsLayer {
+                            alpha = ((expandPProvider() - 0.18f) / 0.62f).coerceIn(0f, 1f)
+                        },
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -746,67 +983,70 @@ fun FullPlayerScreen(
                         Icon(
                             imageVector = AnsimuzIcons.ChevronDown,
                             contentDescription = "Collapse expanded panel",
-                            tint = PlayerOnSurface,
+                            tint = colorScheme.onSurface,
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(
-                        onClick = { showTrackInfo = true },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = AnsimuzIcons.MoreHoriz,
-                            contentDescription = "Track details",
-                            tint = PlayerOnSurface,
-                            modifier = Modifier.size(20.dp),
+                    Box {
+                        IconButton(
+                            onClick = { compactMenuOpen = true },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = AnsimuzIcons.MoreHoriz,
+                                contentDescription = "Song options",
+                                tint = colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        CatalogOptionsMenu(
+                            expanded = compactMenuOpen,
+                            onAbout = { showSongAbout = true },
+                            onDismissRequest = { compactMenuOpen = false },
                         )
                     }
                 }
 
                 // ONE single GPU-transformed song title + artist node gliding continuously
                 // from the Controls card center slot right up beside the 48dp artwork.
-                // Fixed width + constant textAlign = ZERO text relayout per frame!
-                val titleSlotRect = controlsTitleBounds
+                // Reads progress purely inside graphicsLayer so zero relayout/recomposition occurs!
                 val compactTitleX = with(density) { 76.dp.toPx() }
                 val compactTitleY = with(density) { (statusTop + 13.dp).toPx() }
-                val fixedTitleWidthDp = (this@BoxWithConstraints.maxWidth - 160.dp).coerceAtLeast(120.dp)
+                val fixedTitleWidthDp = (fullWidthDp - 160.dp).coerceAtLeast(120.dp)
                 val titleWidthPx = with(density) { fixedTitleWidthDp.toPx() }
                 val defaultTitleY = with(density) { (heroHeightCollapsed + gapDp + 18.dp).toPx() }
-                val startTitleX = if (titleSlotRect != null) {
-                    titleSlotRect.left + (titleSlotRect.width - titleWidthPx) * 0.5f
-                } else {
-                    (fullWidthPx - titleWidthPx) * 0.5f
-                }
-                val startTitleY = titleSlotRect?.top ?: defaultTitleY
-
-                val pagerSlideX = (queuePageWeight * fullWidthPx) * (1f - easedP)
-                val titleAlpha = if (p > 0.01f) 1f else (1f - queuePageWeight * 1.4f).coerceIn(0f, 1f)
-                val titleTx = (startTitleX + (compactTitleX - startTitleX) * easedP) + pagerSlideX
-                val titleTy = startTitleY + (compactTitleY - startTitleY) * easedP
-                val titleScale = 1f - 0.14f * easedP
 
                 Column(
                     modifier = Modifier
                         .width(fixedTitleWidthDp)
                         .height(48.dp)
                         .graphicsLayer {
+                            val ep = expandPProvider()
+                            val eased = ep * ep * (3f - 2f * ep)
+                            val qw = queuePageWeightProvider()
+                            val titleSlotRect = controlsTitleBounds
+                            val startTitleX = if (titleSlotRect != null) {
+                                titleSlotRect.left + (titleSlotRect.width - titleWidthPx) * 0.5f
+                            } else {
+                                (fullWidthPx - titleWidthPx) * 0.5f
+                            }
+                            val startTitleY = titleSlotRect?.top ?: defaultTitleY
+                            val pagerSlideX = (qw * fullWidthPx) * (1f - eased)
+                            val sc = 1f - 0.14f * eased
                             transformOrigin = TransformOrigin(0f, 0f)
-                            translationX = titleTx
-                            translationY = titleTy
-                            scaleX = titleScale
-                            scaleY = titleScale
-                            alpha = titleAlpha
+                            translationX = (startTitleX + (compactTitleX - startTitleX) * eased) + pagerSlideX
+                            translationY = startTitleY + (compactTitleY - startTitleY) * eased
+                            scaleX = sc
+                            scaleY = sc
+                            alpha = if (ep > 0.01f) 1f else (1f - qw * 1.4f).coerceIn(0f, 1f)
                         },
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 19.sp,
-                        ),
-                        color = PlayerOnSurface,
+                        style = LocalAnsimuzTypography.current.playerHeroTitle,
+                        color = colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -816,8 +1056,8 @@ fun FullPlayerScreen(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = artist,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                            color = PlayerOnSurfaceMuted,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -827,56 +1067,18 @@ fun FullPlayerScreen(
                 }
             }
 
-            if (showTrackInfo) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .clickable { showTrackInfo = false },
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    Surface(
-                        color = PlayerCardSurface,
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                        border = BorderStroke(1.dp, Color(0xFF28282D)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .clickable(enabled = false) {},
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 22.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "Stream info",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PlayerOnSurface,
-                            )
-                            StreamInfoRow("Title", title)
-                            if (artist.isNotBlank()) StreamInfoRow("Artist", artist)
-                            StreamInfoRow("Duration", formatDurationMs(durationMs.takeIf { it > 0L }))
-                            StreamInfoRow("Format", techLabel.ifBlank { "Resolving / unavailable" })
-                            StreamInfoRow(
-                                "Queue position",
-                                if (queue.entries.isNotEmpty() && queue.currentIndex >= 0) {
-                                    "${queue.currentIndex + 1} / ${queue.entries.size}"
-                                } else {
-                                    "—"
-                                },
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            TextButton(
-                                onClick = { showTrackInfo = false },
-                                modifier = Modifier.align(Alignment.End),
-                            ) {
-                                Text("Close", color = PlayerOnSurface)
-                            }
-                        }
-                    }
-                }
+            if (showSongAbout && activeEntry != null) {
+                val videoId = activeEntry.mediaId?.takeIf { it.isNotBlank() }
+                    ?: SongAboutParser.extractYouTubeVideoId(activeEntry.sourceUrl)
+                AboutSongDialog(
+                    title = title,
+                    subtitle = artist.takeIf { it.isNotBlank() },
+                    artworkUrl = artworkUrl,
+                    videoId = videoId,
+                    initialAlbum = activeEntry.album,
+                    onLoadSongAbout = onLoadSongAbout,
+                    onDismiss = { showSongAbout = false },
+                )
             }
         }
     }
@@ -888,14 +1090,20 @@ private fun GlassCircleButton(
     contentDescription: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         color = Color.White.copy(alpha = 0.18f),
         shape = CircleShape,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
         modifier = Modifier
             .size(40.dp)
+            .pressScale(interactionSource, pressedScale = 0.9f)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -910,20 +1118,19 @@ private fun GlassCircleButton(
 
 @Composable
 private fun ControlsCard(
-    headerExpandProgress: Float,
+    headerExpandProgressProvider: () -> Float,
+    queuePageWeightProvider: () -> Float,
     playback: PlaybackSnapshot,
     queue: QueueSnapshot,
     durationMs: Long,
     accentColor: Color,
     isBuffering: Boolean,
     positionProvider: () -> Long,
-    isDraggingSeek: Boolean,
-    dragFraction: Float,
     onTitleSlotBoundsChanged: (LayoutCoordinates) -> Unit,
     onOpenInlineQueue: () -> Unit,
+    isLiked: Boolean,
     onLikeClick: () -> Unit,
-    onSeekPreview: (Float) -> Unit,
-    onSeekCommit: (Float) -> Unit,
+    onSeekTo: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -931,8 +1138,28 @@ private fun ControlsCard(
     onCycleRepeat: () -> Unit,
     onRetryCurrent: () -> Unit,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.background.luminance() < 0.5f
+    val reducedMotion = rememberReducedMotion()
+    var lastReportedSlotRect by remember { mutableStateOf<Rect?>(null) }
+    val shuffleTint by animateColorAsState(
+        targetValue = if (queue.shuffleEnabled) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+        animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+        label = "shuffle_tint",
+    )
+    val repeatTint by animateColorAsState(
+        targetValue = if (queue.repeatMode == RepeatMode.OFF) colorScheme.onSurfaceVariant else colorScheme.onSurface,
+        animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+        label = "repeat_tint",
+    )
+    val likeTint by animateColorAsState(
+        targetValue = if (isLiked) colorScheme.primary else colorScheme.onSurfaceVariant,
+        animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+        label = "like_tint",
+    )
+    val qualityBadge = resolveStreamQualityBadge(playback)
     Surface(
-        color = PlayerCardSurface,
+        color = colorScheme.surface,
         shape = RoundedCornerShape(36.dp),
         modifier = Modifier
             .fillMaxSize()
@@ -941,10 +1168,10 @@ private fun ControlsCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            // Symmetric header: Queue (left) — Title/Artist (center) — Like (right)
+            // Symmetric header: Queue (left) - Title/Artist (center) - Like (right)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -956,7 +1183,7 @@ private fun ControlsCard(
                     Icon(
                         imageVector = AnsimuzIcons.QueueMusic,
                         contentDescription = "Open queue",
-                        tint = PlayerOnSurfaceMuted,
+                        tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(21.dp),
                     )
                 }
@@ -964,25 +1191,37 @@ private fun ControlsCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .onGloballyPositioned { coords ->
-                            onTitleSlotBoundsChanged(coords)
+                        .onPlaced { coords ->
+                            if (coords.isAttached && headerExpandProgressProvider() < 0.02f && queuePageWeightProvider() < 0.02f) {
+                                val r = coords.boundsInRoot()
+                                if (r != lastReportedSlotRect) {
+                                    lastReportedSlotRect = r
+                                    onTitleSlotBoundsChanged(coords)
+                                }
+                            }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    val ep = headerExpandProgress.coerceIn(0f, 1f)
-                    // Only the ANSImuz logo renders here — always composed for zero mid-drag spike.
-                    val logoAlpha = ((ep - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                    Image(
-                        painter = painterResource(id = R.drawable.ansimuz_mark_dark),
-                        contentDescription = if (logoAlpha > 0.5f) "ANSImuz" else null,
+                    // Only the ANSImuz logo renders here
+                    // Draw-phase transform reads expand progress without recomposing.
+                    StaticBrandLogo(
+                        assetName = if (isDark) "images/logo_dark.json" else "images/logo_light.json",
+                        contentDescription = null,
                         modifier = Modifier
                             .requiredSize(72.dp)
                             .graphicsLayer {
+                                val ep = headerExpandProgressProvider().coerceIn(0f, 1f)
+                                val logoAlpha = ((ep - 0.25f) / 0.75f).coerceIn(0f, 1f)
                                 alpha = logoAlpha
                                 translationY = 10f
                                 val sc = 0.8f + 0.2f * logoAlpha
                                 scaleX = sc
                                 scaleY = sc
+                            }
+                            .semantics {
+                                if (headerExpandProgressProvider() > 0.5f) {
+                                    contentDescription = "ANSImuz"
+                                }
                             },
                     )
                 }
@@ -991,24 +1230,37 @@ private fun ControlsCard(
                     modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
-                        imageVector = AnsimuzIcons.Heart,
-                        contentDescription = "Like track (coming soon)",
-                        tint = PlayerOnSurfaceMuted,
+                        imageVector = if (isLiked) AnsimuzIcons.HeartBroken else AnsimuzIcons.Heart,
+                        contentDescription = if (isLiked) "Unlike track" else "Like track",
+                        tint = likeTint,
                         modifier = Modifier.size(21.dp),
                     )
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(4.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (qualityBadge != null) {
+                    StreamQualityIndicator(
+                        badge = qualityBadge,
+                        streamGeneration = playback.streamGeneration,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
 
             ControlsProgressSection(
                 durationMs = durationMs,
                 accentColor = accentColor,
-                isDraggingSeek = isDraggingSeek,
-                dragFraction = dragFraction,
                 positionProvider = positionProvider,
-                onSeekPreview = onSeekPreview,
-                onSeekCommit = onSeekCommit,
+                onSeekTo = onSeekTo,
             )
 
             Spacer(Modifier.height(10.dp))
@@ -1022,69 +1274,87 @@ private fun ControlsCard(
                     Icon(
                         imageVector = AnsimuzIcons.Shuffle,
                         contentDescription = if (queue.shuffleEnabled) "Shuffle on" else "Shuffle off",
-                        tint = if (queue.shuffleEnabled) PlayerOnSurface else PlayerOnSurfaceMuted,
+                        tint = shuffleTint,
                         modifier = Modifier.size(21.dp),
                     )
                 }
 
+                val prevInteraction = remember { MutableInteractionSource() }
                 Surface(
-                    color = PlayerControlPill,
+                    color = colorScheme.surfaceVariant,
                     shape = CircleShape,
                     modifier = Modifier
                         .size(50.dp)
+                        .pressScale(prevInteraction, pressedScale = 0.9f)
                         .clip(CircleShape)
-                        .clickable(onClick = onPrevious),
+                        .clickable(
+                            interactionSource = prevInteraction,
+                            indication = null,
+                            onClick = onPrevious,
+                        ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = AnsimuzIcons.SkipPrevious,
                             contentDescription = "Previous track",
-                            tint = PlayerOnSurface,
+                            tint = colorScheme.onSurface,
                             modifier = Modifier.size(22.dp),
                         )
                     }
                 }
 
+                val playInteraction = remember { MutableInteractionSource() }
                 Surface(
-                    color = PlayerPlayPill,
+                    color = colorScheme.outline,
                     shape = RoundedCornerShape(25.dp),
                     modifier = Modifier
                         .width(78.dp)
                         .height(50.dp)
+                        .pressScale(playInteraction, pressedScale = 0.92f)
                         .clip(RoundedCornerShape(25.dp))
-                        .clickable(onClick = onTogglePlayPause),
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = null,
+                            onClick = onTogglePlayPause,
+                        ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (isBuffering) {
                             CircularProgressIndicator(
                                 strokeWidth = 2.dp,
-                                color = PlayerOnSurface,
+                                color = colorScheme.onSurface,
                                 modifier = Modifier.size(22.dp),
                             )
                         } else {
                             Icon(
                                 imageVector = if (playback.isPlaying) AnsimuzIcons.Pause else AnsimuzIcons.Play,
                                 contentDescription = if (playback.isPlaying) "Pause" else "Play",
-                                tint = PlayerOnSurface,
+                                tint = colorScheme.onSurface,
                                 modifier = Modifier.size(24.dp),
                             )
                         }
                     }
                 }
 
+                val nextInteraction = remember { MutableInteractionSource() }
                 Surface(
-                    color = PlayerControlPill,
+                    color = colorScheme.surfaceVariant,
                     shape = CircleShape,
                     modifier = Modifier
                         .size(50.dp)
+                        .pressScale(nextInteraction, pressedScale = 0.9f)
                         .clip(CircleShape)
-                        .clickable(onClick = onNext),
+                        .clickable(
+                            interactionSource = nextInteraction,
+                            indication = null,
+                            onClick = onNext,
+                        ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = AnsimuzIcons.SkipNext,
                             contentDescription = "Next track",
-                            tint = if (queue.hasNext) PlayerOnSurface else PlayerOnSurfaceMuted,
+                            tint = if (queue.hasNext) colorScheme.onSurface else colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -1100,14 +1370,14 @@ private fun ControlsCard(
                     Icon(
                         imageVector = AnsimuzIcons.Repeat,
                         contentDescription = "Repeat mode: ${queue.repeatMode.name}",
-                        tint = if (queue.repeatMode == RepeatMode.OFF) PlayerOnSurfaceMuted else PlayerOnSurface,
+                        tint = repeatTint,
                         modifier = Modifier.size(21.dp),
                     )
                     if (queue.repeatMode == RepeatMode.ONE) {
                         Text(
                             text = "1",
                             style = MaterialTheme.typography.labelSmall,
-                            color = PlayerOnSurface,
+                            color = colorScheme.onSurface,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 8.dp, end = 8.dp),
@@ -1122,20 +1392,20 @@ private fun ControlsCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(PlayerControlPill)
+                        .background(colorScheme.surfaceVariant)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = playback.lastError.message,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = colorScheme.error,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onRetryCurrent) {
-                        Text("Retry", color = PlayerOnSurface)
+                        Text("Retry", color = colorScheme.onSurface)
                     }
                 }
             }
@@ -1146,8 +1416,9 @@ private fun ControlsCard(
 @Composable
 private fun InlineQueueCard(
     queue: QueueSnapshot,
-    expandProgress: Float,
+    expandProgressProvider: () -> Float,
     dragRangePx: Float,
+    onDragStart: () -> Unit,
     onDragDelta: (Float) -> Unit,
     onDragEnd: (Float) -> Unit,
     onToggleExpand: () -> Unit,
@@ -1156,8 +1427,23 @@ private fun InlineQueueCard(
     onRemoveEntry: (String) -> Unit,
     onClearQueue: (() -> Unit)?,
 ) {
+    val displayQueue = remember(queue.entries, queue.currentIndex) {
+        queue.displayEntries()
+    }
+    val activeQueueId = queue.currentEntry?.queueId
+    val listState = rememberLazyListState()
+    var previousActiveQueueId by remember { mutableStateOf(activeQueueId) }
+    LaunchedEffect(activeQueueId) {
+        if (previousActiveQueueId != activeQueueId) {
+            previousActiveQueueId = activeQueueId
+            if (displayQueue.isNotEmpty()) {
+                listState.scrollToItem(0)
+            }
+        }
+    }
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
-        color = PlayerCardSurface,
+        color = colorScheme.surface,
         shape = RoundedCornerShape(36.dp),
         modifier = Modifier
             .fillMaxSize()
@@ -1175,7 +1461,10 @@ private fun InlineQueueCard(
                     .pointerInput(dragRangePx) {
                         val velocityTracker = VelocityTracker()
                         detectVerticalDragGestures(
-                            onDragStart = { velocityTracker.resetTracking() },
+                            onDragStart = {
+                                velocityTracker.resetTracking()
+                                onDragStart()
+                            },
                             onDragEnd = { onDragEnd(velocityTracker.calculateVelocity().y) },
                             onDragCancel = { onDragEnd(0f) },
                             onVerticalDrag = { change, dragAmount ->
@@ -1185,7 +1474,11 @@ private fun InlineQueueCard(
                             },
                         )
                     }
-                    .clickable(onClick = onToggleExpand),
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onToggleExpand,
+                    ),
             ) {
                 Box(
                     modifier = Modifier
@@ -1197,8 +1490,11 @@ private fun InlineQueueCard(
                         modifier = Modifier
                             .width(34.dp)
                             .height(4.dp)
+                            .graphicsLayer {
+                                alpha = (0.18f + 0.14f * expandProgressProvider()).coerceIn(0f, 0.35f)
+                            }
                             .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(alpha = 0.18f + 0.14f * expandProgress)),
+                            .background(colorScheme.onSurface),
                     )
                 }
 
@@ -1212,16 +1508,13 @@ private fun InlineQueueCard(
                     Column {
                         Text(
                             text = "Up next",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                            ),
-                            color = PlayerOnSurface,
+                            style = LocalAnsimuzTypography.current.panelHeaderTitle,
+                            color = colorScheme.onSurface,
                         )
                         Text(
-                            text = if (queue.entries.isEmpty()) "Queue is empty" else "${queue.entries.size} tracks",
+                            text = if (displayQueue.isEmpty()) "Queue is empty" else "${displayQueue.size} tracks",
                             style = MaterialTheme.typography.labelSmall,
-                            color = PlayerOnSurfaceMuted,
+                            color = colorScheme.onSurfaceVariant,
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1230,19 +1523,46 @@ private fun InlineQueueCard(
                                 onClick = onClearQueue,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             ) {
-                                Text("Clear", style = MaterialTheme.typography.labelMedium, color = PlayerOnSurfaceMuted)
+                                Text("Clear", style = MaterialTheme.typography.labelMedium, color = colorScheme.onSurfaceVariant)
                             }
                         }
                         IconButton(
                             onClick = onToggleExpand,
                             modifier = Modifier.size(34.dp),
                         ) {
-                            Icon(
-                                imageVector = if (expandProgress > 0.5f) AnsimuzIcons.ChevronDown else AnsimuzIcons.ExpandDiagonal,
-                                contentDescription = if (expandProgress > 0.5f) "Collapse queue" else "Expand queue",
-                                tint = PlayerOnSurfaceMuted,
-                                modifier = Modifier.size(16.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .semantics {
+                                        contentDescription = if (expandProgressProvider() > 0.5f) {
+                                            "Collapse queue"
+                                        } else {
+                                            "Expand queue"
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = AnsimuzIcons.ExpandDiagonal,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .graphicsLayer {
+                                            alpha = if (expandProgressProvider() > 0.5f) 0f else 1f
+                                        },
+                                )
+                                Icon(
+                                    imageVector = AnsimuzIcons.ChevronDown,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .graphicsLayer {
+                                            alpha = if (expandProgressProvider() > 0.5f) 1f else 0f
+                                        },
+                                )
+                            }
                         }
                         IconButton(
                             onClick = onBackToControls,
@@ -1251,7 +1571,7 @@ private fun InlineQueueCard(
                             Icon(
                                 imageVector = AnsimuzIcons.Close,
                                 contentDescription = "Back to controls",
-                                tint = PlayerOnSurface,
+                                tint = colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -1261,7 +1581,7 @@ private fun InlineQueueCard(
 
             Spacer(Modifier.height(6.dp))
 
-            if (queue.entries.isEmpty()) {
+            if (displayQueue.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1271,25 +1591,35 @@ private fun InlineQueueCard(
                     Text(
                         text = "Add tracks to build your queue.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PlayerOnSurfaceMuted,
+                        color = colorScheme.onSurfaceVariant,
                     )
                 }
             } else {
+                val rowReducedMotion = rememberReducedMotion()
+                val pillColor = colorScheme.surfaceVariant
+                val onSurfaceColor = colorScheme.onSurface
+                val onSurfaceMutedColor = colorScheme.onSurfaceVariant
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     itemsIndexed(
-                        items = queue.entries,
-                        key = { _, entry -> entry.queueId },
+                        items = displayQueue,
+                        key = { _, item -> item.entry.queueId },
                         contentType = { _, _ -> "inline_queue_row" },
-                    ) { index, entry ->
-                        val isCurrent = index == queue.currentIndex
+                    ) { _, item ->
+                        val entry = item.entry
+                        val isCurrent = item.index == queue.currentIndex
                         InlineQueueRow(
                             entry = entry,
                             isCurrent = isCurrent,
+                            reducedMotion = rowReducedMotion,
+                            pillColor = pillColor,
+                            onSurfaceColor = onSurfaceColor,
+                            onSurfaceMutedColor = onSurfaceMutedColor,
                             onClick = { onPlayEntry(entry.queueId) },
                             onRemove = { onRemoveEntry(entry.queueId) },
                         )
@@ -1304,14 +1634,23 @@ private fun InlineQueueCard(
 private fun InlineQueueRow(
     entry: QueueEntry,
     isCurrent: Boolean,
+    reducedMotion: Boolean,
+    pillColor: Color,
+    onSurfaceColor: Color,
+    onSurfaceMutedColor: Color,
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val rowBg by animateColorAsState(
+        targetValue = if (isCurrent) pillColor else Color.Transparent,
+        animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+        label = "inline_queue_bg",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isCurrent) PlayerControlPill else Color.Transparent)
+            .background(rowBg)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1323,27 +1662,28 @@ private fun InlineQueueRow(
             shape = RoundedCornerShape(8.dp),
             placeholderIcon = AnsimuzIcons.MusicNote,
             placeholderIconSize = 18.dp,
-            containerColor = PlayerControlPill,
-            iconTint = PlayerOnSurfaceMuted,
+            containerColor = pillColor,
+            iconTint = onSurfaceMutedColor,
             modifier = Modifier.size(38.dp),
         )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = entry.title ?: "Untitled track",
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 13.sp,
-                ),
-                color = if (isCurrent) PlayerOnSurface else PlayerOnSurface.copy(alpha = 0.9f),
+                style = if (isCurrent) {
+                    LocalAnsimuzTypography.current.queueRowActive
+                } else {
+                    LocalAnsimuzTypography.current.queueRowInactive
+                },
+                color = if (isCurrent) onSurfaceColor else onSurfaceColor.copy(alpha = 0.9f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!entry.artist.isNullOrBlank()) {
                 Text(
                     text = entry.artist,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = PlayerOnSurfaceMuted,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = onSurfaceMutedColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1356,9 +1696,124 @@ private fun InlineQueueRow(
             Icon(
                 imageVector = AnsimuzIcons.Close,
                 contentDescription = "Remove from queue",
-                tint = PlayerOnSurfaceMuted,
+                tint = onSurfaceMutedColor,
                 modifier = Modifier.size(15.dp),
             )
+        }
+    }
+}
+
+private data class StreamQualityBadge(
+    val label: String,
+    val popupText: String,
+    val isHiRes: Boolean,
+)
+
+private fun formatSampleRateKhz(sampleRateHz: Int): String {
+    val whole = sampleRateHz / 1000
+    val tenths = (sampleRateHz % 1000) / 100
+    return if (tenths == 0) "$whole" else "$whole.$tenths"
+}
+
+private fun resolveStreamQualityBadge(playback: PlaybackSnapshot): StreamQualityBadge? {
+    val sampleRateHz = playback.detectedSampleRateHz ?: return null
+    if (sampleRateHz <= 0) return null
+    val isHiRes = sampleRateHz > 44_100
+    val bits = if (isHiRes) 24 else 16
+    val khz = formatSampleRateKhz(sampleRateHz)
+    return StreamQualityBadge(
+        label = "FLAC $bits/${khz}k",
+        popupText = if (isHiRes) "Hi-Res Lossless" else "Lossless",
+        isHiRes = isHiRes,
+    )
+}
+
+@Composable
+private fun StreamQualityIndicator(
+    badge: StreamQualityBadge,
+    streamGeneration: Long,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.background.luminance() < 0.5f
+    var showPopup by remember(streamGeneration) { mutableStateOf(false) }
+
+    val containerColor = if (badge.isHiRes) {
+        if (isDark) Color(0xFFD4AF37).copy(alpha = 0.18f) else Color(0xFFD4AF37).copy(alpha = 0.22f)
+    } else {
+        colorScheme.surfaceVariant
+    }
+    val borderColor = if (badge.isHiRes) {
+        if (isDark) Color(0xFFE5B842).copy(alpha = 0.45f) else Color(0xFFB5850A).copy(alpha = 0.45f)
+    } else {
+        colorScheme.outline
+    }
+    val labelColor = if (badge.isHiRes) {
+        if (isDark) Color(0xFFF5C857) else Color(0xFF8A6200)
+    } else {
+        colorScheme.onSurface.copy(alpha = 0.78f)
+    }
+    val gapPx = with(LocalDensity.current) { 6.dp.roundToPx() }
+    val popupPositionProvider = remember(gapPx) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val x = (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
+                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                val y = (anchorBounds.bottom + gapPx)
+                    .coerceAtMost((windowSize.height - popupContentSize.height).coerceAtLeast(0))
+                return IntOffset(x = x, y = y)
+            }
+        }
+    }
+
+    Box(contentAlignment = Alignment.Center) {
+        Surface(
+            color = containerColor,
+            shape = RoundedCornerShape(5.dp),
+            border = BorderStroke(0.5.dp, borderColor),
+            modifier = Modifier
+                .clip(RoundedCornerShape(5.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { showPopup = !showPopup },
+        ) {
+            Text(
+                text = badge.label,
+                color = labelColor,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.3.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+        }
+
+        if (showPopup) {
+            Popup(
+                popupPositionProvider = popupPositionProvider,
+                onDismissRequest = { showPopup = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Surface(
+                    color = colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colorScheme.outline),
+                    shadowElevation = 6.dp,
+                ) {
+                    Text(
+                        text = badge.popupText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -1367,67 +1822,102 @@ private fun InlineQueueRow(
 private fun ControlsProgressSection(
     durationMs: Long,
     accentColor: Color,
-    isDraggingSeek: Boolean,
-    dragFraction: Float,
     positionProvider: () -> Long,
-    onSeekPreview: (Float) -> Unit,
-    onSeekCommit: (Float) -> Unit,
+    onSeekTo: (Long) -> Unit,
 ) {
-    val livePos = positionProvider()
-    val displayedPositionMs = if (isDraggingSeek && durationMs > 0L) {
-        (dragFraction * durationMs).toLong()
-    } else {
-        livePos
-    }
-    val sliderFraction = when {
-        isDraggingSeek -> dragFraction
-        durationMs > 0L -> (livePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-        else -> 0f
+    var isDraggingSeek by remember { mutableStateOf(false) }
+    val dragFractionState = remember { mutableFloatStateOf(0f) }
+    val fractionProvider: () -> Float = remember(durationMs, positionProvider) {
+        {
+            when {
+                isDraggingSeek -> dragFractionState.floatValue.coerceIn(0f, 1f)
+                durationMs > 0L -> (positionProvider().toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                else -> 0f
+            }
+        }
     }
 
+    ProgressTimestamps(
+        durationMs = durationMs,
+        isDraggingProvider = { isDraggingSeek },
+        dragFractionProvider = { dragFractionState.floatValue },
+        positionProvider = positionProvider,
+    )
+
+    AccentSeekBar(
+        fractionProvider = fractionProvider,
+        accentColor = accentColor,
+        enabled = durationMs > 0L,
+        isDragging = isDraggingSeek,
+        onSeekPreview = { fraction ->
+            isDraggingSeek = true
+            dragFractionState.floatValue = fraction
+        },
+        onSeekCommit = { fraction ->
+            isDraggingSeek = false
+            if (durationMs > 0L) {
+                onSeekTo((fraction * durationMs).toLong())
+            }
+        },
+        onSeekCancel = { isDraggingSeek = false },
+    )
+}
+
+@Composable
+private fun ProgressTimestamps(
+    durationMs: Long,
+    isDraggingProvider: () -> Boolean,
+    dragFractionProvider: () -> Float,
+    positionProvider: () -> Long,
+) {
+    val displayedSeconds by remember(durationMs, positionProvider) {
+        derivedStateOf {
+            val ms = if (isDraggingProvider() && durationMs > 0L) {
+                (dragFractionProvider() * durationMs).toLong()
+            } else {
+                positionProvider()
+            }
+            (ms / 1000L).coerceAtLeast(0L)
+        }
+    }
+    val timeColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = formatDurationMs(displayedPositionMs),
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = PlayerOnSurface.copy(alpha = 0.88f),
+            text = formatDurationMs(displayedSeconds * 1000L),
+            style = LocalAnsimuzTypography.current.monoTimestamp,
+            color = timeColor,
         )
         Text(
             text = formatDurationMs(durationMs.takeIf { it > 0L }),
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = PlayerOnSurface.copy(alpha = 0.88f),
+            style = LocalAnsimuzTypography.current.monoTimestamp,
+            color = timeColor,
         )
     }
-
-    AccentSeekBar(
-        fraction = sliderFraction,
-        accentColor = accentColor,
-        enabled = durationMs > 0L,
-        onSeekPreview = onSeekPreview,
-        onSeekCommit = onSeekCommit,
-    )
 }
 
 @Composable
 private fun AccentSeekBar(
-    fraction: Float,
+    fractionProvider: () -> Float,
     accentColor: Color,
     enabled: Boolean,
+    isDragging: Boolean,
     onSeekPreview: (Float) -> Unit,
     onSeekCommit: (Float) -> Unit,
+    onSeekCancel: () -> Unit,
 ) {
+    val reducedMotion = rememberReducedMotion()
     var trackWidthPx by remember { mutableIntStateOf(0) }
-    val clamped = fraction.coerceIn(0f, 1f)
     val thumbSize = 14.dp
     val thumbRadiusPx = with(LocalDensity.current) { (thumbSize / 2).toPx() }
+    val trackColor = MaterialTheme.colorScheme.outline
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isDragging && !reducedMotion) 1.28f else 1f,
+        animationSpec = AnsimuzMotion.SelectionSpring,
+        label = "seek_thumb_scale",
+    )
 
     Box(
         modifier = Modifier
@@ -1436,7 +1926,7 @@ private fun AccentSeekBar(
             .onSizeChanged { trackWidthPx = it.width }
             .semantics {
                 contentDescription = "Seek position"
-                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(fractionProvider(), 0f..1f)
             }
             .then(
                 if (enabled) {
@@ -1449,7 +1939,7 @@ private fun AccentSeekBar(
                             }
                         }
                         .pointerInput(trackWidthPx) {
-                            var latest = clamped
+                            var latest = fractionProvider()
                             detectHorizontalDragGestures(
                                 onDragStart = { offset ->
                                     if (trackWidthPx > 0) {
@@ -1465,7 +1955,7 @@ private fun AccentSeekBar(
                                     }
                                 },
                                 onDragEnd = { onSeekCommit(latest) },
-                                onDragCancel = { onSeekCommit(latest) },
+                                onDragCancel = { onSeekCancel() },
                             )
                         }
                 } else {
@@ -1478,52 +1968,42 @@ private fun AccentSeekBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color(0xFF2B2B30)),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(clamped)
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(
-                    Brush.horizontalGradient(
+                .drawWithCache {
+                    val cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                    val brush = Brush.horizontalGradient(
                         colors = listOf(accentColor.copy(alpha = 0.55f), accentColor),
-                    ),
-                ),
+                    )
+                    onDrawBehind {
+                        drawRoundRect(color = trackColor, cornerRadius = cornerRadius)
+                        val w = size.width * fractionProvider().coerceIn(0f, 1f)
+                        if (w > 0.5f) {
+                            drawRoundRect(
+                                brush = brush,
+                                size = Size(w, size.height),
+                                cornerRadius = cornerRadius,
+                            )
+                        }
+                    }
+                },
         )
         if (enabled && trackWidthPx > 0) {
-            val offsetX = ((trackWidthPx * clamped) - thumbRadiusPx)
-                .coerceIn(0f, (trackWidthPx - thumbRadiusPx * 2f).coerceAtLeast(0f))
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(offsetX.roundToInt(), 0) }
+                    .offset {
+                        val clamped = fractionProvider()
+                        val offsetX = ((trackWidthPx * clamped) - thumbRadiusPx)
+                            .coerceIn(0f, (trackWidthPx - thumbRadiusPx * 2f).coerceAtLeast(0f))
+                        IntOffset(offsetX.roundToInt(), 0)
+                    }
                     .size(thumbSize)
+                    .graphicsLayer {
+                        scaleX = thumbScale
+                        scaleY = thumbScale
+                    }
                     .clip(CircleShape)
                     .background(accentColor),
             )
         }
-    }
-}
-
-@Composable
-private fun StreamInfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = PlayerOnSurfaceMuted,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = PlayerOnSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -1534,6 +2014,11 @@ private fun StreamInfoRow(label: String, value: String) {
 private suspend fun extractArtworkAccent(context: android.content.Context, url: String): Color? {
     return runCatching {
         val sampleUrl = selectArtworkUrlForTier(url, ArtworkSizeTier.SMALL) ?: return null
+        val backend = (context.applicationContext as? AnsimuzApplication)?.artworkBackend
+        // Prefer the native artwork backend's desktop-parity palette color
+        // when that SMALL artwork is already resident in memory
+        // otherwise sample the decoded Coil bitmap as before.
+        backend?.dominantColor(sampleUrl)?.let { return Color(it.toArgb()) }
         val req = ImageRequest.Builder(context)
             .data(sampleUrl)
             .diskCacheKey(sampleUrl)
