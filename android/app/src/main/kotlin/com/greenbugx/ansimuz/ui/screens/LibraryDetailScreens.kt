@@ -73,9 +73,10 @@ fun LikedSongsScreen(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -84,9 +85,10 @@ fun LikedSongsScreen(
         ) {
             item(key = "liked_hero", contentType = "library_hero") {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(350.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(350.dp),
                 ) {
                     LikedSongsCoverArt(
                         shape = RoundedCornerShape(bottomStart = 40.dp, bottomEnd = 40.dp),
@@ -144,9 +146,10 @@ fun LikedSongsScreen(
 
         CatalogHeroBackButton(
             onClick = onBack,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
         )
     }
 }
@@ -172,26 +175,29 @@ fun CustomPlaylistScreen(
 ) {
     if (playlist == null) {
         Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+            modifier =
+                modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
             contentAlignment = Alignment.Center,
         ) {
             EmptyStateView(title = "Playlist not found")
             CatalogHeroBackButton(
                 onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
             )
         }
         return
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -200,9 +206,10 @@ fun CustomPlaylistScreen(
         ) {
             item(key = "custom_hero_${playlist.playlistId}", contentType = "library_hero") {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(350.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(350.dp),
                 ) {
                     CustomPlaylistCoverArt(
                         title = playlist.name,
@@ -266,9 +273,10 @@ fun CustomPlaylistScreen(
 
         CatalogHeroBackButton(
             onClick = onBack,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
         )
         CatalogHeroActionButton(
             icon = AnsimuzIcons.Delete,
@@ -277,9 +285,10 @@ fun CustomPlaylistScreen(
                 onDeletePlaylist(playlist)
                 onBack()
             },
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
         )
     }
 }
@@ -294,16 +303,18 @@ fun LibraryPlaceholderSubScreen(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .padding(bottom = bottomPadding.calculateBottomPadding()),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .padding(bottom = bottomPadding.calculateBottomPadding()),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
@@ -320,9 +331,10 @@ fun LibraryPlaceholderSubScreen(
             )
         }
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
             EmptyStateView(
@@ -336,17 +348,19 @@ fun LibraryPlaceholderSubScreen(
 @Composable
 private fun HeroTopScrim(modifier: Modifier = Modifier) {
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(108.dp)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Black.copy(alpha = 0.44f),
-                        Color.Transparent,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(108.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors =
+                            listOf(
+                                Color.Black.copy(alpha = 0.44f),
+                                Color.Transparent,
+                            ),
                     ),
                 ),
-            ),
     )
 }
 
@@ -360,9 +374,10 @@ private fun LibraryCollectionHeader(
     onQueueAll: () -> Unit,
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(10.dp))
@@ -386,10 +401,11 @@ private fun LibraryCollectionHeader(
                 Button(
                     onClick = onPlay,
                     shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
                 ) {
                     Icon(
                         imageVector = AnsimuzIcons.Play,
@@ -466,12 +482,13 @@ private fun LibraryTrackRow(
     }
 
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .alpha(if (playable) 1f else 0.58f)
-            .clickable(enabled = playable, onClick = onPlay)
-            .padding(horizontal = 2.dp, vertical = 4.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .alpha(if (playable) 1f else 0.58f)
+                .clickable(enabled = playable, onClick = onPlay)
+                .padding(horizontal = 2.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnsimuzArtwork(
@@ -490,10 +507,11 @@ private fun LibraryTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val meta = listOfNotNull(
-                track.artist.takeIf { it.isNotBlank() },
-                track.durationMs?.let { formatDurationMs(it) },
-            ).joinToString(" · ")
+            val meta =
+                listOfNotNull(
+                    track.artist.takeIf { it.isNotBlank() },
+                    track.durationMs?.let { formatDurationMs(it) },
+                ).joinToString(" · ")
             if (meta.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(

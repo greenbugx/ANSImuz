@@ -35,7 +35,6 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class ArtworkBackendTest {
-
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val createdDirs = mutableListOf<File>()
     private val createdBackends = mutableListOf<ArtworkBackend>()
@@ -59,9 +58,10 @@ class ArtworkBackendTest {
         downloader: ArtworkDownloader,
         nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
         cacheDir: File = newCacheDir(),
-    ): ArtworkBackend = ArtworkBackend(cacheDir, downloader, nowMs).also {
-        createdBackends.add(it)
-    }
+    ): ArtworkBackend =
+        ArtworkBackend(cacheDir, downloader, nowMs).also {
+            createdBackends.add(it)
+        }
 
     @Test
     fun fnv1aCacheKeyMatchesDesktopAndPythonReference() {
@@ -71,8 +71,9 @@ class ArtworkBackendTest {
         assertEquals(0xe98ff150.toInt(), fnv1a32("https://example.com/art.jpg"))
 
         val dir = newCacheDir()
-        val backend = ArtworkBackend(dir, ArtworkDownloader { error("unexpected download") })
-            .also { createdBackends.add(it) }
+        val backend =
+            ArtworkBackend(dir, ArtworkDownloader { error("unexpected download") })
+                .also { createdBackends.add(it) }
         assertEquals(File(dir, "e98ff150.img"), backend.cacheFileFor("https://example.com/art.jpg"))
     }
 
@@ -132,10 +133,11 @@ class ArtworkBackendTest {
     fun backendValidatesCachesOnDiskAndServesPalette() {
         val url = "https://example.com/art.jpg"
         val calls = AtomicInteger(0)
-        val downloader = ArtworkDownloader {
-            calls.incrementAndGet()
-            colorfulArtwork(400, 240)
-        }
+        val downloader =
+            ArtworkDownloader {
+                calls.incrementAndGet()
+                colorfulArtwork(400, 240)
+            }
         val dir = newCacheDir()
         val backend = newBackend(downloader, cacheDir = dir)
         assertNull(backend.dominantColor(url))
@@ -155,8 +157,9 @@ class ArtworkBackendTest {
         assertEquals(ArtworkSource.MEMORY, memoryHit.source)
         assertTrue(memoryHit.bytes.contentEquals(first.bytes))
 
-        val diskOnly = ArtworkBackend(dir, ArtworkDownloader { error("disk cache should be used") })
-            .also { createdBackends.add(it) }
+        val diskOnly =
+            ArtworkBackend(dir, ArtworkDownloader { error("disk cache should be used") })
+                .also { createdBackends.add(it) }
         val diskHit = diskOnly.fetch(url)
         assertEquals(ArtworkSource.DISK, diskHit.source)
         // The disk path re-decodes the normalized JPEG, so palette channels
@@ -182,10 +185,13 @@ class ArtworkBackendTest {
     fun memoryCacheIsBoundedAndClearedWithEpoch() {
         val calls = AtomicInteger(0)
         val bytes = colorfulArtwork(200, 200)
-        val backend = newBackend(ArtworkDownloader {
-            calls.incrementAndGet()
-            bytes
-        })
+        val backend =
+            newBackend(
+                ArtworkDownloader {
+                    calls.incrementAndGet()
+                    bytes
+                },
+            )
         val total = MAX_ARTWORK_CACHE_ENTRIES + 4
         for (index in 0 until total) {
             backend.fetch("https://example.com/item-$index.jpg")
@@ -208,12 +214,15 @@ class ArtworkBackendTest {
         val calls = AtomicInteger(0)
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val backend = newBackend(ArtworkDownloader {
-            calls.incrementAndGet()
-            started.countDown()
-            assertTrue(release.await(5, TimeUnit.SECONDS))
-            colorfulArtwork(300, 300)
-        })
+        val backend =
+            newBackend(
+                ArtworkDownloader {
+                    calls.incrementAndGet()
+                    started.countDown()
+                    assertTrue(release.await(5, TimeUnit.SECONDS))
+                    colorfulArtwork(300, 300)
+                },
+            )
 
         val pool = Executors.newFixedThreadPool(2)
         try {
@@ -238,14 +247,16 @@ class ArtworkBackendTest {
         val calls = AtomicInteger(0)
         var now = 10_000L
         var shouldFail = true
-        val backend = newBackend(
-            downloader = ArtworkDownloader {
-                calls.incrementAndGet()
-                if (shouldFail) throw ArtworkException("simulated network failure")
-                colorfulArtwork(240, 240)
-            },
-            nowMs = { now },
-        )
+        val backend =
+            newBackend(
+                downloader =
+                    ArtworkDownloader {
+                        calls.incrementAndGet()
+                        if (shouldFail) throw ArtworkException("simulated network failure")
+                        colorfulArtwork(240, 240)
+                    },
+                nowMs = { now },
+            )
 
         try {
             backend.fetch(url)
@@ -274,10 +285,13 @@ class ArtworkBackendTest {
     @Test
     fun prewarmFillsDiskCacheDeduplicatesAndSkipsCached() {
         val calls = ConcurrentHashMap<String, AtomicInteger>()
-        val backend = newBackend(ArtworkDownloader { url ->
-            calls.getOrPut(url) { AtomicInteger(0) }.incrementAndGet()
-            colorfulArtwork(200, 200)
-        })
+        val backend =
+            newBackend(
+                ArtworkDownloader { url ->
+                    calls.getOrPut(url) { AtomicInteger(0) }.incrementAndGet()
+                    colorfulArtwork(200, 200)
+                },
+            )
         val url1 = "https://example.com/one=w544-h544-l90-rj"
         val url2 = "https://example.com/two=w544-h544-l90-rj"
         backend.prewarm(listOf(url1, url2, url1))
@@ -304,10 +318,13 @@ class ArtworkBackendTest {
     fun rejectsPlaceholdersNonHttpsAndComputesYouTubeFallback() {
         val url = "https://example.com/gray.jpg"
         val calls = AtomicInteger(0)
-        val backend = newBackend(ArtworkDownloader {
-            calls.incrementAndGet()
-            solidArtwork(240, 240, 0xFF808080.toInt())
-        })
+        val backend =
+            newBackend(
+                ArtworkDownloader {
+                    calls.incrementAndGet()
+                    solidArtwork(240, 240, 0xFF808080.toInt())
+                },
+            )
 
         try {
             backend.fetch(url)
@@ -346,65 +363,80 @@ class ArtworkBackendTest {
     }
 
     @Test
-    fun coilFetcherUsesBackendCacheAndRejectsPlaceholders() = runBlocking {
-        val calls = AtomicInteger(0)
-        val validUrl = "https://example.com/coil-valid.jpg"
-        val grayUrl = "https://example.com/coil-gray.jpg"
-        val backend = newBackend(ArtworkDownloader { url ->
-            calls.incrementAndGet()
-            if (url == grayUrl) solidArtwork(240, 240, 0xFF808080.toInt()) else colorfulArtwork(400, 300)
-        })
-        val loader = ImageLoader.Builder(context)
-            .allowHardware(false)
-            .components { add(ArtworkFetcher.Factory(backend)) }
-            .build()
-        try {
-            val success = loader.execute(
-                ImageRequest.Builder(context)
-                    .data(validUrl)
-                    .size(Size(128, 128))
-                    .precision(Precision.EXACT)
-                    .diskCachePolicy(CachePolicy.DISABLED)
-                    .build(),
-            )
-            assertTrue(
-                "Expected SuccessResult, got $success (${(success as? ErrorResult)?.throwable})",
-                success is SuccessResult,
-            )
-            val bitmap = ((success as SuccessResult).drawable as BitmapDrawable).bitmap
-            assertEquals(128, bitmap.width)
-            assertEquals(128, bitmap.height)
-            assertTrue(backend.isCached(validUrl))
-            assertEquals(1, calls.get())
-            assertNotNull(backend.dominantColor(validUrl))
+    fun coilFetcherUsesBackendCacheAndRejectsPlaceholders() =
+        runBlocking {
+            val calls = AtomicInteger(0)
+            val validUrl = "https://example.com/coil-valid.jpg"
+            val grayUrl = "https://example.com/coil-gray.jpg"
+            val backend =
+                newBackend(
+                    ArtworkDownloader { url ->
+                        calls.incrementAndGet()
+                        if (url == grayUrl) solidArtwork(240, 240, 0xFF808080.toInt()) else colorfulArtwork(400, 300)
+                    },
+                )
+            val loader =
+                ImageLoader
+                    .Builder(context)
+                    .allowHardware(false)
+                    .components { add(ArtworkFetcher.Factory(backend)) }
+                    .build()
+            try {
+                val success =
+                    loader.execute(
+                        ImageRequest
+                            .Builder(context)
+                            .data(validUrl)
+                            .size(Size(128, 128))
+                            .precision(Precision.EXACT)
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .build(),
+                    )
+                assertTrue(
+                    "Expected SuccessResult, got $success (${(success as? ErrorResult)?.throwable})",
+                    success is SuccessResult,
+                )
+                val bitmap = ((success as SuccessResult).drawable as BitmapDrawable).bitmap
+                assertEquals(128, bitmap.width)
+                assertEquals(128, bitmap.height)
+                assertTrue(backend.isCached(validUrl))
+                assertEquals(1, calls.get())
+                assertNotNull(backend.dominantColor(validUrl))
 
-            val cached = loader.execute(
-                ImageRequest.Builder(context)
-                    .data(validUrl)
-                    .size(Size(128, 128))
-                    .precision(Precision.EXACT)
-                    .diskCachePolicy(CachePolicy.DISABLED)
-                    .build(),
-            ) as SuccessResult
-            assertEquals("MEMORY_CACHE", cached.dataSource.name)
-            assertEquals(1, calls.get())
+                val cached =
+                    loader.execute(
+                        ImageRequest
+                            .Builder(context)
+                            .data(validUrl)
+                            .size(Size(128, 128))
+                            .precision(Precision.EXACT)
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .build(),
+                    ) as SuccessResult
+                assertEquals("MEMORY_CACHE", cached.dataSource.name)
+                assertEquals(1, calls.get())
 
-            val error = loader.execute(
-                ImageRequest.Builder(context)
-                    .data(grayUrl)
-                    .size(Size(128, 128))
-                    .precision(Precision.EXACT)
-                    .diskCachePolicy(CachePolicy.DISABLED)
-                    .build(),
-            )
-            assertTrue("Expected ErrorResult, got $error", error is ErrorResult)
-            assertEquals(2, calls.get())
-        } finally {
-            loader.shutdown()
+                val error =
+                    loader.execute(
+                        ImageRequest
+                            .Builder(context)
+                            .data(grayUrl)
+                            .size(Size(128, 128))
+                            .precision(Precision.EXACT)
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .build(),
+                    )
+                assertTrue("Expected ErrorResult, got $error", error is ErrorResult)
+                assertEquals(2, calls.get())
+            } finally {
+                loader.shutdown()
+            }
         }
-    }
 
-    private fun colorfulArtwork(width: Int, height: Int): ByteArray {
+    private fun colorfulArtwork(
+        width: Int,
+        height: Int,
+    ): ByteArray {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint()
@@ -430,7 +462,10 @@ class ArtworkBackendTest {
         return encodeBitmap(bitmap, format)
     }
 
-    private fun monochromeBlocks(width: Int, height: Int): ByteArray {
+    private fun monochromeBlocks(
+        width: Int,
+        height: Int,
+    ): ByteArray {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint()
@@ -441,11 +476,12 @@ class ArtworkBackendTest {
             var column = 0
             var x = 0
             while (x < width) {
-                paint.color = if ((row + column) % 2 == 0) {
-                    0xFF181818.toInt()
-                } else {
-                    0xFFE8E8E8.toInt()
-                }
+                paint.color =
+                    if ((row + column) % 2 == 0) {
+                        0xFF181818.toInt()
+                    } else {
+                        0xFFE8E8E8.toInt()
+                    }
                 canvas.drawRect(x.toFloat(), y.toFloat(), (x + block).toFloat(), (y + block).toFloat(), paint)
                 x += block
                 column += 1

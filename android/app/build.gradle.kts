@@ -3,7 +3,52 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.androidx.room)
+    alias(libs.plugins.ktlint)
 }
+
+// Detekt runs through its official CLI because the 2.0.0-alpha.8 Gradle plugin requires
+// Kotlin Gradle Plugin API classes that are not exposed on the AGP 9 built-in Kotlin classpath.
+val detektCli =
+    configurations.create("detektCli") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        description = "Detekt CLI used by the detekt and detektBaseline verification tasks."
+    }
+
+val detektConfigFile = rootProject.file("config/lint/detekt.yml")
+val detektBaselineFile = rootProject.file("config/lint/detekt-baseline.xml")
+val detektReportDir =
+    layout.buildDirectory
+        .dir("reports/detekt")
+        .get()
+        .asFile
+val detektSourceDirs =
+    listOf(
+        "src/main/kotlin",
+        "src/main/java",
+        "src/test/kotlin",
+        "src/test/java",
+        "src/androidTest/kotlin",
+        "src/androidTest/java",
+    ).map(::file)
+val detektSourceFiles =
+    files(
+        detektSourceDirs.map { dir ->
+            fileTree(dir) {
+                include("**/*.kt")
+            }
+        },
+    )
+val detektInputPaths =
+    detektSourceDirs
+        .filter(File::isDirectory)
+        .joinToString(File.pathSeparator, transform = File::getAbsolutePath)
+require(detektInputPaths.isNotEmpty()) {
+    "Detekt requires at least one Kotlin source directory under $projectDir."
+}
+val detektExcludes = "**/build/**,**/generated/**,**/.gradle/**"
+
+dependencies.add("detektCli", libs.detekt.cli)
 
 val releaseStoreFile = providers.gradleProperty("ANSIMUZ_RELEASE_STORE_FILE").get()
 val releaseStorePassword = providers.gradleProperty("ANSIMUZ_RELEASE_STORE_PASSWORD").get()
@@ -29,6 +74,10 @@ android {
         }
     }
 
+    compileOptions {
+        isCoreLibraryDesugaringEnabled = true
+    }
+
     sourceSets {
         // Export schemas are also packaged for Room MigrationTestHelper.
         getByName("androidTest").assets.directories.add("$projectDir/schemas")
@@ -48,9 +97,10 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file(
-                providers.gradleProperty("ANSIMUZ_RELEASE_STORE_FILE").get()
-            )
+            storeFile =
+                file(
+                    providers.gradleProperty("ANSIMUZ_RELEASE_STORE_FILE").get(),
+                )
             storePassword =
                 providers.gradleProperty("ANSIMUZ_RELEASE_STORE_PASSWORD").get()
             keyAlias =
@@ -75,7 +125,6 @@ android {
             // Release APKs use the configured real release keystore.
         }
     }
-
 }
 
 room {
@@ -84,6 +133,8 @@ room {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
+
     implementation(platform(libs.androidx.compose.bom))
 
     implementation(libs.androidx.compose.runtime)
@@ -122,4 +173,84 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.room.testing)
+}
+
+tasks.register<JavaExec>("detekt") {
+    group = "verification"
+    description = "Runs Detekt on app main, unit test, and Android instrumentation test Kotlin sources."
+    mainClass.set("dev.detekt.cli.Main")
+    classpath = detektCli
+
+    inputs.files(detektSourceFiles).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(detektConfigFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(detektBaselineFile).withPathSensitivity(PathSensitivity.RELATIVE)
+
+    val reportFiles =
+        mapOf(
+            "checkstyle" to File(detektReportDir, "detekt.xml"),
+            "html" to File(detektReportDir, "detekt.html"),
+            "markdown" to File(detektReportDir, "detekt.md"),
+            "sarif" to File(detektReportDir, "detekt.sarif"),
+        )
+    outputs.files(reportFiles.values)
+
+    args(
+        "--input",
+        detektInputPaths,
+        "--config",
+        detektConfigFile.absolutePath,
+        "--baseline",
+        detektBaselineFile.absolutePath,
+        "--analysis-mode",
+        "light",
+        "--build-upon-default-config",
+        "--parallel",
+        "--base-path",
+        projectDir.absolutePath,
+        "--excludes",
+        detektExcludes,
+        "--fail-on-severity",
+        "Error",
+    )
+    reportFiles.forEach { (reportId, reportFile) ->
+        args("--report", "$reportId:${reportFile.absolutePath}")
+    }
+    doFirst {
+        detektReportDir.mkdirs()
+    }
+}
+
+tasks.register<JavaExec>("detektBaseline") {
+    group = "verification"
+    description = "Creates or updates the Detekt baseline for app sources at config/lint/detekt-baseline.xml."
+    mainClass.set("dev.detekt.cli.Main")
+    classpath = detektCli
+
+    inputs.files(detektSourceFiles).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(detektConfigFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(detektBaselineFile)
+
+    args(
+        "--input",
+        detektInputPaths,
+        "--config",
+        detektConfigFile.absolutePath,
+        "--baseline",
+        detektBaselineFile.absolutePath,
+        "--create-baseline",
+        "--analysis-mode",
+        "light",
+        "--build-upon-default-config",
+        "--parallel",
+        "--base-path",
+        projectDir.absolutePath,
+        "--excludes",
+        detektExcludes,
+        "--fail-on-severity",
+        "Never",
+    )
+}
+
+tasks.matching { it.name == "check" }.configureEach {
+    dependsOn("detekt")
 }

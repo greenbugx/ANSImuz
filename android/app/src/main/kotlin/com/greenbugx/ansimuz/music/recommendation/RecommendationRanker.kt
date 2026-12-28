@@ -16,7 +16,6 @@ import com.greenbugx.ansimuz.music.identity.TrackMatcher
  * stays musically cohesive without flooding a single artist.
  */
 internal object RecommendationRanker {
-
     private const val MAX_ARTIST_PENALTY_THRESHOLD = 2
 
     fun selectBatch(
@@ -25,36 +24,42 @@ internal object RecommendationRanker {
         signals: QueueRecommendationUserSignals,
     ): List<RecommendedTrackCandidate> {
         if (candidates.isEmpty()) return emptyList()
-        val targetCount = request.batchSize.coerceIn(
-            QueueRecommendationRequest.MIN_BATCH_SIZE,
-            QueueRecommendationRequest.MAX_BATCH_SIZE,
-        )
+        val targetCount =
+            request.batchSize.coerceIn(
+                QueueRecommendationRequest.MIN_BATCH_SIZE,
+                QueueRecommendationRequest.MAX_BATCH_SIZE,
+            )
 
-        val excludedIds = HashSet<String>(
-            request.excludeVideoIds.size +
-                signals.recentVideoIds.size +
-                signals.dislikedVideoIds.size +
-                signals.fastSkippedVideoIds.size +
-                1,
-        ).apply {
-            request.seedVideoId.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-            addAll(request.excludeVideoIds)
-            addAll(signals.recentVideoIds)
-            addAll(signals.dislikedVideoIds)
-            addAll(signals.fastSkippedVideoIds)
-        }
+        val excludedIds =
+            HashSet<String>(
+                request.excludeVideoIds.size +
+                    signals.recentVideoIds.size +
+                    signals.dislikedVideoIds.size +
+                    signals.fastSkippedVideoIds.size +
+                    1,
+            ).apply {
+                request.seedVideoId
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { add(it) }
+                addAll(request.excludeVideoIds)
+                addAll(signals.recentVideoIds)
+                addAll(signals.dislikedVideoIds)
+                addAll(signals.fastSkippedVideoIds)
+            }
 
-        val excludedSignatures = HashSet<String>(
-            request.excludeTrackSignatures.size +
-                signals.recentSignatures.size +
-                signals.dislikedSignatures.size +
-                1,
-        ).apply {
-            signatureKey(request.seedTitle, request.seedArtist)?.let { add(it) }
-            addAll(request.excludeTrackSignatures)
-            addAll(signals.recentSignatures)
-            addAll(signals.dislikedSignatures)
-        }
+        val excludedSignatures =
+            HashSet<String>(
+                request.excludeTrackSignatures.size +
+                    signals.recentSignatures.size +
+                    signals.dislikedSignatures.size +
+                    1,
+            ).apply {
+                signatureKey(request.seedTitle, request.seedArtist)?.let { add(it) }
+                addAll(request.excludeTrackSignatures)
+                addAll(signals.recentSignatures)
+                addAll(signals.dislikedSignatures)
+            }
 
         val seedSig = signatureKey(request.seedTitle, request.seedArtist)
         val seedArtists = normalizeArtistList(request.seedArtist)
@@ -79,34 +84,42 @@ internal object RecommendationRanker {
         if (uniqueFiltered.isEmpty()) return emptyList()
 
         val maxRankBase = uniqueFiltered.maxOf { it.baseRankIndex }.coerceAtLeast(1)
-        val baseScored = uniqueFiltered.map { candidate ->
-            val candidateArtists = normalizeArtistList(candidate.artist)
-            val baseRelevance = ((maxRankBase - candidate.baseRankIndex).coerceAtLeast(0).toDouble() /
-                maxRankBase.toDouble()) * 4.0
+        val baseScored =
+            uniqueFiltered
+                .map { candidate ->
+                    val candidateArtists = normalizeArtistList(candidate.artist)
+                    val baseRelevance =
+                        (
+                            (maxRankBase - candidate.baseRankIndex).coerceAtLeast(0).toDouble() /
+                                maxRankBase.toDouble()
+                        ) * 4.0
 
-            val topArtistBoost = candidateArtists.maxOfOrNull { artist ->
-                val count = signals.topArtistWeights[artist] ?: 0
-                minOf(count.toDouble() * 0.35, 2.5)
-            } ?: 0.0
+                    val topArtistBoost =
+                        candidateArtists.maxOfOrNull { artist ->
+                            val count = signals.topArtistWeights[artist] ?: 0
+                            minOf(count.toDouble() * 0.35, 2.5)
+                        } ?: 0.0
 
-            val likedArtistBoost = if (candidateArtists.any { it in signals.likedArtists }) 1.25 else 0.0
-            val likedTrackBoost = if (candidate.videoId in signals.likedVideoIds) 1.5 else 0.0
-            val seedArtistAffinity = if (seedArtists.isNotEmpty() &&
-                candidateArtists.any { it in seedArtists }
-            ) {
-                0.75
-            } else {
-                0.0
-            }
+                    val likedArtistBoost = if (candidateArtists.any { it in signals.likedArtists }) 1.25 else 0.0
+                    val likedTrackBoost = if (candidate.videoId in signals.likedVideoIds) 1.5 else 0.0
+                    val seedArtistAffinity =
+                        if (seedArtists.isNotEmpty() &&
+                            candidateArtists.any { it in seedArtists }
+                        ) {
+                            0.75
+                        } else {
+                            0.0
+                        }
 
-            val totalScore = baseRelevance +
-                topArtistBoost +
-                likedArtistBoost +
-                likedTrackBoost +
-                seedArtistAffinity
+                    val totalScore =
+                        baseRelevance +
+                            topArtistBoost +
+                            likedArtistBoost +
+                            likedTrackBoost +
+                            seedArtistAffinity
 
-            candidate to totalScore
-        }.sortedByDescending { it.second }
+                    candidate to totalScore
+                }.sortedByDescending { it.second }
 
         // Greedy diversity selection: lightly penalize repeating the same primary
         // artist inside the same batch so one artist does not dominate every slot.
@@ -121,11 +134,12 @@ internal object RecommendationRanker {
                 val (cand, score) = remaining[i]
                 val primaryArtist = primaryNormalizedArtist(cand.artist)
                 val count = if (primaryArtist.isNotEmpty()) artistCounts[primaryArtist] ?: 0 else 0
-                val penalty = when {
-                    count == 0 -> 0.0
-                    count < MAX_ARTIST_PENALTY_THRESHOLD -> 1.8 * count
-                    else -> 4.0 * count
-                }
+                val penalty =
+                    when {
+                        count == 0 -> 0.0
+                        count < MAX_ARTIST_PENALTY_THRESHOLD -> 1.8 * count
+                        else -> 4.0 * count
+                    }
                 val effective = score - penalty
                 if (effective > bestEffective) {
                     bestEffective = effective
@@ -143,7 +157,10 @@ internal object RecommendationRanker {
         return chosen
     }
 
-    fun signatureKey(title: String?, artist: String?): String? {
+    fun signatureKey(
+        title: String?,
+        artist: String?,
+    ): String? {
         val cleanTitle = TrackMatcher.normalized(title.orEmpty())
         if (cleanTitle.isEmpty()) return null
         val cleanArtist = primaryNormalizedArtist(artist)
@@ -153,7 +170,8 @@ internal object RecommendationRanker {
     fun normalizeArtistList(rawArtist: String?): Set<String> {
         val raw = rawArtist?.trim().orEmpty()
         if (raw.isEmpty()) return emptySet()
-        return raw.split(",", "&", "•", "feat.", "ft.", "featuring")
+        return raw
+            .split(",", "&", "•", "feat.", "ft.", "featuring")
             .map { TrackMatcher.normalized(it) }
             .filter { it.isNotEmpty() }
             .toSet()

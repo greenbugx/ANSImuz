@@ -88,16 +88,18 @@ fun AlbumScreen(
 ) {
     var expandDesc by remember(state.albumId) { mutableStateOf(false) }
     val reducedMotion = rememberReducedMotion()
-    val phase = when {
-        state.isLoading && state.album == null -> AlbumBodyPhase.LOADING
-        state.errorMessage != null && state.album == null -> AlbumBodyPhase.ERROR
-        else -> AlbumBodyPhase.CONTENT
-    }
+    val phase =
+        when {
+            state.isLoading && state.album == null -> AlbumBodyPhase.LOADING
+            state.errorMessage != null && state.album == null -> AlbumBodyPhase.ERROR
+            else -> AlbumBodyPhase.CONTENT
+        }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
     ) {
         AnimatedContent(
             targetState = phase,
@@ -111,243 +113,271 @@ fun AlbumScreen(
             },
             label = "album_phase",
         ) { targetPhase ->
-        when (targetPhase) {
-            AlbumBodyPhase.LOADING -> Box(modifier = Modifier.fillMaxSize()) {
-                LoadingStateView("Loading album…", modifier = Modifier.fillMaxSize())
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(AnsimuzIcons.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
-                    }
-                    Text(
-                        text = state.album?.type ?: "Album",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-            }
-            AlbumBodyPhase.ERROR -> Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(AnsimuzIcons.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
-                    }
-                    Text(
-                        text = state.album?.type ?: "Album",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-                ErrorStateView(state.errorMessage ?: "Failed to load album.", onRetry = onRetry)
-            }
-            AlbumBodyPhase.CONTENT -> {
-                val album = state.album ?: return@AnimatedContent
-                var heroMenuOpen by remember(album.albumId) { mutableStateOf(false) }
-                var showAlbumAbout by remember(album.albumId) { mutableStateOf(false) }
-                if (showAlbumAbout) {
-                    AboutMediaDialog(
-                        info = albumAboutInfo(album),
-                        onDismiss = { showAlbumAbout = false },
-                    )
-                }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item(key = "album_cover", contentType = "album_cover") {
-                            CatalogHeroCover(
-                                artworkUrl = album.artworkUrl,
-                                contentDescription = album.title,
-                                placeholderIcon = AnsimuzIcons.Disc,
+            when (targetPhase) {
+                AlbumBodyPhase.LOADING ->
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LoadingStateView("Loading album…", modifier = Modifier.fillMaxSize())
+                        Row(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    AnsimuzIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                )
+                            }
+                            Text(
+                                text = state.album?.type ?: "Album",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
                         }
-                        item(key = "album_header", contentType = "album_header") {
-                            Column(
-                                modifier = Modifier
+                    }
+                AlbumBodyPhase.ERROR ->
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier =
+                                Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = album.title,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    AnsimuzIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onBackground,
                                 )
-                                if (album.artists.isNotEmpty()) {
-                                    Spacer(Modifier.height(4.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        itemsIndexed(
-                                            items = album.artists,
-                                            key = { idx, artist -> "artist:$idx:${artist.artistId ?: artist.name}" },
-                                            contentType = { _, _ -> "album_artist" },
-                                        ) { _, artist ->
-                                            Text(
-                                                text = artist.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.clickable(
-                                                    interactionSource = remember { MutableInteractionSource() },
-                                                    indication = null,
-                                                    enabled = !artist.artistId.isNullOrBlank(),
-                                                ) {
-                                                    artist.artistId?.let(onOpenArtist)
+                            }
+                            Text(
+                                text = state.album?.type ?: "Album",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                        ErrorStateView(state.errorMessage ?: "Failed to load album.", onRetry = onRetry)
+                    }
+                AlbumBodyPhase.CONTENT -> {
+                    val album = state.album ?: return@AnimatedContent
+                    var heroMenuOpen by remember(album.albumId) { mutableStateOf(false) }
+                    var showAlbumAbout by remember(album.albumId) { mutableStateOf(false) }
+                    if (showAlbumAbout) {
+                        AboutMediaDialog(
+                            info = albumAboutInfo(album),
+                            onDismiss = { showAlbumAbout = false },
+                        )
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding =
+                                PaddingValues(
+                                    bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item(key = "album_cover", contentType = "album_cover") {
+                                CatalogHeroCover(
+                                    artworkUrl = album.artworkUrl,
+                                    contentDescription = album.title,
+                                    placeholderIcon = AnsimuzIcons.Disc,
+                                )
+                            }
+                            item(key = "album_header", contentType = "album_header") {
+                                Column(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = album.title,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (album.artists.isNotEmpty()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            itemsIndexed(
+                                                items = album.artists,
+                                                key = {
+                                                    idx,
+                                                    artist,
+                                                    ->
+                                                    "artist:$idx:${artist.artistId ?: artist.name}"
                                                 },
+                                                contentType = { _, _ -> "album_artist" },
+                                            ) { _, artist ->
+                                                Text(
+                                                    text = artist.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier =
+                                                        Modifier.clickable(
+                                                            interactionSource = remember { MutableInteractionSource() },
+                                                            indication = null,
+                                                            enabled = !artist.artistId.isNullOrBlank(),
+                                                        ) {
+                                                            artist.artistId?.let(onOpenArtist)
+                                                        },
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val meta =
+                                        listOfNotNull(
+                                            album.type,
+                                            album.year,
+                                            "${album.trackCount} tracks",
+                                            album.durationMs?.let { formatDurationMs(it) },
+                                        ).joinToString(" · ")
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (!album.description.isNullOrBlank()) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = album.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = if (expandDesc) Int.MAX_VALUE else 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                            modifier =
+                                                Modifier
+                                                    .then(
+                                                        if (reducedMotion) {
+                                                            Modifier
+                                                        } else {
+                                                            Modifier.animateContentSize(
+                                                                AnsimuzMotion.sizeChangeSpring(),
+                                                            )
+                                                        },
+                                                    ).clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                    ) { expandDesc = !expandDesc },
+                                        )
+                                    }
+                                    Spacer(Modifier.height(14.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(
+                                            onClick = { onPlayAlbum(album, 0, false) },
+                                            shape = RoundedCornerShape(20.dp),
+                                            colors =
+                                                ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                                ),
+                                        ) {
+                                            Icon(
+                                                imageVector = AnsimuzIcons.Play,
+                                                contentDescription = "Play",
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onPlayAlbum(album, 0, true) },
+                                            shape = RoundedCornerShape(20.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = AnsimuzIcons.Shuffle,
+                                                contentDescription = "Shuffle",
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onAddAlbumToQueue(album) },
+                                            shape = RoundedCornerShape(20.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = AnsimuzIcons.QueueMusic,
+                                                contentDescription = "Queue",
+                                                modifier = Modifier.size(20.dp),
                                             )
                                         }
                                     }
-                                }
-                                val meta = listOfNotNull(
-                                    album.type,
-                                    album.year,
-                                    "${album.trackCount} tracks",
-                                    album.durationMs?.let { formatDurationMs(it) },
-                                ).joinToString(" · ")
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = meta,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (!album.description.isNullOrBlank()) {
                                     Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = album.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = if (expandDesc) Int.MAX_VALUE else 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier
-                                            .then(
-                                                if (reducedMotion) {
-                                                    Modifier
-                                                } else {
-                                                    Modifier.animateContentSize(AnsimuzMotion.sizeChangeSpring())
-                                                },
-                                            )
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                            ) { expandDesc = !expandDesc },
+                                }
+                            }
+
+                            if (album.tracks.isEmpty()) {
+                                item(key = "album_empty", contentType = "album_empty") {
+                                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                                        EmptyStateView(title = "No tracks in this album")
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(
+                                    items = album.tracks,
+                                    key = { idx, t -> "alb:$idx:${t.providerId ?: t.title}" },
+                                    contentType = { _, _ -> "album_track" },
+                                ) { index, track ->
+                                    CatalogTrackRow(
+                                        track = track,
+                                        showTrackNumber = true,
+                                        liked = isTrackLiked(track),
+                                        customPlaylists = customPlaylists,
+                                        onToggleLike = { onToggleTrackLike(track) },
+                                        onPlay = { onPlayAlbum(album, index, false) },
+                                        onQueue = { onQueueTrack(track) },
+                                        onPlayNext = { onPlayNextTrack(track) },
+                                        onAddToCustomPlaylist = { playlist ->
+                                            onAddTrackToCustomPlaylist(playlist, track)
+                                        },
+                                        onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
+                                            onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
+                                        },
+                                        onLoadSongAbout = onLoadSongAbout,
+                                        modifier = Modifier.padding(horizontal = 18.dp),
                                     )
                                 }
-                                Spacer(Modifier.height(14.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(
-                                        onClick = { onPlayAlbum(album, 0, false) },
-                                        shape = RoundedCornerShape(20.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        ),
-                                    ) {
-                                        Icon(
-                                            imageVector = AnsimuzIcons.Play,
-                                            contentDescription = "Play",
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onPlayAlbum(album, 0, true) },
-                                        shape = RoundedCornerShape(20.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = AnsimuzIcons.Shuffle,
-                                            contentDescription = "Shuffle",
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onAddAlbumToQueue(album) },
-                                        shape = RoundedCornerShape(20.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = AnsimuzIcons.QueueMusic,
-                                            contentDescription = "Queue",
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
                             }
                         }
-
-                        if (album.tracks.isEmpty()) {
-                            item(key = "album_empty", contentType = "album_empty") {
-                                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
-                                    EmptyStateView(title = "No tracks in this album")
-                                }
-                            }
-                        } else {
-                            itemsIndexed(
-                                items = album.tracks,
-                                key = { idx, t -> "alb:$idx:${t.providerId ?: t.title}" },
-                                contentType = { _, _ -> "album_track" },
-                            ) { index, track ->
-                                CatalogTrackRow(
-                                    track = track,
-                                    showTrackNumber = true,
-                                    liked = isTrackLiked(track),
-                                    customPlaylists = customPlaylists,
-                                    onToggleLike = { onToggleTrackLike(track) },
-                                    onPlay = { onPlayAlbum(album, index, false) },
-                                    onQueue = { onQueueTrack(track) },
-                                    onPlayNext = { onPlayNextTrack(track) },
-                                    onAddToCustomPlaylist = { playlist -> onAddTrackToCustomPlaylist(playlist, track) },
-                                    onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
-                                        onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
-                                    },
-                                    onLoadSongAbout = onLoadSongAbout,
-                                    modifier = Modifier.padding(horizontal = 18.dp),
-                                )
-                            }
+                        CatalogHeroBackButton(
+                            onClick = onBack,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                        )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                        ) {
+                            CatalogHeroActionButton(
+                                icon = AnsimuzIcons.MoreHoriz,
+                                contentDescription = "Options for ${album.title}",
+                                onClick = { heroMenuOpen = true },
+                            )
+                            CatalogOptionsMenu(
+                                expanded = heroMenuOpen,
+                                liked = isAlbumLiked(album),
+                                likeLabel = if (isAlbumLiked(album)) "Unlike Album" else "Like Album",
+                                onToggleLike = { onToggleAlbumLike(album) },
+                                onAbout = { showAlbumAbout = true },
+                                onDismissRequest = { heroMenuOpen = false },
+                            )
                         }
-                    }
-                    CatalogHeroBackButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                    ) {
-                        CatalogHeroActionButton(
-                            icon = AnsimuzIcons.MoreHoriz,
-                            contentDescription = "Options for ${album.title}",
-                            onClick = { heroMenuOpen = true },
-                        )
-                        CatalogOptionsMenu(
-                            expanded = heroMenuOpen,
-                            liked = isAlbumLiked(album),
-                            likeLabel = if (isAlbumLiked(album)) "Unlike Album" else "Like Album",
-                            onToggleLike = { onToggleAlbumLike(album) },
-                            onAbout = { showAlbumAbout = true },
-                            onDismissRequest = { heroMenuOpen = false },
-                        )
                     }
                 }
             }
-        }
         }
     }
 }

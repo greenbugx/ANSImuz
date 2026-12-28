@@ -42,37 +42,44 @@ enum class PlaybackContextType {
     USER_PLAYLIST,
     LIBRARY_COLLECTION,
     LOCAL_MUSIC,
-    DOWNLOADS;
+    DOWNLOADS,
+    ;
 
     val supportsRecommendationAutoplay: Boolean
-        get() = when (this) {
-            SEARCH_PLAYBACK,
-            STANDALONE_SONG,
-            MANUAL_QUEUE -> true
-            UNSPECIFIED,
-            ALBUM,
-            PLAYLIST,
-            LIKED_SONGS,
-            USER_PLAYLIST,
-            LIBRARY_COLLECTION,
-            LOCAL_MUSIC,
-            DOWNLOADS -> false
-        }
+        get() =
+            when (this) {
+                SEARCH_PLAYBACK,
+                STANDALONE_SONG,
+                MANUAL_QUEUE,
+                -> true
+                UNSPECIFIED,
+                ALBUM,
+                PLAYLIST,
+                LIKED_SONGS,
+                USER_PLAYLIST,
+                LIBRARY_COLLECTION,
+                LOCAL_MUSIC,
+                DOWNLOADS,
+                -> false
+            }
 
     val isProtectedCollection: Boolean
-        get() = when (this) {
-            ALBUM,
-            PLAYLIST,
-            LIKED_SONGS,
-            USER_PLAYLIST,
-            LIBRARY_COLLECTION,
-            LOCAL_MUSIC,
-            DOWNLOADS -> true
-            UNSPECIFIED,
-            SEARCH_PLAYBACK,
-            STANDALONE_SONG,
-            MANUAL_QUEUE -> false
-        }
+        get() =
+            when (this) {
+                ALBUM,
+                PLAYLIST,
+                LIKED_SONGS,
+                USER_PLAYLIST,
+                LIBRARY_COLLECTION,
+                LOCAL_MUSIC,
+                DOWNLOADS,
+                -> true
+                UNSPECIFIED,
+                SEARCH_PLAYBACK,
+                STANDALONE_SONG,
+                MANUAL_QUEUE,
+                -> false
+            }
 }
 
 /**
@@ -103,11 +110,12 @@ data class QueuePlaybackContext(
         addedCount: Int,
     ): QueuePlaybackContext {
         val cleanSeed = seedVideoId?.trim()?.takeIf { it.isNotEmpty() }
-        val updatedSeeds = if (cleanSeed == null || cleanSeed in usedSeedVideoIds) {
-            usedSeedVideoIds
-        } else {
-            usedSeedVideoIds + cleanSeed
-        }
+        val updatedSeeds =
+            if (cleanSeed == null || cleanSeed in usedSeedVideoIds) {
+                usedSeedVideoIds
+            } else {
+                usedSeedVideoIds + cleanSeed
+            }
         return copy(
             usedSeedVideoIds = updatedSeeds,
             batchesRequested = batchesRequested + 1,
@@ -123,10 +131,11 @@ data class QueuePlaybackContext(
         const val DEFAULT_PROVIDER = "youtube_music"
         const val DEFAULT_REGION = "US"
 
-        val EMPTY = QueuePlaybackContext(
-            type = PlaybackContextType.UNSPECIFIED,
-            contextId = "unspecified",
-        )
+        val EMPTY =
+            QueuePlaybackContext(
+                type = PlaybackContextType.UNSPECIFIED,
+                contextId = "unspecified",
+            )
 
         fun create(
             type: PlaybackContextType,
@@ -198,17 +207,18 @@ data class QueueEntry(
             durationMs: Long? = null,
             artworkUri: String? = null,
             origin: QueueEntryOrigin = QueueEntryOrigin.DEFAULT,
-        ): QueueEntry = QueueEntry(
-            queueId = UUID.randomUUID().toString(),
-            sourceUrl = sourceUrl,
-            mediaId = mediaId,
-            title = title,
-            artist = artist,
-            album = album,
-            durationMs = durationMs,
-            artworkUri = artworkUri,
-            origin = origin,
-        )
+        ): QueueEntry =
+            QueueEntry(
+                queueId = UUID.randomUUID().toString(),
+                sourceUrl = sourceUrl,
+                mediaId = mediaId,
+                title = title,
+                artist = artist,
+                album = album,
+                durationMs = durationMs,
+                artworkUri = artworkUri,
+                origin = origin,
+            )
     }
 }
 

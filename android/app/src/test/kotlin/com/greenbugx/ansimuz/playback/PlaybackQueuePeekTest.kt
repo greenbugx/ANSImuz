@@ -6,13 +6,13 @@ import org.junit.Test
 import kotlin.random.Random
 
 class PlaybackQueuePeekTest {
-
-    private fun entry(id: String): QueueEntry = QueueEntry(
-        queueId = id,
-        sourceUrl = "https://www.youtube.com/watch?v=$id",
-        mediaId = id,
-        title = "Track $id",
-    )
+    private fun entry(id: String): QueueEntry =
+        QueueEntry(
+            queueId = id,
+            sourceUrl = "https://www.youtube.com/watch?v=$id",
+            mediaId = id,
+            title = "Track $id",
+        )
 
     @Test
     fun peekUpcomingRespectsLinearShuffleAndRepeatModes() {

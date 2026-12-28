@@ -16,8 +16,9 @@ import kotlinx.coroutines.launch
  * Failures are logged and swallowed: history recording must never break
  * playback.
  */
-class ListeningHistoryRecorder(context: Context) {
-
+class ListeningHistoryRecorder(
+    context: Context,
+) {
     private val database = ListeningHistoryDatabase.getInstance(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -36,12 +37,13 @@ class ListeningHistoryRecorder(context: Context) {
         scope.launch {
             runCatching {
                 database.listeningHistoryDao().recordPlay(
-                    track = TrackEntity(
-                        videoId = cleanVideoId,
-                        title = title.trim(),
-                        artist = artist.trim(),
-                        artworkUrl = artworkUrl.trim(),
-                    ),
+                    track =
+                        TrackEntity(
+                            videoId = cleanVideoId,
+                            title = title.trim(),
+                            artist = artist.trim(),
+                            artworkUrl = artworkUrl.trim(),
+                        ),
                     playedAtEpochMs = playedAtEpochMs,
                 )
             }.onFailure { error ->

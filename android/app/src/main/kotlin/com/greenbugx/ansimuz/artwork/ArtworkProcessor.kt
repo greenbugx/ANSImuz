@@ -19,7 +19,6 @@ internal data class ProcessedArtwork(
  * gray-placeholder detection, center crop, JPEG encoding, and palette logic.
  */
 object ArtworkProcessor {
-
     /**
      * Mirrors `decode.rs::is_gray_placeholder` / Python `_is_gray_placeholder`:
      * samples an 8x8 grid; rejects low-chroma images whose luma range is <= 16
@@ -104,6 +103,7 @@ object ArtworkProcessor {
                 0.114f * color.b.toFloat()
         if (luminance >= 90f) return color
         val scale = 90f / max(luminance, 1f)
+
         fun channel(value: Int): Int = min(255, (value.toFloat() * scale).toInt())
         return RgbColor(channel(color.r), channel(color.g), channel(color.b))
     }
@@ -113,17 +113,18 @@ object ArtworkProcessor {
      * center-crops wider artwork to a square, encodes JPEG at quality 95, and
      * extracts the dominant color.
      */
-    internal fun processDownloaded(bytes: ByteArray): ProcessedArtwork =
-        process(bytes, forceEncode = true)
+    internal fun processDownloaded(bytes: ByteArray): ProcessedArtwork = process(bytes, forceEncode = true)
 
     /**
      * Validates an already cached `.img` payload. Valid cached files are reused
      * without re-encoding unless a wide image still needs center cropping.
      */
-    internal fun processCached(bytes: ByteArray): ProcessedArtwork =
-        process(bytes, forceEncode = false)
+    internal fun processCached(bytes: ByteArray): ProcessedArtwork = process(bytes, forceEncode = false)
 
-    private fun process(bytes: ByteArray, forceEncode: Boolean): ProcessedArtwork {
+    private fun process(
+        bytes: ByteArray,
+        forceEncode: Boolean,
+    ): ProcessedArtwork {
         if (bytes.isEmpty()) throw ArtworkException("Artwork is empty")
         if (bytes.size > MAX_ARTWORK_IMAGE_BYTES) {
             throw ArtworkException("Artwork byte size exceeds limit")
@@ -132,14 +133,15 @@ object ArtworkProcessor {
         val decoded = decodeValidatedBitmap(bytes)
         var cropped: Bitmap? = null
         try {
-            val work: Bitmap = if (decoded.width > decoded.height) {
-                val left = (decoded.width - decoded.height) / 2
-                Bitmap.createBitmap(decoded, left, 0, decoded.height, decoded.height).also {
-                    cropped = it
+            val work: Bitmap =
+                if (decoded.width > decoded.height) {
+                    val left = (decoded.width - decoded.height) / 2
+                    Bitmap.createBitmap(decoded, left, 0, decoded.height, decoded.height).also {
+                        cropped = it
+                    }
+                } else {
+                    decoded
                 }
-            } else {
-                decoded
-            }
 
             val color = dominantColor(work)
             val needsEncode = forceEncode || work !== decoded
@@ -167,22 +169,24 @@ object ArtworkProcessor {
         }
         if (width > MAX_ARTWORK_IMAGE_WIDTH || height > MAX_ARTWORK_IMAGE_HEIGHT) {
             throw ArtworkException(
-                "Artwork dimensions (${width}x${height}) exceed maximum allowed " +
+                "Artwork dimensions (${width}x$height) exceed maximum allowed " +
                     "(${MAX_ARTWORK_IMAGE_WIDTH}x${MAX_ARTWORK_IMAGE_HEIGHT})",
             )
         }
         if (width < MIN_ARTWORK_SIDE || height < MIN_ARTWORK_SIDE) {
-            throw ArtworkException("Artwork too small (${width}x${height}), likely a placeholder")
+            throw ArtworkException("Artwork too small (${width}x$height), likely a placeholder")
         }
         if (width.toLong() * height.toLong() * 4L > MAX_ARTWORK_ALLOC_BYTES) {
             throw ArtworkException("Artwork exceeds maximum decode allocation")
         }
 
-        val options = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            ?: throw ArtworkException("Cannot decode artwork")
+        val options =
+            BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        val bitmap =
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                ?: throw ArtworkException("Cannot decode artwork")
         if (bitmap.width <= 0 || bitmap.height <= 0) {
             bitmap.recycle()
             throw ArtworkException("Cannot decode artwork")

@@ -13,8 +13,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,7 +81,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -101,7 +98,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -132,9 +128,9 @@ import com.greenbugx.ansimuz.ui.components.AboutSongDialog
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
 import com.greenbugx.ansimuz.ui.components.AnsimuzLyricsPanelContent
-import com.greenbugx.ansimuz.ui.components.StaticBrandLogo
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.CatalogOptionsMenu
+import com.greenbugx.ansimuz.ui.components.StaticBrandLogo
 import com.greenbugx.ansimuz.ui.components.displayEntries
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
 import com.greenbugx.ansimuz.ui.components.rememberCollapsedLyricsHeaderStatus
@@ -203,9 +199,10 @@ fun FullPlayerScreen(
     val reducedMotion = rememberReducedMotion()
     val activeEntry = queue.currentEntry
     val title = activeEntry?.title ?: playback.activeStream?.title ?: "Nothing playing"
-    val artist = activeEntry?.artist?.takeIf { it.isNotBlank() }
-        ?: playback.activeStream?.let { "YouTube Music" }
-        ?: ""
+    val artist =
+        activeEntry?.artist?.takeIf { it.isNotBlank() }
+            ?: playback.activeStream?.let { "YouTube Music" }
+            ?: ""
     val durationMs = playback.durationMs ?: activeEntry?.durationMs ?: 0L
     val isBuffering = queue.isResolving || playback.state == PlaybackState.BUFFERING
     val artworkUrl = activeEntry?.artworkUri?.takeIf { it.startsWith("https://", ignoreCase = true) }
@@ -230,21 +227,25 @@ fun FullPlayerScreen(
     // Continuous proximity to PAGE_QUEUE (1f on Queue, 0f on Controls) so swiping
     // back to Controls from an extended Queue smoothly reverses everything in real time.
     // Exposed via lambdas so Layout and Draw phases read them without recomposing.
-    val lyricsPProvider: () -> Float = remember(lyricsProgress) {
-        { lyricsProgress.value.coerceIn(0f, 1f) }
-    }
-    val queuePageWeightProvider: () -> Float = remember(pagerState) {
-        {
-            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-            (1f - pos).coerceIn(0f, 1f)
+    val lyricsPProvider: () -> Float =
+        remember(lyricsProgress) {
+            { lyricsProgress.value.coerceIn(0f, 1f) }
         }
-    }
-    val queuePProvider: () -> Float = remember(queueProgress, queuePageWeightProvider) {
-        { (queueProgress.value * queuePageWeightProvider()).coerceIn(0f, 1f) }
-    }
-    val expandPProvider: () -> Float = remember(lyricsPProvider, queuePProvider) {
-        { (lyricsPProvider() + queuePProvider()).coerceIn(0f, 1f) }
-    }
+    val queuePageWeightProvider: () -> Float =
+        remember(pagerState) {
+            {
+                val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                (1f - pos).coerceIn(0f, 1f)
+            }
+        }
+    val queuePProvider: () -> Float =
+        remember(queueProgress, queuePageWeightProvider) {
+            { (queueProgress.value * queuePageWeightProvider()).coerceIn(0f, 1f) }
+        }
+    val expandPProvider: () -> Float =
+        remember(lyricsPProvider, queuePProvider) {
+            { (lyricsPProvider() + queuePProvider()).coerceIn(0f, 1f) }
+        }
 
     LaunchedEffect(Unit) {
         if (!preloadQueuePage) {
@@ -279,21 +280,25 @@ fun FullPlayerScreen(
     }
 
     val context = LocalContext.current
-    val resolvedLyricsRepository = remember(context, lyricsRepository) {
-        lyricsRepository ?: (context.applicationContext as? AnsimuzApplication)?.lyricsRepository
-    }
-    val currentLyricsTrack = remember(queue.currentEntry, playback.activeStream, durationMs) {
-        toCurrentLyricsTrack(queue = queue, playback = playback)
-    }
-    val (matchedLyricsState, isLyricsLifecycleStarted) = rememberMatchedLyricsUiState(
-        repository = resolvedLyricsRepository,
-        currentTrack = currentLyricsTrack,
-        shouldLoad = isPlayerVisible,
-    )
-    val collapsedLyricsStatus = rememberCollapsedLyricsHeaderStatus(
-        uiState = matchedLyricsState,
-        hasTrack = currentLyricsTrack != null,
-    )
+    val resolvedLyricsRepository =
+        remember(context, lyricsRepository) {
+            lyricsRepository ?: (context.applicationContext as? AnsimuzApplication)?.lyricsRepository
+        }
+    val currentLyricsTrack =
+        remember(queue.currentEntry, playback.activeStream, durationMs) {
+            toCurrentLyricsTrack(queue = queue, playback = playback)
+        }
+    val (matchedLyricsState, isLyricsLifecycleStarted) =
+        rememberMatchedLyricsUiState(
+            repository = resolvedLyricsRepository,
+            currentTrack = currentLyricsTrack,
+            shouldLoad = isPlayerVisible,
+        )
+    val collapsedLyricsStatus =
+        rememberCollapsedLyricsHeaderStatus(
+            uiState = matchedLyricsState,
+            hasTrack = currentLyricsTrack != null,
+        )
     val isLyricsPaneVisible by remember {
         derivedStateOf { isPlayerVisible && lyricsProgress.value > 0.05f }
     }
@@ -302,19 +307,24 @@ fun FullPlayerScreen(
             accentColor = PlayerDefaultAccent
             return@LaunchedEffect
         }
-        accentColor = withContext(Dispatchers.IO) {
-            extractArtworkAccent(context, artworkUrl) ?: PlayerDefaultAccent
-        }
+        accentColor =
+            withContext(Dispatchers.IO) {
+                extractArtworkAccent(context, artworkUrl) ?: PlayerDefaultAccent
+            }
     }
 
-    val effectivePosProvider: () -> Long = remember(positionProvider, livePositionMs) {
-        positionProvider ?: { livePositionMs }
-    }
+    val effectivePosProvider: () -> Long =
+        remember(positionProvider, livePositionMs) {
+            positionProvider ?: { livePositionMs }
+        }
 
     val lyricsDragStartQueueRef = remember { floatArrayOf(0f) }
     val queueDragStartLyricsRef = remember { floatArrayOf(0f) }
 
-    fun animateLyricsTo(target: Float, restoreQueueTo: Float = 0f) {
+    fun animateLyricsTo(
+        target: Float,
+        restoreQueueTo: Float = 0f,
+    ) {
         lyricsDragJob.value?.cancel()
         lyricsDragJob.value = null
         queueDragJob.value?.cancel()
@@ -344,7 +354,10 @@ fun FullPlayerScreen(
         }
     }
 
-    fun animateQueueTo(target: Float, restoreLyricsTo: Float = 0f) {
+    fun animateQueueTo(
+        target: Float,
+        restoreLyricsTo: Float = 0f,
+    ) {
         queueDragJob.value?.cancel()
         queueDragJob.value = null
         lyricsDragJob.value?.cancel()
@@ -375,49 +388,57 @@ fun FullPlayerScreen(
     }
 
     val colorScheme = MaterialTheme.colorScheme
-    val HeroCollapsedArtShape = remember {
-        RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 40.dp, bottomEnd = 40.dp)
-    }
-    val HeroCompactArtShape = remember { RoundedCornerShape(10.dp) }
+    val heroCollapsedArtShape =
+        remember {
+            RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 40.dp, bottomEnd = 40.dp)
+        }
+    val heroCompactArtShape = remember { RoundedCornerShape(10.dp) }
 
     Surface(
         color = colorScheme.background,
         contentColor = colorScheme.onSurface,
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("full_player"),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .testTag("full_player"),
     ) {
         val density = LocalDensity.current
         val containerSize = LocalWindowInfo.current.containerSize
-        val totalHeight = with(density) {
-            if (containerSize.height > 0) containerSize.height.toDp() else 720.dp
-        }
-        val fullWidthDp = with(density) {
-            if (containerSize.width > 0) containerSize.width.toDp() else 360.dp
-        }
+        val totalHeight =
+            with(density) {
+                if (containerSize.height > 0) containerSize.height.toDp() else 720.dp
+            }
+        val fullWidthDp =
+            with(density) {
+                if (containerSize.width > 0) containerSize.width.toDp() else 360.dp
+            }
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colorScheme.background)
-                .onPlaced { coords ->
-                    playerRootCoords = coords
-                },
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(colorScheme.background)
+                    .onPlaced { coords ->
+                        playerRootCoords = coords
+                    },
         ) {
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
             val gapDp = 10.dp
-            val controlsCardHeight = if (playback.state == PlaybackState.ERROR && playback.lastError != null) {
-                258.dp
-            } else {
-                212.dp
-            }
+            val controlsCardHeight =
+                if (playback.state == PlaybackState.ERROR && playback.lastError != null) {
+                    258.dp
+                } else {
+                    212.dp
+                }
             val lyricsCollapsedHeight = 68.dp + navBottom
             val compactHeaderHeight = statusTop + 68.dp
-            val heroHeightCollapsed = (totalHeight - controlsCardHeight - lyricsCollapsedHeight - gapDp * 2)
-                .coerceAtLeast(180.dp)
-            val expandedCenterHeight = (totalHeight - compactHeaderHeight - lyricsCollapsedHeight - gapDp * 2)
-                .coerceAtLeast(controlsCardHeight)
+            val heroHeightCollapsed =
+                (totalHeight - controlsCardHeight - lyricsCollapsedHeight - gapDp * 2)
+                    .coerceAtLeast(180.dp)
+            val expandedCenterHeight =
+                (totalHeight - compactHeaderHeight - lyricsCollapsedHeight - gapDp * 2)
+                    .coerceAtLeast(controlsCardHeight)
 
             val gapPx = with(density) { gapDp.roundToPx() }
             val controlsCardHeightPx = with(density) { controlsCardHeight.roundToPx() }
@@ -425,11 +446,16 @@ fun FullPlayerScreen(
             val compactHeaderHeightPx = with(density) { compactHeaderHeight.roundToPx() }
             val heroHeightCollapsedPx = with(density) { heroHeightCollapsed.roundToPx() }
             val expandedCenterHeightPx = with(density) { expandedCenterHeight.roundToPx() }
-            val maxLyricsHeightPx = (with(density) { totalHeight.roundToPx() } - compactHeaderHeightPx - controlsCardHeightPx - gapPx * 2)
-                .coerceAtLeast(lyricsCollapsedHeightPx)
-            val dragRangePx = (expandedCenterHeightPx - controlsCardHeightPx)
-                .toFloat()
-                .coerceAtLeast(1f)
+            val maxLyricsHeightPx =
+                (
+                    with(density) { totalHeight.roundToPx() } - compactHeaderHeightPx -
+                        controlsCardHeightPx -
+                        gapPx * 2
+                ).coerceAtLeast(lyricsCollapsedHeightPx)
+            val dragRangePx =
+                (expandedCenterHeightPx - controlsCardHeightPx)
+                    .toFloat()
+                    .coerceAtLeast(1f)
 
             // Single-artwork shared-element geometry. The artwork is laid out in
             // Layout phase (never triggering Composition or non-uniform scaling).
@@ -450,64 +476,88 @@ fun FullPlayerScreen(
                 // Layout-phase sizing & stacking of Header spacer, Pager, and Lyrics card:
                 // skips Composition completely on every animation/drag frame.
                 Layout(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(colorScheme.background),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .background(colorScheme.background),
                     content = {
                         // Child 0: Header vertical spacer reserving height for the morphed header & vertical drag gesture.
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .pointerInput(onDismiss, onDragDelta, onDragEnd, dragRangePx) {
-                                    val velocityTracker = VelocityTracker()
-                                    var totalDrag = 0f
-                                    detectVerticalDragGestures(
-                                        onDragStart = {
-                                            totalDrag = 0f
-                                            velocityTracker.resetTracking()
-                                        },
-                                        onDragEnd = {
-                                            val velY = velocityTracker.calculateVelocity().y
-                                            if (lyricsProgress.value > 0.05f) {
-                                                val target = if (velY > 450f || lyricsProgress.value < 0.72f) 0f else 1f
-                                                animateLyricsTo(target)
-                                            } else if (queueProgress.value > 0.05f) {
-                                                val target = if (velY > 450f || queueProgress.value < 0.72f) 0f else 1f
-                                                animateQueueTo(target)
-                                            } else if (onDragEnd != null) {
-                                                onDragEnd(velY)
-                                            } else if (totalDrag > 100f || velY > 600f) {
-                                                onDismiss()
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            if (lyricsProgress.value > 0.05f) {
-                                                animateLyricsTo(if (lyricsProgress.value > 0.5f) 1f else 0f)
-                                            } else if (queueProgress.value > 0.05f) {
-                                                animateQueueTo(if (queueProgress.value > 0.5f) 1f else 0f)
-                                            } else {
-                                                onDragEnd?.invoke(0f)
-                                            }
-                                        },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                            totalDrag += dragAmount
-                                            if (lyricsProgress.value > 0.01f) {
-                                                change.consume()
-                                                val next = (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                                lyricsDragJob.value?.cancel()
-                                                lyricsDragJob.value = scope.launch { lyricsProgress.snapTo(next) }
-                                            } else if (queueProgress.value > 0.01f) {
-                                                change.consume()
-                                                val next = (queueProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                                queueDragJob.value?.cancel()
-                                                queueDragJob.value = scope.launch { queueProgress.snapTo(next) }
-                                            } else {
-                                                onDragDelta?.invoke(dragAmount)
-                                            }
-                                        },
-                                    )
-                                },
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput(onDismiss, onDragDelta, onDragEnd, dragRangePx) {
+                                        val velocityTracker = VelocityTracker()
+                                        var totalDrag = 0f
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                totalDrag = 0f
+                                                velocityTracker.resetTracking()
+                                            },
+                                            onDragEnd = {
+                                                val velY = velocityTracker.calculateVelocity().y
+                                                if (lyricsProgress.value > 0.05f) {
+                                                    val target =
+                                                        if (velY > 450f ||
+                                                            lyricsProgress.value < 0.72f
+                                                        ) {
+                                                            0f
+                                                        } else {
+                                                            1f
+                                                        }
+                                                    animateLyricsTo(target)
+                                                } else if (queueProgress.value > 0.05f) {
+                                                    val target =
+                                                        if (velY > 450f ||
+                                                            queueProgress.value < 0.72f
+                                                        ) {
+                                                            0f
+                                                        } else {
+                                                            1f
+                                                        }
+                                                    animateQueueTo(target)
+                                                } else if (onDragEnd != null) {
+                                                    onDragEnd(velY)
+                                                } else if (totalDrag > 100f || velY > 600f) {
+                                                    onDismiss()
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                if (lyricsProgress.value > 0.05f) {
+                                                    animateLyricsTo(if (lyricsProgress.value > 0.5f) 1f else 0f)
+                                                } else if (queueProgress.value > 0.05f) {
+                                                    animateQueueTo(if (queueProgress.value > 0.5f) 1f else 0f)
+                                                } else {
+                                                    onDragEnd?.invoke(0f)
+                                                }
+                                            },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                totalDrag += dragAmount
+                                                if (lyricsProgress.value > 0.01f) {
+                                                    change.consume()
+                                                    val next =
+                                                        (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(
+                                                            0f,
+                                                            1f,
+                                                        )
+                                                    lyricsDragJob.value?.cancel()
+                                                    lyricsDragJob.value = scope.launch { lyricsProgress.snapTo(next) }
+                                                } else if (queueProgress.value > 0.01f) {
+                                                    change.consume()
+                                                    val next =
+                                                        (queueProgress.value - dragAmount / dragRangePx).coerceIn(
+                                                            0f,
+                                                            1f,
+                                                        )
+                                                    queueDragJob.value?.cancel()
+                                                    queueDragJob.value = scope.launch { queueProgress.snapTo(next) }
+                                                } else {
+                                                    onDragDelta?.invoke(dragAmount)
+                                                }
+                                            },
+                                        )
+                                    },
                         )
 
                         // Child 1: Horizontally-sliding Queue (page 0, left) <-> Controls (page 1, right).
@@ -531,21 +581,23 @@ fun FullPlayerScreen(
                                         if (startLyrics > 0f) {
                                             val nextLyrics = (startLyrics * (1f - next)).coerceIn(0f, 1f)
                                             lyricsDragJob.value?.cancel()
-                                            queueDragJob.value = scope.launch {
-                                                queueProgress.snapTo(next)
-                                                lyricsProgress.snapTo(nextLyrics)
-                                            }
+                                            queueDragJob.value =
+                                                scope.launch {
+                                                    queueProgress.snapTo(next)
+                                                    lyricsProgress.snapTo(nextLyrics)
+                                                }
                                         } else {
                                             queueDragJob.value = scope.launch { queueProgress.snapTo(next) }
                                         }
                                     },
                                     onDragEnd = { velY ->
-                                        val target = when {
-                                            velY < -450f -> 1f
-                                            velY > 450f -> 0f
-                                            queueProgress.value >= 0.42f -> 1f
-                                            else -> 0f
-                                        }
+                                        val target =
+                                            when {
+                                                velY < -450f -> 1f
+                                                velY > 450f -> 0f
+                                                queueProgress.value >= 0.42f -> 1f
+                                                else -> 0f
+                                            }
                                         animateQueueTo(target, restoreLyricsTo = queueDragStartLyricsRef[0])
                                     },
                                     onToggleExpand = {
@@ -581,13 +633,17 @@ fun FullPlayerScreen(
                                     isBuffering = isBuffering,
                                     positionProvider = effectivePosProvider,
                                     onTitleSlotBoundsChanged = { slotCoords ->
-                                        if (expandPProvider() < 0.02f && queuePageWeightProvider() < 0.02f && slotCoords.isAttached) {
+                                        if (expandPProvider() < 0.02f &&
+                                            queuePageWeightProvider() < 0.02f &&
+                                            slotCoords.isAttached
+                                        ) {
                                             val root = playerRootCoords
-                                            val rect = if (root != null && root.isAttached) {
-                                                root.localBoundingBoxOf(slotCoords, clipBounds = false)
-                                            } else {
-                                                slotCoords.boundsInRoot()
-                                            }
+                                            val rect =
+                                                if (root != null && root.isAttached) {
+                                                    root.localBoundingBoxOf(slotCoords, clipBounds = false)
+                                                } else {
+                                                    slotCoords.boundsInRoot()
+                                                }
                                             if (rect.width > 0f && rect.height > 0f && controlsTitleBounds != rect) {
                                                 controlsTitleBounds = rect
                                             }
@@ -638,89 +694,99 @@ fun FullPlayerScreen(
                         Surface(
                             color = colorScheme.surface,
                             shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp)
-                                .pointerInput(dragRangePx) {
-                                    val velocityTracker = VelocityTracker()
-                                    detectVerticalDragGestures(
-                                        onDragStart = {
-                                            lyricsDragStartQueueRef[0] = queueProgress.value
-                                            velocityTracker.resetTracking()
-                                        },
-                                        onDragEnd = {
-                                            val velY = velocityTracker.calculateVelocity().y
-                                            val target = when {
-                                                velY < -450f -> 1f
-                                                velY > 450f -> 0f
-                                                lyricsProgress.value >= 0.45f -> 1f
-                                                else -> 0f
-                                            }
-                                            animateLyricsTo(target, restoreQueueTo = lyricsDragStartQueueRef[0])
-                                        },
-                                        onDragCancel = {
-                                            val target = if (lyricsProgress.value >= 0.5f) 1f else 0f
-                                            animateLyricsTo(target, restoreQueueTo = lyricsDragStartQueueRef[0])
-                                        },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                            val next = (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(0f, 1f)
-                                            val startQueue = lyricsDragStartQueueRef[0]
-                                            lyricsDragJob.value?.cancel()
-                                            if (startQueue > 0f) {
-                                                val nextQueue = (startQueue * (1f - next)).coerceIn(0f, 1f)
-                                                queueDragJob.value?.cancel()
-                                                lyricsDragJob.value = scope.launch {
-                                                    lyricsProgress.snapTo(next)
-                                                    queueProgress.snapTo(nextQueue)
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp)
+                                    .pointerInput(dragRangePx) {
+                                        val velocityTracker = VelocityTracker()
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                lyricsDragStartQueueRef[0] = queueProgress.value
+                                                velocityTracker.resetTracking()
+                                            },
+                                            onDragEnd = {
+                                                val velY = velocityTracker.calculateVelocity().y
+                                                val target =
+                                                    when {
+                                                        velY < -450f -> 1f
+                                                        velY > 450f -> 0f
+                                                        lyricsProgress.value >= 0.45f -> 1f
+                                                        else -> 0f
+                                                    }
+                                                animateLyricsTo(target, restoreQueueTo = lyricsDragStartQueueRef[0])
+                                            },
+                                            onDragCancel = {
+                                                val target = if (lyricsProgress.value >= 0.5f) 1f else 0f
+                                                animateLyricsTo(target, restoreQueueTo = lyricsDragStartQueueRef[0])
+                                            },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                val next =
+                                                    (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(
+                                                        0f,
+                                                        1f,
+                                                    )
+                                                val startQueue = lyricsDragStartQueueRef[0]
+                                                lyricsDragJob.value?.cancel()
+                                                if (startQueue > 0f) {
+                                                    val nextQueue = (startQueue * (1f - next)).coerceIn(0f, 1f)
+                                                    queueDragJob.value?.cancel()
+                                                    lyricsDragJob.value =
+                                                        scope.launch {
+                                                            lyricsProgress.snapTo(next)
+                                                            queueProgress.snapTo(nextQueue)
+                                                        }
+                                                } else {
+                                                    lyricsDragJob.value = scope.launch { lyricsProgress.snapTo(next) }
                                                 }
-                                            } else {
-                                                lyricsDragJob.value = scope.launch { lyricsProgress.snapTo(next) }
-                                            }
-                                        },
-                                    )
-                                },
+                                            },
+                                        )
+                                    },
                         ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .navigationBarsPadding(),
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .navigationBarsPadding(),
                             ) {
                                 // Subtle pull handle always composed
                                 // GPU alpha only avoids mid-drag relayout.
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 8.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Box(
-                                        modifier = Modifier
-                                            .width(36.dp)
-                                            .height(4.dp)
-                                            .graphicsLayer {
-                                                val lp = lyricsPProvider()
-                                                alpha = (0.22f * lp).coerceIn(0f, 0.25f)
-                                            }
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(colorScheme.onSurface),
+                                        modifier =
+                                            Modifier
+                                                .width(36.dp)
+                                                .height(4.dp)
+                                                .graphicsLayer {
+                                                    val lp = lyricsPProvider()
+                                                    alpha = (0.22f * lp).coerceIn(0f, 0.25f)
+                                                }.clip(RoundedCornerShape(2.dp))
+                                                .background(colorScheme.onSurface),
                                     )
                                 }
 
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) { animateLyricsTo(if (lyricsPProvider() < 0.5f) 1f else 0f) }
-                                        .padding(
-                                            start = 24.dp,
-                                            end = 20.dp,
-                                            top = 10.dp,
-                                            bottom = 12.dp,
-                                        ),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) { animateLyricsTo(if (lyricsPProvider() < 0.5f) 1f else 0f) }
+                                            .padding(
+                                                start = 24.dp,
+                                                end = 20.dp,
+                                                top = 10.dp,
+                                                bottom = 12.dp,
+                                            ),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -733,78 +799,90 @@ fun FullPlayerScreen(
                                         )
                                         AnimatedVisibility(
                                             visible = collapsedLyricsStatus.visible,
-                                            enter = if (reducedMotion) {
-                                                EnterTransition.None
-                                            } else {
-                                                fadeIn(animationSpec = AnsimuzMotion.standardTween()) +
-                                                    expandVertically(animationSpec = AnsimuzMotion.sizeChangeSpring())
-                                            },
-                                            exit = if (reducedMotion) {
-                                                ExitTransition.None
-                                            } else {
-                                                fadeOut(animationSpec = AnsimuzMotion.exitTween()) +
-                                                    shrinkVertically(animationSpec = AnsimuzMotion.sizeChangeSpring())
-                                            },
+                                            enter =
+                                                if (reducedMotion) {
+                                                    EnterTransition.None
+                                                } else {
+                                                    fadeIn(animationSpec = AnsimuzMotion.standardTween()) +
+                                                        expandVertically(
+                                                            animationSpec = AnsimuzMotion.sizeChangeSpring(),
+                                                        )
+                                                },
+                                            exit =
+                                                if (reducedMotion) {
+                                                    ExitTransition.None
+                                                } else {
+                                                    fadeOut(animationSpec = AnsimuzMotion.exitTween()) +
+                                                        shrinkVertically(
+                                                            animationSpec = AnsimuzMotion.sizeChangeSpring(),
+                                                        )
+                                                },
                                         ) {
                                             Text(
                                                 text = collapsedLyricsStatus.text,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
-                                                modifier = Modifier.graphicsLayer {
-                                                    val lp = lyricsPProvider()
-                                                    alpha = (1f - lp * 2.6f).coerceIn(0f, 1f)
-                                                },
+                                                modifier =
+                                                    Modifier.graphicsLayer {
+                                                        val lp = lyricsPProvider()
+                                                        alpha = (1f - lp * 2.6f).coerceIn(0f, 1f)
+                                                    },
                                             )
                                         }
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(colorScheme.surfaceVariant)
-                                            .semantics {
-                                                contentDescription = if (lyricsPProvider() > 0.5f) {
-                                                    "Collapse lyrics"
-                                                } else {
-                                                    "Expand lyrics"
-                                                }
-                                            },
+                                        modifier =
+                                            Modifier
+                                                .size(38.dp)
+                                                .clip(CircleShape)
+                                                .background(colorScheme.surfaceVariant)
+                                                .semantics {
+                                                    contentDescription =
+                                                        if (lyricsPProvider() > 0.5f) {
+                                                            "Collapse lyrics"
+                                                        } else {
+                                                            "Expand lyrics"
+                                                        }
+                                                },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             imageVector = AnsimuzIcons.ExpandDiagonal,
                                             contentDescription = null,
                                             tint = colorScheme.onSurface,
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .graphicsLayer {
-                                                    alpha = if (lyricsPProvider() > 0.5f) 0f else 1f
-                                                },
+                                            modifier =
+                                                Modifier
+                                                    .size(18.dp)
+                                                    .graphicsLayer {
+                                                        alpha = if (lyricsPProvider() > 0.5f) 0f else 1f
+                                                    },
                                         )
                                         Icon(
                                             imageVector = AnsimuzIcons.ChevronDown,
                                             contentDescription = null,
                                             tint = colorScheme.onSurface,
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .graphicsLayer {
-                                                    alpha = if (lyricsPProvider() > 0.5f) 1f else 0f
-                                                },
+                                            modifier =
+                                                Modifier
+                                                    .size(18.dp)
+                                                    .graphicsLayer {
+                                                        alpha = if (lyricsPProvider() > 0.5f) 1f else 0f
+                                                    },
                                         )
                                     }
                                 }
 
                                 // Expanded lyrics pane content (always composed & GPU alpha fade only).
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                        .graphicsLayer {
-                                            val lp = lyricsPProvider()
-                                            alpha = ((lp - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                                        },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .graphicsLayer {
+                                                val lp = lyricsPProvider()
+                                                alpha = ((lp - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                                            },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     AnsimuzLyricsPanelContent(
@@ -823,21 +901,26 @@ fun FullPlayerScreen(
                 ) { measurables, constraints ->
                     val p = expandPProvider()
                     val qp = queuePProvider()
-                    val curHeaderPx = (heroHeightCollapsedPx + (compactHeaderHeightPx - heroHeightCollapsedPx) * p)
-                        .roundToInt()
-                        .coerceAtLeast(0)
-                    val curPagerPx = (controlsCardHeightPx + (expandedCenterHeightPx - controlsCardHeightPx) * qp)
-                        .roundToInt()
-                        .coerceAtLeast(0)
-                    val headerPlaceable = measurables[0].measure(
-                        Constraints.fixed(constraints.maxWidth, curHeaderPx),
-                    )
-                    val pagerPlaceable = measurables[1].measure(
-                        Constraints.fixed(constraints.maxWidth, curPagerPx),
-                    )
-                    val lyricsPlaceable = measurables[2].measure(
-                        Constraints.fixed(constraints.maxWidth, maxLyricsHeightPx),
-                    )
+                    val curHeaderPx =
+                        (heroHeightCollapsedPx + (compactHeaderHeightPx - heroHeightCollapsedPx) * p)
+                            .roundToInt()
+                            .coerceAtLeast(0)
+                    val curPagerPx =
+                        (controlsCardHeightPx + (expandedCenterHeightPx - controlsCardHeightPx) * qp)
+                            .roundToInt()
+                            .coerceAtLeast(0)
+                    val headerPlaceable =
+                        measurables[0].measure(
+                            Constraints.fixed(constraints.maxWidth, curHeaderPx),
+                        )
+                    val pagerPlaceable =
+                        measurables[1].measure(
+                            Constraints.fixed(constraints.maxWidth, curPagerPx),
+                        )
+                    val lyricsPlaceable =
+                        measurables[2].measure(
+                            Constraints.fixed(constraints.maxWidth, maxLyricsHeightPx),
+                        )
                     layout(constraints.maxWidth, constraints.maxHeight) {
                         headerPlaceable.placeRelative(0, 0)
                         pagerPlaceable.placeRelative(0, curHeaderPx + gapPx)
@@ -848,57 +931,58 @@ fun FullPlayerScreen(
                 // Single shared artwork: continuously resizes & glides in Layout phase
                 // from full-bleed hero (p=0) -> mid-flight card -> 48dp square thumbnail (p=1).
                 Box(
-                    modifier = Modifier
-                        .layout { measurable, constraints ->
-                            val ep = expandPProvider()
-                            val eased = ep * ep * (3f - 2f * ep)
-                            val curW = (fullWidthPx + (targetArtSizePx - fullWidthPx) * eased)
-                                .roundToInt()
-                                .coerceAtLeast(1)
-                            val curH = (heroCollapsedPxFloat + (targetArtSizePx - heroCollapsedPxFloat) * eased)
-                                .roundToInt()
-                                .coerceAtLeast(1)
-                            val curX = (targetArtXPx * eased).roundToInt()
-                            val curY = (targetArtYPx * eased).roundToInt()
-                            val placeable = measurable.measure(Constraints.fixed(curW, curH))
-                            layout(constraints.maxWidth, constraints.maxHeight) {
-                                placeable.placeRelative(curX, curY)
-                            }
-                        }
-                        .onGloballyPositioned { coords ->
-                            if (coords.isAttached && isPlayerVisible && expandPProvider() < 0.02f) {
-                                val bounds = coords.boundsInRoot()
-                                if (bounds.width > 0f &&
-                                    bounds.height > 0f &&
-                                    bounds.top <= 4f &&
-                                    lastReportedHeroBounds != bounds
-                                ) {
-                                    lastReportedHeroBounds = bounds
-                                    onHeroArtworkBoundsChanged?.invoke(bounds)
+                    modifier =
+                        Modifier
+                            .layout { measurable, constraints ->
+                                val ep = expandPProvider()
+                                val eased = ep * ep * (3f - 2f * ep)
+                                val curW =
+                                    (fullWidthPx + (targetArtSizePx - fullWidthPx) * eased)
+                                        .roundToInt()
+                                        .coerceAtLeast(1)
+                                val curH =
+                                    (heroCollapsedPxFloat + (targetArtSizePx - heroCollapsedPxFloat) * eased)
+                                        .roundToInt()
+                                        .coerceAtLeast(1)
+                                val curX = (targetArtXPx * eased).roundToInt()
+                                val curY = (targetArtYPx * eased).roundToInt()
+                                val placeable = measurable.measure(Constraints.fixed(curW, curH))
+                                layout(constraints.maxWidth, constraints.maxHeight) {
+                                    placeable.placeRelative(curX, curY)
                                 }
-                            }
-                        }
-                        .graphicsLayer {
-                            val ep = expandPProvider()
-                            alpha = if (hideHeroArtworkProvider?.invoke() ?: hideHeroArtwork) 0f else 1f
-                            shape = when {
-                                ep <= 0.001f -> HeroCollapsedArtShape
-                                ep >= 0.999f -> HeroCompactArtShape
-                                else -> {
-                                    val eased = ep * ep * (3f - 2f * ep)
-                                    val topCorner = lerp(0.dp, 10.dp, eased)
-                                    val bottomCorner = lerp(40.dp, 10.dp, eased)
-                                    RoundedCornerShape(
-                                        topStart = topCorner,
-                                        topEnd = topCorner,
-                                        bottomStart = bottomCorner,
-                                        bottomEnd = bottomCorner,
-                                    )
+                            }.onGloballyPositioned { coords ->
+                                if (coords.isAttached && isPlayerVisible && expandPProvider() < 0.02f) {
+                                    val bounds = coords.boundsInRoot()
+                                    if (bounds.width > 0f &&
+                                        bounds.height > 0f &&
+                                        bounds.top <= 4f &&
+                                        lastReportedHeroBounds != bounds
+                                    ) {
+                                        lastReportedHeroBounds = bounds
+                                        onHeroArtworkBoundsChanged?.invoke(bounds)
+                                    }
                                 }
-                            }
-                            clip = true
-                        }
-                        .background(colorScheme.surface),
+                            }.graphicsLayer {
+                                val ep = expandPProvider()
+                                alpha = if (hideHeroArtworkProvider?.invoke() ?: hideHeroArtwork) 0f else 1f
+                                shape =
+                                    when {
+                                        ep <= 0.001f -> heroCollapsedArtShape
+                                        ep >= 0.999f -> heroCompactArtShape
+                                        else -> {
+                                            val eased = ep * ep * (3f - 2f * ep)
+                                            val topCorner = lerp(0.dp, 10.dp, eased)
+                                            val bottomCorner = lerp(40.dp, 10.dp, eased)
+                                            RoundedCornerShape(
+                                                topStart = topCorner,
+                                                topEnd = topCorner,
+                                                bottomStart = bottomCorner,
+                                                bottomEnd = bottomCorner,
+                                            )
+                                        }
+                                    }
+                                clip = true
+                            }.background(colorScheme.surface),
                 ) {
                     AnsimuzArtwork(
                         url = artworkUrl,
@@ -916,27 +1000,29 @@ fun FullPlayerScreen(
 
                 // Top frosted hero controls (always composed & GPU alpha fade only).
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(124.dp)
-                        .graphicsLayer {
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                            alpha = (1f - expandPProvider() * 2.1f).coerceIn(0f, 1f)
-                        }
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.42f),
-                                    Color.Transparent,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(124.dp)
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                alpha = (1f - expandPProvider() * 2.1f).coerceIn(0f, 1f)
+                            }.background(
+                                Brush.verticalGradient(
+                                    colors =
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.42f),
+                                            Color.Transparent,
+                                        ),
                                 ),
                             ),
-                        ),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -962,14 +1048,15 @@ fun FullPlayerScreen(
 
                 // Compact header action buttons (always composed & GPU alpha fade only).
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(compactHeaderHeight)
-                        .statusBarsPadding()
-                        .padding(end = 12.dp)
-                        .graphicsLayer {
-                            alpha = ((expandPProvider() - 0.18f) / 0.62f).coerceIn(0f, 1f)
-                        },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(compactHeaderHeight)
+                            .statusBarsPadding()
+                            .padding(end = 12.dp)
+                            .graphicsLayer {
+                                alpha = ((expandPProvider() - 0.18f) / 0.62f).coerceIn(0f, 1f)
+                            },
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1017,29 +1104,31 @@ fun FullPlayerScreen(
                 val defaultTitleY = with(density) { (heroHeightCollapsed + gapDp + 18.dp).toPx() }
 
                 Column(
-                    modifier = Modifier
-                        .width(fixedTitleWidthDp)
-                        .height(48.dp)
-                        .graphicsLayer {
-                            val ep = expandPProvider()
-                            val eased = ep * ep * (3f - 2f * ep)
-                            val qw = queuePageWeightProvider()
-                            val titleSlotRect = controlsTitleBounds
-                            val startTitleX = if (titleSlotRect != null) {
-                                titleSlotRect.left + (titleSlotRect.width - titleWidthPx) * 0.5f
-                            } else {
-                                (fullWidthPx - titleWidthPx) * 0.5f
-                            }
-                            val startTitleY = titleSlotRect?.top ?: defaultTitleY
-                            val pagerSlideX = (qw * fullWidthPx) * (1f - eased)
-                            val sc = 1f - 0.14f * eased
-                            transformOrigin = TransformOrigin(0f, 0f)
-                            translationX = (startTitleX + (compactTitleX - startTitleX) * eased) + pagerSlideX
-                            translationY = startTitleY + (compactTitleY - startTitleY) * eased
-                            scaleX = sc
-                            scaleY = sc
-                            alpha = if (ep > 0.01f) 1f else (1f - qw * 1.4f).coerceIn(0f, 1f)
-                        },
+                    modifier =
+                        Modifier
+                            .width(fixedTitleWidthDp)
+                            .height(48.dp)
+                            .graphicsLayer {
+                                val ep = expandPProvider()
+                                val eased = ep * ep * (3f - 2f * ep)
+                                val qw = queuePageWeightProvider()
+                                val titleSlotRect = controlsTitleBounds
+                                val startTitleX =
+                                    if (titleSlotRect != null) {
+                                        titleSlotRect.left + (titleSlotRect.width - titleWidthPx) * 0.5f
+                                    } else {
+                                        (fullWidthPx - titleWidthPx) * 0.5f
+                                    }
+                                val startTitleY = titleSlotRect?.top ?: defaultTitleY
+                                val pagerSlideX = (qw * fullWidthPx) * (1f - eased)
+                                val sc = 1f - 0.14f * eased
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                translationX = (startTitleX + (compactTitleX - startTitleX) * eased) + pagerSlideX
+                                translationY = startTitleY + (compactTitleY - startTitleY) * eased
+                                scaleX = sc
+                                scaleY = sc
+                                alpha = if (ep > 0.01f) 1f else (1f - qw * 1.4f).coerceIn(0f, 1f)
+                            },
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.Start,
                 ) {
@@ -1049,12 +1138,13 @@ fun FullPlayerScreen(
                         color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.graphicsLayer {
-                            val ep = expandPProvider()
-                            val eased = ep * ep * (3f - 2f * ep)
-                            val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
-                            translationX = centerOffset * (1f - eased)
-                        },
+                        modifier =
+                            Modifier.graphicsLayer {
+                                val ep = expandPProvider()
+                                val eased = ep * ep * (3f - 2f * ep)
+                                val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
+                                translationX = centerOffset * (1f - eased)
+                            },
                     )
                     if (artist.isNotBlank()) {
                         Spacer(Modifier.height(2.dp))
@@ -1064,20 +1154,22 @@ fun FullPlayerScreen(
                             color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.graphicsLayer {
-                                val ep = expandPProvider()
-                                val eased = ep * ep * (3f - 2f * ep)
-                                val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
-                                translationX = centerOffset * (1f - eased)
-                            },
+                            modifier =
+                                Modifier.graphicsLayer {
+                                    val ep = expandPProvider()
+                                    val eased = ep * ep * (3f - 2f * ep)
+                                    val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
+                                    translationX = centerOffset * (1f - eased)
+                                },
                         )
                     }
                 }
             }
 
             if (showSongAbout && activeEntry != null) {
-                val videoId = activeEntry.mediaId?.takeIf { it.isNotBlank() }
-                    ?: SongAboutParser.extractYouTubeVideoId(activeEntry.sourceUrl)
+                val videoId =
+                    activeEntry.mediaId?.takeIf { it.isNotBlank() }
+                        ?: SongAboutParser.extractYouTubeVideoId(activeEntry.sourceUrl)
                 AboutSongDialog(
                     title = title,
                     subtitle = artist.takeIf { it.isNotBlank() },
@@ -1103,15 +1195,16 @@ private fun GlassCircleButton(
         color = Color.White.copy(alpha = 0.18f),
         shape = CircleShape,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-        modifier = Modifier
-            .size(40.dp)
-            .pressScale(interactionSource, pressedScale = 0.9f)
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
+        modifier =
+            Modifier
+                .size(40.dp)
+                .pressScale(interactionSource, pressedScale = 0.9f)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                ),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -1169,14 +1262,16 @@ private fun ControlsCard(
     Surface(
         color = colorScheme.surface,
         shape = RoundedCornerShape(36.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 6.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             // Symmetric header: Queue (left) - Title/Artist (center) - Like (right)
@@ -1196,18 +1291,22 @@ private fun ControlsCard(
                     )
                 }
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .onPlaced { coords ->
-                            if (coords.isAttached && headerExpandProgressProvider() < 0.02f && queuePageWeightProvider() < 0.02f) {
-                                val r = coords.boundsInRoot()
-                                if (r != lastReportedSlotRect) {
-                                    lastReportedSlotRect = r
-                                    onTitleSlotBoundsChanged(coords)
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .onPlaced { coords ->
+                                if (coords.isAttached &&
+                                    headerExpandProgressProvider() < 0.02f &&
+                                    queuePageWeightProvider() < 0.02f
+                                ) {
+                                    val r = coords.boundsInRoot()
+                                    if (r != lastReportedSlotRect) {
+                                        lastReportedSlotRect = r
+                                        onTitleSlotBoundsChanged(coords)
+                                    }
                                 }
-                            }
-                        },
+                            },
                     contentAlignment = Alignment.Center,
                 ) {
                     // Only the ANSImuz logo renders here
@@ -1215,22 +1314,22 @@ private fun ControlsCard(
                     StaticBrandLogo(
                         assetName = if (isDark) "images/logo_dark.json" else "images/logo_light.json",
                         contentDescription = null,
-                        modifier = Modifier
-                            .requiredSize(72.dp)
-                            .graphicsLayer {
-                                val ep = headerExpandProgressProvider().coerceIn(0f, 1f)
-                                val logoAlpha = ((ep - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                                alpha = logoAlpha
-                                translationY = 10f
-                                val sc = 0.8f + 0.2f * logoAlpha
-                                scaleX = sc
-                                scaleY = sc
-                            }
-                            .semantics {
-                                if (headerExpandProgressProvider() > 0.5f) {
-                                    contentDescription = "ANSImuz"
-                                }
-                            },
+                        modifier =
+                            Modifier
+                                .requiredSize(72.dp)
+                                .graphicsLayer {
+                                    val ep = headerExpandProgressProvider().coerceIn(0f, 1f)
+                                    val logoAlpha = ((ep - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                                    alpha = logoAlpha
+                                    translationY = 10f
+                                    val sc = 0.8f + 0.2f * logoAlpha
+                                    scaleX = sc
+                                    scaleY = sc
+                                }.semantics {
+                                    if (headerExpandProgressProvider() > 0.5f) {
+                                        contentDescription = "ANSImuz"
+                                    }
+                                },
                     )
                 }
                 IconButton(
@@ -1249,9 +1348,10 @@ private fun ControlsCard(
             Spacer(Modifier.height(4.dp))
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(18.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(18.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (qualityBadge != null) {
@@ -1291,15 +1391,16 @@ private fun ControlsCard(
                 Surface(
                     color = colorScheme.surfaceVariant,
                     shape = CircleShape,
-                    modifier = Modifier
-                        .size(50.dp)
-                        .pressScale(prevInteraction, pressedScale = 0.9f)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = prevInteraction,
-                            indication = null,
-                            onClick = onPrevious,
-                        ),
+                    modifier =
+                        Modifier
+                            .size(50.dp)
+                            .pressScale(prevInteraction, pressedScale = 0.9f)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = prevInteraction,
+                                indication = null,
+                                onClick = onPrevious,
+                            ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -1315,16 +1416,17 @@ private fun ControlsCard(
                 Surface(
                     color = colorScheme.outline,
                     shape = RoundedCornerShape(25.dp),
-                    modifier = Modifier
-                        .width(78.dp)
-                        .height(50.dp)
-                        .pressScale(playInteraction, pressedScale = 0.92f)
-                        .clip(RoundedCornerShape(25.dp))
-                        .clickable(
-                            interactionSource = playInteraction,
-                            indication = null,
-                            onClick = onTogglePlayPause,
-                        ),
+                    modifier =
+                        Modifier
+                            .width(78.dp)
+                            .height(50.dp)
+                            .pressScale(playInteraction, pressedScale = 0.92f)
+                            .clip(RoundedCornerShape(25.dp))
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = null,
+                                onClick = onTogglePlayPause,
+                            ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (isBuffering) {
@@ -1348,15 +1450,16 @@ private fun ControlsCard(
                 Surface(
                     color = colorScheme.surfaceVariant,
                     shape = CircleShape,
-                    modifier = Modifier
-                        .size(50.dp)
-                        .pressScale(nextInteraction, pressedScale = 0.9f)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = nextInteraction,
-                            indication = null,
-                            onClick = onNext,
-                        ),
+                    modifier =
+                        Modifier
+                            .size(50.dp)
+                            .pressScale(nextInteraction, pressedScale = 0.9f)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = nextInteraction,
+                                indication = null,
+                                onClick = onNext,
+                            ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -1369,10 +1472,11 @@ private fun ControlsCard(
                 }
 
                 Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onCycleRepeat),
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onCycleRepeat),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1386,9 +1490,10 @@ private fun ControlsCard(
                             text = "1",
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onSurface,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 8.dp, end = 8.dp),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 8.dp, end = 8.dp),
                         )
                     }
                 }
@@ -1397,11 +1502,12 @@ private fun ControlsCard(
             if (playback.state == PlaybackState.ERROR && playback.lastError != null) {
                 Spacer(Modifier.height(10.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colorScheme.surfaceVariant)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colorScheme.surfaceVariant)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1435,9 +1541,10 @@ private fun InlineQueueCard(
     onRemoveEntry: (String) -> Unit,
     onClearQueue: (() -> Unit)?,
 ) {
-    val displayQueue = remember(queue.entries, queue.currentIndex) {
-        queue.displayEntries()
-    }
+    val displayQueue =
+        remember(queue.entries, queue.currentIndex) {
+            queue.displayEntries()
+        }
     val activeQueueId = queue.currentEntry?.queueId
     val listState = rememberLazyListState()
     var previousActiveQueueId by remember { mutableStateOf(activeQueueId) }
@@ -1453,63 +1560,67 @@ private fun InlineQueueCard(
     Surface(
         color = colorScheme.surface,
         shape = RoundedCornerShape(36.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 6.dp),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
             // Pull handle & header support smooth vertical drag to expand/collapse Queue.
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(dragRangePx) {
-                        val velocityTracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                velocityTracker.resetTracking()
-                                onDragStart()
-                            },
-                            onDragEnd = { onDragEnd(velocityTracker.calculateVelocity().y) },
-                            onDragCancel = { onDragEnd(0f) },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                onDragDelta(dragAmount)
-                            },
-                        )
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onToggleExpand,
-                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .pointerInput(dragRangePx) {
+                            val velocityTracker = VelocityTracker()
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    velocityTracker.resetTracking()
+                                    onDragStart()
+                                },
+                                onDragEnd = { onDragEnd(velocityTracker.calculateVelocity().y) },
+                                onDragCancel = { onDragEnd(0f) },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    onDragDelta(dragAmount)
+                                },
+                            )
+                        }.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onToggleExpand,
+                        ),
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
-                        modifier = Modifier
-                            .width(34.dp)
-                            .height(4.dp)
-                            .graphicsLayer {
-                                alpha = (0.18f + 0.14f * expandProgressProvider()).coerceIn(0f, 0.35f)
-                            }
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(colorScheme.onSurface),
+                        modifier =
+                            Modifier
+                                .width(34.dp)
+                                .height(4.dp)
+                                .graphicsLayer {
+                                    alpha = (0.18f + 0.14f * expandProgressProvider()).coerceIn(0f, 0.35f)
+                                }.clip(RoundedCornerShape(2.dp))
+                                .background(colorScheme.onSurface),
                     )
                 }
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -1531,7 +1642,11 @@ private fun InlineQueueCard(
                                 onClick = onClearQueue,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             ) {
-                                Text("Clear", style = MaterialTheme.typography.labelMedium, color = colorScheme.onSurfaceVariant)
+                                Text(
+                                    "Clear",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                         IconButton(
@@ -1539,36 +1654,40 @@ private fun InlineQueueCard(
                             modifier = Modifier.size(34.dp),
                         ) {
                             Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .semantics {
-                                        contentDescription = if (expandProgressProvider() > 0.5f) {
-                                            "Collapse queue"
-                                        } else {
-                                            "Expand queue"
-                                        }
-                                    },
+                                modifier =
+                                    Modifier
+                                        .size(16.dp)
+                                        .semantics {
+                                            contentDescription =
+                                                if (expandProgressProvider() > 0.5f) {
+                                                    "Collapse queue"
+                                                } else {
+                                                    "Expand queue"
+                                                }
+                                        },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = AnsimuzIcons.ExpandDiagonal,
                                     contentDescription = null,
                                     tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .graphicsLayer {
-                                            alpha = if (expandProgressProvider() > 0.5f) 0f else 1f
-                                        },
+                                    modifier =
+                                        Modifier
+                                            .size(16.dp)
+                                            .graphicsLayer {
+                                                alpha = if (expandProgressProvider() > 0.5f) 0f else 1f
+                                            },
                                 )
                                 Icon(
                                     imageVector = AnsimuzIcons.ChevronDown,
                                     contentDescription = null,
                                     tint = colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .graphicsLayer {
-                                            alpha = if (expandProgressProvider() > 0.5f) 1f else 0f
-                                        },
+                                    modifier =
+                                        Modifier
+                                            .size(16.dp)
+                                            .graphicsLayer {
+                                                alpha = if (expandProgressProvider() > 0.5f) 1f else 0f
+                                            },
                                 )
                             }
                         }
@@ -1591,9 +1710,10 @@ private fun InlineQueueCard(
 
             if (displayQueue.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -1609,9 +1729,10 @@ private fun InlineQueueCard(
                 val onSurfaceMutedColor = colorScheme.onSurfaceVariant
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     itemsIndexed(
@@ -1655,12 +1776,13 @@ private fun InlineQueueRow(
         label = "inline_queue_bg",
     )
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(rowBg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(rowBg)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnsimuzArtwork(
@@ -1678,11 +1800,12 @@ private fun InlineQueueRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = entry.title ?: "Untitled track",
-                style = if (isCurrent) {
-                    LocalAnsimuzTypography.current.queueRowActive
-                } else {
-                    LocalAnsimuzTypography.current.queueRowInactive
-                },
+                style =
+                    if (isCurrent) {
+                        LocalAnsimuzTypography.current.queueRowActive
+                    } else {
+                        LocalAnsimuzTypography.current.queueRowInactive
+                    },
                 color = if (isCurrent) onSurfaceColor else onSurfaceColor.copy(alpha = 0.9f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1745,50 +1868,57 @@ private fun StreamQualityIndicator(
     val isDark = colorScheme.background.luminance() < 0.5f
     var showPopup by remember(streamGeneration) { mutableStateOf(false) }
 
-    val containerColor = if (badge.isHiRes) {
-        if (isDark) Color(0xFFD4AF37).copy(alpha = 0.18f) else Color(0xFFD4AF37).copy(alpha = 0.22f)
-    } else {
-        colorScheme.surfaceVariant
-    }
-    val borderColor = if (badge.isHiRes) {
-        if (isDark) Color(0xFFE5B842).copy(alpha = 0.45f) else Color(0xFFB5850A).copy(alpha = 0.45f)
-    } else {
-        colorScheme.outline
-    }
-    val labelColor = if (badge.isHiRes) {
-        if (isDark) Color(0xFFF5C857) else Color(0xFF8A6200)
-    } else {
-        colorScheme.onSurface.copy(alpha = 0.78f)
-    }
+    val containerColor =
+        if (badge.isHiRes) {
+            if (isDark) Color(0xFFD4AF37).copy(alpha = 0.18f) else Color(0xFFD4AF37).copy(alpha = 0.22f)
+        } else {
+            colorScheme.surfaceVariant
+        }
+    val borderColor =
+        if (badge.isHiRes) {
+            if (isDark) Color(0xFFE5B842).copy(alpha = 0.45f) else Color(0xFFB5850A).copy(alpha = 0.45f)
+        } else {
+            colorScheme.outline
+        }
+    val labelColor =
+        if (badge.isHiRes) {
+            if (isDark) Color(0xFFF5C857) else Color(0xFF8A6200)
+        } else {
+            colorScheme.onSurface.copy(alpha = 0.78f)
+        }
     val gapPx = with(LocalDensity.current) { 6.dp.roundToPx() }
-    val popupPositionProvider = remember(gapPx) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(
-                anchorBounds: IntRect,
-                windowSize: IntSize,
-                layoutDirection: LayoutDirection,
-                popupContentSize: IntSize,
-            ): IntOffset {
-                val x = (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
-                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-                val y = (anchorBounds.bottom + gapPx)
-                    .coerceAtMost((windowSize.height - popupContentSize.height).coerceAtLeast(0))
-                return IntOffset(x = x, y = y)
+    val popupPositionProvider =
+        remember(gapPx) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize,
+                ): IntOffset {
+                    val x =
+                        (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
+                            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                    val y =
+                        (anchorBounds.bottom + gapPx)
+                            .coerceAtMost((windowSize.height - popupContentSize.height).coerceAtLeast(0))
+                    return IntOffset(x = x, y = y)
+                }
             }
         }
-    }
 
     Box(contentAlignment = Alignment.Center) {
         Surface(
             color = containerColor,
             shape = RoundedCornerShape(5.dp),
             border = BorderStroke(0.5.dp, borderColor),
-            modifier = Modifier
-                .clip(RoundedCornerShape(5.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { showPopup = !showPopup },
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { showPopup = !showPopup },
         ) {
             Text(
                 text = badge.label,
@@ -1835,15 +1965,16 @@ private fun ControlsProgressSection(
 ) {
     var isDraggingSeek by remember { mutableStateOf(false) }
     val dragFractionState = remember { mutableFloatStateOf(0f) }
-    val fractionProvider: () -> Float = remember(durationMs, positionProvider) {
-        {
-            when {
-                isDraggingSeek -> dragFractionState.floatValue.coerceIn(0f, 1f)
-                durationMs > 0L -> (positionProvider().toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                else -> 0f
+    val fractionProvider: () -> Float =
+        remember(durationMs, positionProvider) {
+            {
+                when {
+                    isDraggingSeek -> dragFractionState.floatValue.coerceIn(0f, 1f)
+                    durationMs > 0L -> (positionProvider().toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    else -> 0f
+                }
             }
         }
-    }
 
     ProgressTimestamps(
         durationMs = durationMs,
@@ -1880,11 +2011,12 @@ private fun ProgressTimestamps(
 ) {
     val displayedSeconds by remember(durationMs, positionProvider) {
         derivedStateOf {
-            val ms = if (isDraggingProvider() && durationMs > 0L) {
-                (dragFractionProvider() * durationMs).toLong()
-            } else {
-                positionProvider()
-            }
+            val ms =
+                if (isDraggingProvider() && durationMs > 0L) {
+                    (dragFractionProvider() * durationMs).toLong()
+                } else {
+                    positionProvider()
+                }
             (ms / 1000L).coerceAtLeast(0L)
         }
     }
@@ -1928,88 +2060,89 @@ private fun AccentSeekBar(
     )
 
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(28.dp)
-            .onSizeChanged { trackWidthPx = it.width }
-            .semantics {
-                contentDescription = "Seek position"
-                progressBarRangeInfo = ProgressBarRangeInfo(fractionProvider(), 0f..1f)
-            }
-            .then(
-                if (enabled) {
-                    Modifier
-                        .pointerInput(trackWidthPx) {
-                            detectTapGestures { offset ->
-                                if (trackWidthPx > 0) {
-                                    onSeekCommit((offset.x / trackWidthPx).coerceIn(0f, 1f))
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .onSizeChanged { trackWidthPx = it.width }
+                .semantics {
+                    contentDescription = "Seek position"
+                    progressBarRangeInfo = ProgressBarRangeInfo(fractionProvider(), 0f..1f)
+                }.then(
+                    if (enabled) {
+                        Modifier
+                            .pointerInput(trackWidthPx) {
+                                detectTapGestures { offset ->
+                                    if (trackWidthPx > 0) {
+                                        onSeekCommit((offset.x / trackWidthPx).coerceIn(0f, 1f))
+                                    }
                                 }
+                            }.pointerInput(trackWidthPx) {
+                                var latest = fractionProvider()
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        if (trackWidthPx > 0) {
+                                            latest = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                                            onSeekPreview(latest)
+                                        }
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        if (trackWidthPx > 0) {
+                                            change.consume()
+                                            latest = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                                            onSeekPreview(latest)
+                                        }
+                                    },
+                                    onDragEnd = { onSeekCommit(latest) },
+                                    onDragCancel = { onSeekCancel() },
+                                )
                             }
-                        }
-                        .pointerInput(trackWidthPx) {
-                            var latest = fractionProvider()
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    if (trackWidthPx > 0) {
-                                        latest = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                                        onSeekPreview(latest)
-                                    }
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    if (trackWidthPx > 0) {
-                                        change.consume()
-                                        latest = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                                        onSeekPreview(latest)
-                                    }
-                                },
-                                onDragEnd = { onSeekCommit(latest) },
-                                onDragCancel = { onSeekCancel() },
-                            )
-                        }
-                } else {
-                    Modifier
-                },
-            ),
+                    } else {
+                        Modifier
+                    },
+                ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .drawWithCache {
-                    val cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                    val brush = Brush.horizontalGradient(
-                        colors = listOf(accentColor.copy(alpha = 0.55f), accentColor),
-                    )
-                    onDrawBehind {
-                        drawRoundRect(color = trackColor, cornerRadius = cornerRadius)
-                        val w = size.width * fractionProvider().coerceIn(0f, 1f)
-                        if (w > 0.5f) {
-                            drawRoundRect(
-                                brush = brush,
-                                size = Size(w, size.height),
-                                cornerRadius = cornerRadius,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .drawWithCache {
+                        val cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                        val brush =
+                            Brush.horizontalGradient(
+                                colors = listOf(accentColor.copy(alpha = 0.55f), accentColor),
                             )
+                        onDrawBehind {
+                            drawRoundRect(color = trackColor, cornerRadius = cornerRadius)
+                            val w = size.width * fractionProvider().coerceIn(0f, 1f)
+                            if (w > 0.5f) {
+                                drawRoundRect(
+                                    brush = brush,
+                                    size = Size(w, size.height),
+                                    cornerRadius = cornerRadius,
+                                )
+                            }
                         }
-                    }
-                },
+                    },
         )
         if (enabled && trackWidthPx > 0) {
             Box(
-                modifier = Modifier
-                    .offset {
-                        val clamped = fractionProvider()
-                        val offsetX = ((trackWidthPx * clamped) - thumbRadiusPx)
-                            .coerceIn(0f, (trackWidthPx - thumbRadiusPx * 2f).coerceAtLeast(0f))
-                        IntOffset(offsetX.roundToInt(), 0)
-                    }
-                    .size(thumbSize)
-                    .graphicsLayer {
-                        scaleX = thumbScale
-                        scaleY = thumbScale
-                    }
-                    .clip(CircleShape)
-                    .background(accentColor),
+                modifier =
+                    Modifier
+                        .offset {
+                            val clamped = fractionProvider()
+                            val offsetX =
+                                ((trackWidthPx * clamped) - thumbRadiusPx)
+                                    .coerceIn(0f, (trackWidthPx - thumbRadiusPx * 2f).coerceAtLeast(0f))
+                            IntOffset(offsetX.roundToInt(), 0)
+                        }.size(thumbSize)
+                        .graphicsLayer {
+                            scaleX = thumbScale
+                            scaleY = thumbScale
+                        }.clip(CircleShape)
+                        .background(accentColor),
             )
         }
     }
@@ -2019,7 +2152,10 @@ private fun AccentSeekBar(
  * Computes a bright, saturated accent color from an 8x8 downsampled copy of
  * the shared Coil artwork bitmap cache. Falls back to null if unavailable.
  */
-private suspend fun extractArtworkAccent(context: android.content.Context, url: String): Color? {
+private suspend fun extractArtworkAccent(
+    context: android.content.Context,
+    url: String,
+): Color? {
     return runCatching {
         val sampleUrl = selectArtworkUrlForTier(url, ArtworkSizeTier.SMALL) ?: return null
         val backend = (context.applicationContext as? AnsimuzApplication)?.artworkBackend
@@ -2027,14 +2163,16 @@ private suspend fun extractArtworkAccent(context: android.content.Context, url: 
         // when that SMALL artwork is already resident in memory
         // otherwise sample the decoded Coil bitmap as before.
         backend?.dominantColor(sampleUrl)?.let { return Color(it.toArgb()) }
-        val req = ImageRequest.Builder(context)
-            .data(sampleUrl)
-            .diskCacheKey(sampleUrl)
-            .memoryCachePolicy(CachePolicy.DISABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .allowHardware(false)
-            .size(32)
-            .build()
+        val req =
+            ImageRequest
+                .Builder(context)
+                .data(sampleUrl)
+                .diskCacheKey(sampleUrl)
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .allowHardware(false)
+                .size(32)
+                .build()
         val result = context.imageLoader.execute(req) as? SuccessResult ?: return null
         val raw = (result.drawable as? BitmapDrawable)?.bitmap ?: return null
         val scaled = Bitmap.createScaledBitmap(raw, 8, 8, true)

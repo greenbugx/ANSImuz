@@ -37,8 +37,9 @@ data class LibraryTrackItem(
     val durationMs: Long? = null,
 ) {
     fun toCatalogTrack(position: Int = 0): MusicCatalogTrack {
-        val resolvedUrl = sourceUrl?.takeIf { it.isNotBlank() }
-            ?: videoId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
+        val resolvedUrl =
+            sourceUrl?.takeIf { it.isNotBlank() }
+                ?: videoId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }
         val playable = !resolvedUrl.isNullOrBlank()
         return MusicCatalogTrack(
             provider = MusicProvider.YOUTUBE_MUSIC,
@@ -94,29 +95,9 @@ class LibraryRepository(
     private val dao: ListeningHistoryDao,
     private val appContext: Context,
 ) {
-
-    val likedSongs: Flow<List<LibraryTrackItem>> = dao.observeLikedSongs().map { rows ->
-        rows.map { row ->
-            LibraryTrackItem(
-                trackKey = row.trackKey,
-                videoId = row.videoId,
-                title = row.title,
-                artist = row.artist,
-                album = row.album,
-                artworkUrl = row.artworkUrl,
-                sourceUrl = row.sourceUrl,
-                durationMs = row.durationMs,
-            )
-        }
-    }
-
-    val customPlaylists: Flow<List<CustomPlaylist>> = combine(
-        dao.observeCustomPlaylists(),
-        dao.observeAllCustomPlaylistTracks(),
-    ) { playlists, allTracks ->
-        val tracksByPlaylist = allTracks.groupBy { it.playlistId }
-        playlists.map { pl ->
-            val items = tracksByPlaylist[pl.playlistId].orEmpty().map { row ->
+    val likedSongs: Flow<List<LibraryTrackItem>> =
+        dao.observeLikedSongs().map { rows ->
+            rows.map { row ->
                 LibraryTrackItem(
                     trackKey = row.trackKey,
                     videoId = row.videoId,
@@ -128,49 +109,77 @@ class LibraryRepository(
                     durationMs = row.durationMs,
                 )
             }
-            CustomPlaylist(
-                playlistId = pl.playlistId,
-                name = pl.name,
-                customCoverUri = pl.customCoverPath,
-                gradientIndex = pl.gradientIndex,
-                tracks = items,
-                collageCovers = if (pl.customCoverPath == null) {
-                    computeCollageCovers(items)
-                } else {
-                    emptyList()
-                },
-                createdAtEpochMs = pl.createdAtEpochMs,
-                updatedAtEpochMs = pl.updatedAtEpochMs,
-            )
         }
-    }
 
-    val likedAlbums: Flow<List<LikedAlbumItem>> = dao.observeLikedAlbums().map { rows ->
-        rows.map { row ->
-            LikedAlbumItem(
-                albumId = row.albumId,
-                title = row.title,
-                artist = row.artist,
-                artworkUrl = row.artworkUrl,
-                year = row.year,
-                trackCount = row.trackCount,
-            )
+    val customPlaylists: Flow<List<CustomPlaylist>> =
+        combine(
+            dao.observeCustomPlaylists(),
+            dao.observeAllCustomPlaylistTracks(),
+        ) { playlists, allTracks ->
+            val tracksByPlaylist = allTracks.groupBy { it.playlistId }
+            playlists.map { pl ->
+                val items =
+                    tracksByPlaylist[pl.playlistId].orEmpty().map { row ->
+                        LibraryTrackItem(
+                            trackKey = row.trackKey,
+                            videoId = row.videoId,
+                            title = row.title,
+                            artist = row.artist,
+                            album = row.album,
+                            artworkUrl = row.artworkUrl,
+                            sourceUrl = row.sourceUrl,
+                            durationMs = row.durationMs,
+                        )
+                    }
+                CustomPlaylist(
+                    playlistId = pl.playlistId,
+                    name = pl.name,
+                    customCoverUri = pl.customCoverPath,
+                    gradientIndex = pl.gradientIndex,
+                    tracks = items,
+                    collageCovers =
+                        if (pl.customCoverPath == null) {
+                            computeCollageCovers(items)
+                        } else {
+                            emptyList()
+                        },
+                    createdAtEpochMs = pl.createdAtEpochMs,
+                    updatedAtEpochMs = pl.updatedAtEpochMs,
+                )
+            }
         }
-    }
 
-    val likedPlaylists: Flow<List<LikedPlaylistItem>> = dao.observeLikedPlaylists().map { rows ->
-        rows.map { row ->
-            LikedPlaylistItem(
-                playlistId = row.playlistId,
-                title = row.title,
-                owner = row.owner,
-                artworkUrl = row.artworkUrl,
-                trackCount = row.trackCount,
-            )
+    val likedAlbums: Flow<List<LikedAlbumItem>> =
+        dao.observeLikedAlbums().map { rows ->
+            rows.map { row ->
+                LikedAlbumItem(
+                    albumId = row.albumId,
+                    title = row.title,
+                    artist = row.artist,
+                    artworkUrl = row.artworkUrl,
+                    year = row.year,
+                    trackCount = row.trackCount,
+                )
+            }
         }
-    }
 
-    suspend fun setSongLiked(track: LibraryTrackItem, liked: Boolean) {
+    val likedPlaylists: Flow<List<LikedPlaylistItem>> =
+        dao.observeLikedPlaylists().map { rows ->
+            rows.map { row ->
+                LikedPlaylistItem(
+                    playlistId = row.playlistId,
+                    title = row.title,
+                    owner = row.owner,
+                    artworkUrl = row.artworkUrl,
+                    trackCount = row.trackCount,
+                )
+            }
+        }
+
+    suspend fun setSongLiked(
+        track: LibraryTrackItem,
+        liked: Boolean,
+    ) {
         if (liked) {
             dao.upsertLikedSong(
                 LikedSongEntity(
@@ -198,17 +207,19 @@ class LibraryRepository(
         val cleanName = name.trim()
         val playlistId = "custom:${UUID.randomUUID()}"
         val now = System.currentTimeMillis()
-        val storedCover = pickedCoverUri?.let { uri ->
-            copyPickedCoverToStorage(playlistId, uri)
-        }
-        val entity = CustomPlaylistEntity(
-            playlistId = playlistId,
-            name = cleanName,
-            customCoverPath = storedCover,
-            gradientIndex = gradientIndex.mod(GRADIENT_COUNT),
-            createdAtEpochMs = now,
-            updatedAtEpochMs = now,
-        )
+        val storedCover =
+            pickedCoverUri?.let { uri ->
+                copyPickedCoverToStorage(playlistId, uri)
+            }
+        val entity =
+            CustomPlaylistEntity(
+                playlistId = playlistId,
+                name = cleanName,
+                customCoverPath = storedCover,
+                gradientIndex = gradientIndex.mod(GRADIENT_COUNT),
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+            )
         dao.upsertCustomPlaylist(entity)
         return CustomPlaylist(
             playlistId = playlistId,
@@ -222,31 +233,41 @@ class LibraryRepository(
         )
     }
 
-    suspend fun addTrackToCustomPlaylist(playlistId: String, track: LibraryTrackItem): Boolean {
+    suspend fun addTrackToCustomPlaylist(
+        playlistId: String,
+        track: LibraryTrackItem,
+    ): Boolean {
         val now = System.currentTimeMillis()
         return dao.addTrackToCustomPlaylist(
-            track = CustomPlaylistTrackEntity(
-                playlistId = playlistId,
-                trackKey = track.trackKey,
-                videoId = track.videoId,
-                title = track.title,
-                artist = track.artist,
-                album = track.album,
-                artworkUrl = track.artworkUrl,
-                sourceUrl = track.sourceUrl,
-                durationMs = track.durationMs,
-                position = 0,
-                addedAtEpochMs = now,
-            ),
+            track =
+                CustomPlaylistTrackEntity(
+                    playlistId = playlistId,
+                    trackKey = track.trackKey,
+                    videoId = track.videoId,
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    artworkUrl = track.artworkUrl,
+                    sourceUrl = track.sourceUrl,
+                    durationMs = track.durationMs,
+                    position = 0,
+                    addedAtEpochMs = now,
+                ),
             nowMs = now,
         )
     }
 
-    suspend fun removeTrackFromCustomPlaylist(playlistId: String, trackKey: String) {
+    suspend fun removeTrackFromCustomPlaylist(
+        playlistId: String,
+        trackKey: String,
+    ) {
         dao.removeTrackFromCustomPlaylist(playlistId, trackKey)
     }
 
-    suspend fun deleteCustomPlaylist(playlistId: String, coverUri: String?) {
+    suspend fun deleteCustomPlaylist(
+        playlistId: String,
+        coverUri: String?,
+    ) {
         dao.deleteCustomPlaylistWithTracks(playlistId)
         if (!coverUri.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
@@ -258,7 +279,10 @@ class LibraryRepository(
         }
     }
 
-    suspend fun setAlbumLiked(album: LikedAlbumItem, liked: Boolean) {
+    suspend fun setAlbumLiked(
+        album: LikedAlbumItem,
+        liked: Boolean,
+    ) {
         if (liked) {
             dao.upsertLikedAlbum(
                 LikedAlbumEntity(
@@ -276,7 +300,10 @@ class LibraryRepository(
         }
     }
 
-    suspend fun setPlaylistLiked(playlist: LikedPlaylistItem, liked: Boolean) {
+    suspend fun setPlaylistLiked(
+        playlist: LikedPlaylistItem,
+        liked: Boolean,
+    ) {
         if (liked) {
             dao.upsertLikedPlaylist(
                 LikedPlaylistEntity(
@@ -293,7 +320,10 @@ class LibraryRepository(
         }
     }
 
-    private suspend fun copyPickedCoverToStorage(playlistId: String, sourceUri: Uri): String? =
+    private suspend fun copyPickedCoverToStorage(
+        playlistId: String,
+        sourceUri: Uri,
+    ): String? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val dir = File(appContext.filesDir, COVER_DIR_NAME).apply { mkdirs() }
@@ -340,7 +370,10 @@ class LibraryRepository(
             return emptyList()
         }
 
-        fun fromSearchResult(trackKey: String, result: MusicSearchResult): LibraryTrackItem =
+        fun fromSearchResult(
+            trackKey: String,
+            result: MusicSearchResult,
+        ): LibraryTrackItem =
             LibraryTrackItem(
                 trackKey = trackKey,
                 videoId = result.providerId,
@@ -352,7 +385,10 @@ class LibraryRepository(
                 durationMs = result.durationMs,
             )
 
-        fun fromCatalogTrack(trackKey: String, track: MusicCatalogTrack): LibraryTrackItem =
+        fun fromCatalogTrack(
+            trackKey: String,
+            track: MusicCatalogTrack,
+        ): LibraryTrackItem =
             LibraryTrackItem(
                 trackKey = trackKey,
                 videoId = track.providerId,

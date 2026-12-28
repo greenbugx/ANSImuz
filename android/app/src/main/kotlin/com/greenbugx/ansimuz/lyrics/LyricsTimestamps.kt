@@ -8,7 +8,6 @@ import kotlin.math.roundToLong
  * `hh:mm:ss:frames` when [frameRate] is positive.
  */
 internal object LyricsTimestamps {
-
     const val DEFAULT_FRAME_RATE = 30.0
 
     fun parseTimestampMs(
@@ -32,29 +31,30 @@ internal object LyricsTimestamps {
         }
 
         val parts = cleaned.split(':')
-        val seconds = when (parts.size) {
-            1 -> parts[0].toDoubleOrNull()
-            2 -> {
-                val m = parts[0].toDoubleOrNull() ?: return null
-                val s = parts[1].toDoubleOrNull() ?: return null
-                m * 60.0 + s
-            }
-            3 -> {
-                val h = parts[0].toDoubleOrNull() ?: return null
-                val m = parts[1].toDoubleOrNull() ?: return null
-                val s = parts[2].toDoubleOrNull() ?: return null
-                h * 3600.0 + m * 60.0 + s
-            }
-            4 -> {
-                if (frameRate == null || frameRate <= 0.0) return null
-                val h = parts[0].toDoubleOrNull() ?: return null
-                val m = parts[1].toDoubleOrNull() ?: return null
-                val s = parts[2].toDoubleOrNull() ?: return null
-                val f = parts[3].toDoubleOrNull() ?: return null
-                h * 3600.0 + m * 60.0 + s + f / frameRate
-            }
-            else -> null
-        } ?: return null
+        val seconds =
+            when (parts.size) {
+                1 -> parts[0].toDoubleOrNull()
+                2 -> {
+                    val m = parts[0].toDoubleOrNull() ?: return null
+                    val s = parts[1].toDoubleOrNull() ?: return null
+                    m * 60.0 + s
+                }
+                3 -> {
+                    val h = parts[0].toDoubleOrNull() ?: return null
+                    val m = parts[1].toDoubleOrNull() ?: return null
+                    val s = parts[2].toDoubleOrNull() ?: return null
+                    h * 3600.0 + m * 60.0 + s
+                }
+                4 -> {
+                    if (frameRate == null || frameRate <= 0.0) return null
+                    val h = parts[0].toDoubleOrNull() ?: return null
+                    val m = parts[1].toDoubleOrNull() ?: return null
+                    val s = parts[2].toDoubleOrNull() ?: return null
+                    val f = parts[3].toDoubleOrNull() ?: return null
+                    h * 3600.0 + m * 60.0 + s + f / frameRate
+                }
+                else -> null
+            } ?: return null
 
         return (seconds * 1000.0).roundToLong().coerceAtLeast(0L)
     }

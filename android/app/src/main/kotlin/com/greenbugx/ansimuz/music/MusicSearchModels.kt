@@ -6,13 +6,15 @@ import com.greenbugx.ansimuz.playback.QueueEntry
 /**
  * Music discovery providers exposed by the ANSImuz Android backend.
  */
-enum class MusicProvider(val id: String) {
+enum class MusicProvider(
+    val id: String,
+) {
     YOUTUBE_MUSIC("ytmusic"),
-    SPOTIFY("spotify");
+    SPOTIFY("spotify"),
+    ;
 
     companion object {
-        fun fromId(id: String?): MusicProvider? =
-            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
+        fun fromId(id: String?): MusicProvider? = entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
     }
 }
 

@@ -6,15 +6,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class QueueDisplayTest {
-
-    private fun queue(vararg titles: String, currentIndex: Int): QueueSnapshot {
-        val entries = titles.mapIndexed { index, title ->
-            QueueEntry(
-                queueId = "q$index",
-                sourceUrl = "https://music.youtube.com/watch?v=$index",
-                title = title,
-            )
-        }
+    private fun queue(
+        vararg titles: String,
+        currentIndex: Int,
+    ): QueueSnapshot {
+        val entries =
+            titles.mapIndexed { index, title ->
+                QueueEntry(
+                    queueId = "q$index",
+                    sourceUrl = "https://music.youtube.com/watch?v=$index",
+                    title = title,
+                )
+            }
         return QueueSnapshot(entries = entries, currentIndex = currentIndex)
     }
 

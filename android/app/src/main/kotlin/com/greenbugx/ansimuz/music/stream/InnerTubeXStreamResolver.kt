@@ -39,8 +39,9 @@ import kotlin.time.Instant
  * - Memory-only: resolved URLs are cached briefly in memory, never in Room or
  *   preferences.
  */
-class InnerTubeXStreamResolver(private val http: BackendHttp) : AudioStreamResolver {
-
+class InnerTubeXStreamResolver(
+    private val http: BackendHttp,
+) : AudioStreamResolver {
     private val initLock = Mutex()
     private val flightLock = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -68,17 +69,19 @@ class InnerTubeXStreamResolver(private val http: BackendHttp) : AudioStreamResol
 
     private suspend fun buildExtractor(): InnerTubeExtractor {
         val client = innerTube ?: InnerTube(http.httpClient).also { innerTube = it }
-        val configStore = RemotePlayerConfigStore(
-            httpClient = http.httpClient,
-            repository = PlayerConfigRepository.disabled(),
-        )
+        val configStore =
+            RemotePlayerConfigStore(
+                httpClient = http.httpClient,
+                repository = PlayerConfigRepository.disabled(),
+            )
         val cipher = YouTubeCipherService(http.httpClient, configStore)
-        val configParser = YtConfigParserImpl(
-            httpClient = http.httpClient,
-            innerTube = client,
-            remotePlayerConfigStore = configStore,
-            cipherService = cipher,
-        )
+        val configParser =
+            YtConfigParserImpl(
+                httpClient = http.httpClient,
+                innerTube = client,
+                remotePlayerConfigStore = configStore,
+                cipherService = cipher,
+            )
         return InnerTubeExtractor(
             configParser = configParser,
             cipherService = cipher,
@@ -91,7 +94,10 @@ class InnerTubeXStreamResolver(private val http: BackendHttp) : AudioStreamResol
      * quality on metered connections. Concurrent requests for the same active
      * video id share one extraction.
      */
-    override suspend fun resolve(videoId: String, dataSaver: Boolean): ResolvedAudioStream =
+    override suspend fun resolve(
+        videoId: String,
+        dataSaver: Boolean,
+    ): ResolvedAudioStream =
         withContext(Dispatchers.IO) {
             val cleanId = videoId.trim()
             if (!VIDEO_ID.matches(cleanId)) {
@@ -107,25 +113,26 @@ class InnerTubeXStreamResolver(private val http: BackendHttp) : AudioStreamResol
                 }
                 cache.remove(cleanId)
             }
-            val flight = flightLock.withLock {
-                val existing = flights[cleanId]
-                if (existing != null && !existing.isCompleted) {
-                    singleFlightJoined.incrementAndGet()
-                    existing
-                } else {
-                    cacheMisses.incrementAndGet()
-                    val created = scope.async { extractAndCache(cleanId, dataSaver) }
-                    flights[cleanId] = created
-                    created.invokeOnCompletion {
-                        scope.launch {
-                            flightLock.withLock {
-                                if (flights[cleanId] === created) flights.remove(cleanId)
+            val flight =
+                flightLock.withLock {
+                    val existing = flights[cleanId]
+                    if (existing != null && !existing.isCompleted) {
+                        singleFlightJoined.incrementAndGet()
+                        existing
+                    } else {
+                        cacheMisses.incrementAndGet()
+                        val created = scope.async { extractAndCache(cleanId, dataSaver) }
+                        flights[cleanId] = created
+                        created.invokeOnCompletion {
+                            scope.launch {
+                                flightLock.withLock {
+                                    if (flights[cleanId] === created) flights.remove(cleanId)
+                                }
                             }
                         }
+                        created
                     }
-                    created
                 }
-            }
             flight.await()
         }
 
@@ -134,44 +141,47 @@ class InnerTubeXStreamResolver(private val http: BackendHttp) : AudioStreamResol
         dataSaver: Boolean,
     ): ResolvedAudioStream {
         val startedAt = System.currentTimeMillis()
-        val stream = try {
-            withTimeoutOrNull(EXTRACTION_TIMEOUT_MS) {
-                extractor().extract(
-                    videoId = cleanId,
-                    hints = ContentHints(wantVideo = false).withStreamCapabilities(
-                        allowHls = false,
-                        allowSabr = false,
-                        allowBoundedRange = true,
-                        allowProgressive = false,
-                        allowWebmVideo = false,
-                    ),
-                    audioQuality = if (dataSaver) AudioQuality.LOW else AudioQuality.HIGH,
+        val stream =
+            try {
+                withTimeoutOrNull(EXTRACTION_TIMEOUT_MS) {
+                    extractor().extract(
+                        videoId = cleanId,
+                        hints =
+                            ContentHints(wantVideo = false).withStreamCapabilities(
+                                allowHls = false,
+                                allowSabr = false,
+                                allowBoundedRange = true,
+                                allowProgressive = false,
+                                allowWebmVideo = false,
+                            ),
+                        audioQuality = if (dataSaver) AudioQuality.LOW else AudioQuality.HIGH,
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: StreamResolveException) {
+                resolveFailures.incrementAndGet()
+                throw mapStreamError(error)
+            } catch (error: Exception) {
+                resolveFailures.incrementAndGet()
+                throw MusicBackendException(
+                    MusicBackendErrorType.NETWORK_ERROR,
+                    "Stream extraction failed: ${error::class.java.simpleName}.",
+                    cause = error,
+                )
+            } ?: run {
+                resolveFailures.incrementAndGet()
+                throw MusicBackendException(
+                    MusicBackendErrorType.STREAM_UNAVAILABLE,
+                    "This track is unavailable or took too long to resolve.",
                 )
             }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: StreamResolveException) {
-            resolveFailures.incrementAndGet()
-            throw mapStreamError(error)
-        } catch (error: Exception) {
-            resolveFailures.incrementAndGet()
-            throw MusicBackendException(
-                MusicBackendErrorType.NETWORK_ERROR,
-                "Stream extraction failed: ${error::class.java.simpleName}.",
-                cause = error,
-            )
-        } ?: run {
-            resolveFailures.incrementAndGet()
-            throw MusicBackendException(
-                MusicBackendErrorType.STREAM_UNAVAILABLE,
-                "This track is unavailable or took too long to resolve.",
-            )
-        }
 
-        val resolved = stream.toResolved(
-            videoId = cleanId,
-            elapsedMs = System.currentTimeMillis() - startedAt,
-        )
+        val resolved =
+            stream.toResolved(
+                videoId = cleanId,
+                elapsedMs = System.currentTimeMillis() - startedAt,
+            )
         resolveSuccesses.incrementAndGet()
         pruneExpiredAndBoundCache(keepKey = cleanId)
         cache[cleanId] = resolved
@@ -235,13 +245,17 @@ class InnerTubeXStreamResolver(private val http: BackendHttp) : AudioStreamResol
         return expiresAt - EXPIRY_SKEW_SECONDS <= System.currentTimeMillis() / 1000L
     }
 
-    private fun ExtractedStream.toResolved(videoId: String, elapsedMs: Long): ResolvedAudioStream {
-        val effectiveRangeChunkBytes = when {
-            rangeChunkSizeBytes > 0L -> rangeChunkSizeBytes
-            requireBoundedRange -> 512L * 1024L
-            useRangeChunks -> 1024L * 1024L
-            else -> null
-        }
+    private fun ExtractedStream.toResolved(
+        videoId: String,
+        elapsedMs: Long,
+    ): ResolvedAudioStream {
+        val effectiveRangeChunkBytes =
+            when {
+                rangeChunkSizeBytes > 0L -> rangeChunkSizeBytes
+                requireBoundedRange -> 512L * 1024L
+                useRangeChunks -> 1024L * 1024L
+                else -> null
+            }
         return ResolvedAudioStream(
             url = audioUrl,
             headers = headers,
@@ -262,23 +276,25 @@ class InnerTubeXStreamResolver(private val http: BackendHttp) : AudioStreamResol
 
     private fun Instant.epochSeconds(): Long = toEpochMilliseconds() / 1000L
 
-    private fun mimeToExtension(mime: String): String = when {
-        "webm" in mime -> "webm"
-        "mp4" in mime || "m4a" in mime -> "m4a"
-        else -> mime.substringAfterLast('/', "audio")
-    }
+    private fun mimeToExtension(mime: String): String =
+        when {
+            "webm" in mime -> "webm"
+            "mp4" in mime || "m4a" in mime -> "m4a"
+            else -> mime.substringAfterLast('/', "audio")
+        }
 
     private fun mapStreamError(error: StreamResolveException): MusicBackendException {
-        val type = when (error.reason) {
-            StreamResolveException.Reason.NETWORK -> MusicBackendErrorType.NETWORK_ERROR
-            StreamResolveException.Reason.UNAVAILABLE,
-            StreamResolveException.Reason.NO_MUSIC_VIDEO,
-            StreamResolveException.Reason.AGE_RESTRICTED,
-            StreamResolveException.Reason.EXPLICIT_UNSUPPORTED,
-            StreamResolveException.Reason.NO_PLAYABLE_STREAM,
-            -> MusicBackendErrorType.STREAM_UNAVAILABLE
-            StreamResolveException.Reason.UNKNOWN -> MusicBackendErrorType.PROVIDER_ERROR
-        }
+        val type =
+            when (error.reason) {
+                StreamResolveException.Reason.NETWORK -> MusicBackendErrorType.NETWORK_ERROR
+                StreamResolveException.Reason.UNAVAILABLE,
+                StreamResolveException.Reason.NO_MUSIC_VIDEO,
+                StreamResolveException.Reason.AGE_RESTRICTED,
+                StreamResolveException.Reason.EXPLICIT_UNSUPPORTED,
+                StreamResolveException.Reason.NO_PLAYABLE_STREAM,
+                -> MusicBackendErrorType.STREAM_UNAVAILABLE
+                StreamResolveException.Reason.UNKNOWN -> MusicBackendErrorType.PROVIDER_ERROR
+            }
         return MusicBackendException(
             errorType = type,
             message = "Stream extraction failed (${error.reason.name.lowercase()}).",

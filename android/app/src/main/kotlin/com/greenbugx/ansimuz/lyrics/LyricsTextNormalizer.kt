@@ -10,21 +10,24 @@ import kotlin.math.roundToInt
  * and canonical cache-key derivation ported from the Python lyrics package.
  */
 object LyricsTextNormalizer {
-
     private val COMBINING_MARKS = Regex("\\p{M}+")
-    private val NOISE_MARKERS = Regex(
-        """\b(?:official(?:\s+music)?\s+video|official\s+audio|lyrics?\s+video|lyrics|visualizer|topic|hd|uhd|4k)\b""",
-    )
+    private val NOISE_MARKERS =
+        Regex(
+            """\b(?:official(?:\s+music)?\s+video|official\s+audio|lyrics?\s+video|lyrics|""" +
+                """visualizer|topic|hd|uhd|4k)\b""",
+        )
     private val NON_ALNUM_OR_LETTER = Regex("[^\\p{L}\\p{N}]+")
 
-    private val BRACKETED_TITLE_NOISE = Regex(
-        """\s*[\(\[]\s*(?:from\b[^)\]]*|(?:feat\.?|ft\.?|featuring|with|prod\.?|produced\s+by)\b[^)\]]*|(?:official\s*)?(?:music\s*video|lyric\s*video|lyrics?\s*video|video|audio|visualizer|mv)|lyrics?|hd|uhd|4k|hq|remastered(?:\s+\d{4})?|explicit(?:\s+version)?|original\s+motion\s+picture\s+soundtrack|soundtrack|ost|full\s*(?:song|audio|video))\s*[\)\]]""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val TRAILING_DASH_NOISE = Regex(
-        """\s*[-–—]\s*(?:from\s+["'“].*|from\s+\S+.*|(?:feat\.?|ft\.?|featuring)\s+.*|(?:official\s*)?(?:music\s*video|lyric\s*video|video|audio|visualizer)|lyrics?|hd|uhd|4k|remastered)\s*$""",
-        RegexOption.IGNORE_CASE,
-    )
+    private val BRACKETED_TITLE_NOISE =
+        Regex(
+            """\s*[\(\[]\s*(?:from\b[^)\]]*|(?:feat\.?|ft\.?|featuring|with|prod\.?|produced\s+by)\b[^)\]]*|(?:official\s*)?(?:music\s*video|lyric\s*video|lyrics?\s*video|video|audio|visualizer|mv)|lyrics?|hd|uhd|4k|hq|remastered(?:\s+\d{4})?|explicit(?:\s+version)?|original\s+motion\s+picture\s+soundtrack|soundtrack|ost|full\s*(?:song|audio|video))\s*[\)\]]""",
+            RegexOption.IGNORE_CASE,
+        )
+    private val TRAILING_DASH_NOISE =
+        Regex(
+            """\s*[-–—]\s*(?:from\s+["'“].*|from\s+\S+.*|(?:feat\.?|ft\.?|featuring)\s+.*|(?:official\s*)?(?:music\s*video|lyric\s*video|video|audio|visualizer)|lyrics?|hd|uhd|4k|remastered)\s*$""",
+            RegexOption.IGNORE_CASE,
+        )
     private val MULTI_SPACE = Regex("\\s+")
 
     /**
@@ -63,7 +66,10 @@ object LyricsTextNormalizer {
      * Computes weighted similarity combining token coverage (65%) and
      * longest-common-substring sequence ratio (35%), matching Python's `matching.py`.
      */
-    fun computeSimilarity(expected: String, actual: String): Double {
+    fun computeSimilarity(
+        expected: String,
+        actual: String,
+    ): Double {
         val normExpected = normalizeText(expected)
         val normActual = normalizeText(actual)
         if (normExpected.isEmpty() || normActual.isEmpty()) return 0.0
@@ -81,7 +87,10 @@ object LyricsTextNormalizer {
     /**
      * Ratcliff/Obershelp sequence ratio matching Python `difflib.SequenceMatcher.ratio()`.
      */
-    internal fun sequenceMatcherRatio(a: String, b: String): Double {
+    internal fun sequenceMatcherRatio(
+        a: String,
+        b: String,
+    ): Double {
         val total = a.length + b.length
         if (total == 0) return 1.0
         if (a == b) return 1.0
@@ -139,15 +148,19 @@ object LyricsTextNormalizer {
      */
     fun buildCanonicalTrackKey(track: LyricsTrack): String {
         val cleaned = cleanTitleForSearch(track.title)
-        val normTitle = normalizeText(cleaned).ifEmpty {
-            track.title.trim().lowercase(Locale.ROOT)
-        }
-        val normArtist = normalizeText(track.primaryArtist()).ifEmpty {
-            track.primaryArtist().trim().lowercase(Locale.ROOT)
-        }
-        val roundedSec = track.durationSeconds()
-            ?.let { ((it / 2.0).roundToInt() * 2).coerceAtLeast(0) }
-            ?: 0
+        val normTitle =
+            normalizeText(cleaned).ifEmpty {
+                track.title.trim().lowercase(Locale.ROOT)
+            }
+        val normArtist =
+            normalizeText(track.primaryArtist()).ifEmpty {
+                track.primaryArtist().trim().lowercase(Locale.ROOT)
+            }
+        val roundedSec =
+            track
+                .durationSeconds()
+                ?.let { ((it / 2.0).roundToInt() * 2).coerceAtLeast(0) }
+                ?: 0
         val raw = "$normTitle|$normArtist|$roundedSec"
         return sha256Hex(raw)
     }

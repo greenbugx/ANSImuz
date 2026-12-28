@@ -35,33 +35,37 @@ import java.util.concurrent.atomic.AtomicLong
  */
 @RunWith(AndroidJUnit4::class)
 class MusicBackendIntegrationTest {
-
     private val app: AnsimuzApplication
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
 
     private val backend: MusicBackendClient
         get() = app.musicBackend
 
-    private fun <T> await(future: CompletableFuture<T>, timeoutSec: Long = TIMEOUT_SEC): T =
-        future.get(timeoutSec, TimeUnit.SECONDS)
+    private fun <T> await(
+        future: CompletableFuture<T>,
+        timeoutSec: Long = TIMEOUT_SEC,
+    ): T = future.get(timeoutSec, TimeUnit.SECONDS)
 
-    private fun expectFailure(future: CompletableFuture<*>): Throwable = try {
-        future.get(TIMEOUT_SEC, TimeUnit.SECONDS)
-        fail("Expected the future to fail, but it succeeded.")
-        error("unreachable")
-    } catch (error: ExecutionException) {
-        error.cause ?: error
-    }
+    private fun expectFailure(future: CompletableFuture<*>): Throwable =
+        try {
+            future.get(TIMEOUT_SEC, TimeUnit.SECONDS)
+            fail("Expected the future to fail, but it succeeded.")
+            error("unreachable")
+        } catch (error: ExecutionException) {
+            error.cause ?: error
+        }
 
-    private fun peakRssKb(): Long = try {
-        File("/proc/self/status").readLines()
-            .firstOrNull { it.startsWith("VmHWM:") }
-            ?.replace(Regex("[^0-9]"), "")
-            ?.toLongOrNull()
-            ?: -1L
-    } catch (_: Exception) {
-        -1L
-    }
+    private fun peakRssKb(): Long =
+        try {
+            File("/proc/self/status")
+                .readLines()
+                .firstOrNull { it.startsWith("VmHWM:") }
+                ?.replace(Regex("[^0-9]"), "")
+                ?.toLongOrNull()
+                ?: -1L
+        } catch (_: Exception) {
+            -1L
+        }
 
     @Test
     fun backendInitializesNativelyWithoutBlockingTheMainThread() {
@@ -91,7 +95,10 @@ class MusicBackendIntegrationTest {
 
         assertTrue(status.initialized)
         assertEquals("kotlin-native", status.pythonVersion)
-        assertEquals("InnerTubeX ${com.greenbugx.ansimuz.music.stream.InnerTubeXStreamResolver.LIBRARY_VERSION}", status.ytdlpVersion)
+        assertEquals(
+            "InnerTubeX ${com.greenbugx.ansimuz.music.stream.InnerTubeXStreamResolver.LIBRARY_VERSION}",
+            status.ytdlpVersion,
+        )
         assertEquals("n/a (native)", status.ejsVersion)
         assertEquals("hosted", status.jsRuntime.mode)
         assertTrue("Native backend must not require a bundled JS runtime", status.jsRuntime.path == null)
@@ -112,7 +119,10 @@ class MusicBackendIntegrationTest {
         )
         assertTrue("Self-test should pass: ${report.solverOutput}", report.solverOutput.startsWith("PASS"))
         assertFalse(report.ytdlpBinaryNeeded)
-        assertEquals("InnerTubeX ${com.greenbugx.ansimuz.music.stream.InnerTubeXStreamResolver.LIBRARY_VERSION}", report.ytdlpVersion)
+        assertEquals(
+            "InnerTubeX ${com.greenbugx.ansimuz.music.stream.InnerTubeXStreamResolver.LIBRARY_VERSION}",
+            report.ytdlpVersion,
+        )
         assertEquals("n/a (native)", report.ejsVersion)
     }
 
@@ -170,7 +180,13 @@ class MusicBackendIntegrationTest {
         assertTrue("Expected required HTTP headers", first.headers.isNotEmpty())
         assertTrue("Resolver version must name InnerTubeX", first.ytdlpVersion?.contains("InnerTubeX") == true)
         assertFalse("toString() must redact the signed URL", first.toString().contains(first.url))
-        assertFalse("toString() must not print header values", first.headers.values.any { it.isNotEmpty() && first.toString().contains(it) })
+        assertFalse(
+            "toString() must not print header values",
+            first.headers.values.any {
+                it.isNotEmpty() &&
+                    first.toString().contains(it)
+            },
+        )
 
         val second = await(backend.resolveYouTubeStream(youtubeUrl), timeoutSec = 90L)
         assertTrue(second.url.startsWith("https://"))

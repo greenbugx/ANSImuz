@@ -34,18 +34,20 @@ fun CatalogHeroCover(
     placeholderIcon: ImageVector,
     modifier: Modifier = Modifier,
 ) {
-    val heroShape = RoundedCornerShape(
-        topStart = 0.dp,
-        topEnd = 0.dp,
-        bottomStart = 40.dp,
-        bottomEnd = 40.dp,
-    )
+    val heroShape =
+        RoundedCornerShape(
+            topStart = 0.dp,
+            topEnd = 0.dp,
+            bottomStart = 40.dp,
+            bottomEnd = 40.dp,
+        )
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(350.dp)
-            .clip(heroShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(350.dp)
+                .clip(heroShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         AnsimuzArtwork(
             url = artworkUrl,
@@ -57,18 +59,20 @@ fun CatalogHeroCover(
             modifier = Modifier.fillMaxSize(),
         )
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(108.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.44f),
-                            Color.Transparent,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(108.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors =
+                                listOf(
+                                    Color.Black.copy(alpha = 0.44f),
+                                    Color.Transparent,
+                                ),
                         ),
                     ),
-                ),
         )
     }
 }
@@ -97,10 +101,11 @@ fun CatalogHeroActionButton(
         shape = CircleShape,
         color = Color.Black.copy(alpha = 0.34f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-        modifier = modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
+        modifier =
+            modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(

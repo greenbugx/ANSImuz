@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -52,11 +53,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
-import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
-import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -67,13 +64,16 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.greenbugx.ansimuz.playback.PlaybackContextType
 import com.greenbugx.ansimuz.playback.PlaybackState
+import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
+import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.MorphingBottomDock
 import com.greenbugx.ansimuz.ui.screens.AlbumScreen
 import com.greenbugx.ansimuz.ui.screens.ArtistScreen
@@ -104,7 +104,9 @@ private const val NAVBAR_IDLE_HIDE_DELAY_MS = 2_600L
 private const val SWIPE_REVEAL_MIN_FACTOR = 1.4f
 private const val PLAYER_FLING_VELOCITY_THRESHOLD = 650f
 
-private class BoundsRef(var rect: Rect? = null)
+private class BoundsRef(
+    var rect: Rect? = null,
+)
 
 @Composable
 fun AnsimuzAppShell(
@@ -148,17 +150,19 @@ fun AnsimuzAppShell(
         val deltaProgress = -dragDeltaY / heightPx
         val next = (playerProgress.value + deltaProgress).coerceIn(0f, 1f)
         playerDragJob.value?.cancel()
-        playerDragJob.value = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            playerProgress.snapTo(next)
-        }
+        playerDragJob.value =
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                playerProgress.snapTo(next)
+            }
     }
 
     fun onPlayerDragEnd(velocityY: Float) {
-        val shouldOpen = when {
-            velocityY < -PLAYER_FLING_VELOCITY_THRESHOLD -> true
-            velocityY > PLAYER_FLING_VELOCITY_THRESHOLD -> false
-            else -> playerProgress.value > 0.35f
-        }
+        val shouldOpen =
+            when {
+                velocityY < -PLAYER_FLING_VELOCITY_THRESHOLD -> true
+                velocityY > PLAYER_FLING_VELOCITY_THRESHOLD -> false
+                else -> playerProgress.value > 0.35f
+            }
         animatePlayerTo(shouldOpen)
     }
 
@@ -172,13 +176,14 @@ fun AnsimuzAppShell(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> viewModel.onAppForegroundChanged(true)
-                Lifecycle.Event.ON_STOP -> viewModel.onAppForegroundChanged(false)
-                else -> Unit
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> viewModel.onAppForegroundChanged(true)
+                    Lifecycle.Event.ON_STOP -> viewModel.onAppForegroundChanged(false)
+                    else -> Unit
+                }
             }
-        }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -202,29 +207,32 @@ fun AnsimuzAppShell(
     // Reveal the navbar on ANY actual finger swipe/drag anywhere on the active screen
     // (works even on empty Search / short Settings screens with nothing scrollable),
     // while strictly ignoring plain taps.
-    val swipeRevealModifier = Modifier.pointerInput(Unit) {
-        val minSwipePx = (viewConfiguration.touchSlop * SWIPE_REVEAL_MIN_FACTOR).coerceAtLeast(24f)
-        awaitEachGesture {
-            val down = awaitFirstDown(
-                requireUnconsumed = false,
-                pass = PointerEventPass.Initial,
-            )
-            var revealedThisGesture = false
-            while (true) {
-                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
-                val distance = hypot(
-                    change.position.x - down.position.x,
-                    change.position.y - down.position.y,
-                )
-                if (!revealedThisGesture && distance >= minSwipePx && playerProgress.value < 0.1f) {
-                    revealedThisGesture = true
-                    scrollRevealSignal.longValue += 1L
+    val swipeRevealModifier =
+        Modifier.pointerInput(Unit) {
+            val minSwipePx = (viewConfiguration.touchSlop * SWIPE_REVEAL_MIN_FACTOR).coerceAtLeast(24f)
+            awaitEachGesture {
+                val down =
+                    awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                var revealedThisGesture = false
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    val distance =
+                        hypot(
+                            change.position.x - down.position.x,
+                            change.position.y - down.position.y,
+                        )
+                    if (!revealedThisGesture && distance >= minSwipePx && playerProgress.value < 0.1f) {
+                        revealedThisGesture = true
+                        scrollRevealSignal.longValue += 1L
+                    }
                 }
             }
         }
-    }
 
     BackHandler(enabled = fullPlayerTargetOpen || navigator.canNavigateBack) {
         if (fullPlayerTargetOpen) {
@@ -237,36 +245,37 @@ fun AnsimuzAppShell(
     val dockBottomReserve = PaddingValues(bottom = 12.dp)
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .onSizeChanged { size ->
-                if (size.width > 0) containerWidthPxState.floatValue = size.width.toFloat()
-                if (size.height > 0) containerHeightPxState.floatValue = size.height.toFloat()
-            },
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .onSizeChanged { size ->
+                    if (size.width > 0) containerWidthPxState.floatValue = size.width.toFloat()
+                    if (size.height > 0) containerHeightPxState.floatValue = size.height.toFloat()
+                },
     ) {
         val positionProvider: () -> Long = remember(viewModel) { { viewModel.livePositionMs } }
 
         Column(modifier = Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .then(swipeRevealModifier)
-                        .graphicsLayer {
-                            val p = playerProgress.value.coerceIn(0f, 1f)
-                            if (p >= 0.999f) {
-                                alpha = 0f
-                            } else {
-                                val scale = 1f - 0.055f * p
-                                scaleX = scale
-                                scaleY = scale
-                                alpha = 1f - 0.35f * p
-                            }
-                        }
-                        .background(MaterialTheme.colorScheme.background)
-                        .statusBarsPadding(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .then(swipeRevealModifier)
+                            .graphicsLayer {
+                                val p = playerProgress.value.coerceIn(0f, 1f)
+                                if (p >= 0.999f) {
+                                    alpha = 0f
+                                } else {
+                                    val scale = 1f - 0.055f * p
+                                    scaleX = scale
+                                    scaleY = scale
+                                    alpha = 1f - 0.35f * p
+                                }
+                            }.background(MaterialTheme.colorScheme.background)
+                            .statusBarsPadding(),
                 ) {
                     AnimatedContent(
                         targetState = destination,
@@ -275,39 +284,52 @@ fun AnsimuzAppShell(
                             if (reducedMotion) {
                                 EnterTransition.None togetherWith ExitTransition.None
                             } else {
-                                val isDetailTarget = targetState !is AnsimuzDestination.Home &&
-                                    targetState !is AnsimuzDestination.Search &&
-                                    targetState !is AnsimuzDestination.Library
-                                val isDetailSource = initialState !is AnsimuzDestination.Home &&
-                                    initialState !is AnsimuzDestination.Search &&
-                                    initialState !is AnsimuzDestination.Library
+                                val isDetailTarget =
+                                    targetState !is AnsimuzDestination.Home &&
+                                        targetState !is AnsimuzDestination.Search &&
+                                        targetState !is AnsimuzDestination.Library
+                                val isDetailSource =
+                                    initialState !is AnsimuzDestination.Home &&
+                                        initialState !is AnsimuzDestination.Search &&
+                                        initialState !is AnsimuzDestination.Library
                                 when {
                                     navigator.lastTransitionWasPop -> {
-                                        (fadeIn(AnsimuzMotion.standardTween(220)) +
-                                            slideInHorizontally(AnsimuzMotion.standardTween(220)) { -it / 16 }) togetherWith
-                                            (fadeOut(AnsimuzMotion.exitTween(160)) +
-                                                slideOutHorizontally(AnsimuzMotion.exitTween(160)) { it / 12 })
+                                        (
+                                            fadeIn(AnsimuzMotion.standardTween(220)) +
+                                                slideInHorizontally(AnsimuzMotion.standardTween(220)) { -it / 16 }
+                                        ) togetherWith
+                                            (
+                                                fadeOut(AnsimuzMotion.exitTween(160)) +
+                                                    slideOutHorizontally(AnsimuzMotion.exitTween(160)) { it / 12 }
+                                            )
                                     }
                                     isDetailTarget || isDetailSource -> {
-                                        (fadeIn(AnsimuzMotion.standardTween(240)) +
-                                            slideInHorizontally(AnsimuzMotion.standardTween(240)) { it / 12 }) togetherWith
-                                            (fadeOut(AnsimuzMotion.exitTween(160)) +
-                                                slideOutHorizontally(AnsimuzMotion.exitTween(160)) { -it / 18 })
+                                        (
+                                            fadeIn(AnsimuzMotion.standardTween(240)) +
+                                                slideInHorizontally(AnsimuzMotion.standardTween(240)) { it / 12 }
+                                        ) togetherWith
+                                            (
+                                                fadeOut(AnsimuzMotion.exitTween(160)) +
+                                                    slideOutHorizontally(AnsimuzMotion.exitTween(160)) { -it / 18 }
+                                            )
                                     }
                                     else -> {
-                                        (fadeIn(AnsimuzMotion.standardTween(200)) +
-                                            scaleIn(
-                                                initialScale = 0.985f,
-                                                animationSpec = AnsimuzMotion.standardTween(200),
-                                            )) togetherWith fadeOut(AnsimuzMotion.exitTween(140))
+                                        (
+                                            fadeIn(AnsimuzMotion.standardTween(200)) +
+                                                scaleIn(
+                                                    initialScale = 0.985f,
+                                                    animationSpec = AnsimuzMotion.standardTween(200),
+                                                )
+                                        ) togetherWith fadeOut(AnsimuzMotion.exitTween(140))
                                     }
                                 }
                             }
                         },
                         label = "destination_transition",
                     ) { activeDestination ->
-                            when (activeDestination) {
-                                AnsimuzDestination.Home -> HomeScreen(
+                        when (activeDestination) {
+                            AnsimuzDestination.Home ->
+                                HomeScreen(
                                     state = viewModel.homeState,
                                     onPlayTrack = { result ->
                                         viewModel.playSearchResult(result, viewModel.homeState.tracks)
@@ -318,7 +340,9 @@ fun AnsimuzAppShell(
                                     onToggleTrackLike = viewModel::toggleSearchResultLike,
                                     onSelectMood = viewModel::selectHomeMood,
                                     onOpenAlbum = { albumId -> navigator.navigate(AnsimuzDestination.Album(albumId)) },
-                                    onOpenPlaylist = { playlistId -> navigator.navigate(AnsimuzDestination.Playlist(playlistId)) },
+                                    onOpenPlaylist = { playlistId ->
+                                        navigator.navigate(AnsimuzDestination.Playlist(playlistId))
+                                    },
                                     onRefresh = { viewModel.loadHomeDiscovery(force = true) },
                                     bottomPadding = dockBottomReserve,
                                     onOpenSettings = { navigator.navigate(AnsimuzDestination.Settings) },
@@ -337,7 +361,8 @@ fun AnsimuzAppShell(
                                     onLoadSongAbout = viewModel::loadSongAbout,
                                 )
 
-                                AnsimuzDestination.Library -> LibraryScreen(
+                            AnsimuzDestination.Library ->
+                                LibraryScreen(
                                     state = viewModel.libraryState,
                                     onOpenDownloads = { navigator.navigate(AnsimuzDestination.Downloads) },
                                     onOpenLocalMusic = { navigator.navigate(AnsimuzDestination.LocalMusic) },
@@ -345,7 +370,9 @@ fun AnsimuzAppShell(
                                     onOpenCustomPlaylist = { playlistId ->
                                         navigator.navigate(AnsimuzDestination.CustomPlaylist(playlistId))
                                     },
-                                    onOpenPlaylist = { playlistId -> navigator.navigate(AnsimuzDestination.Playlist(playlistId)) },
+                                    onOpenPlaylist = { playlistId ->
+                                        navigator.navigate(AnsimuzDestination.Playlist(playlistId))
+                                    },
                                     onOpenAlbum = { albumId -> navigator.navigate(AnsimuzDestination.Album(albumId)) },
                                     onCreatePlaylist = { name, coverUri, gradientIndex ->
                                         viewModel.createCustomPlaylist(
@@ -358,7 +385,8 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                AnsimuzDestination.LikedSongs -> LikedSongsScreen(
+                            AnsimuzDestination.LikedSongs ->
+                                LikedSongsScreen(
                                     tracks = viewModel.libraryState.likedSongs,
                                     customPlaylists = viewModel.libraryState.customPlaylists,
                                     onBack = { navigator.popBackStack() },
@@ -378,10 +406,16 @@ fun AnsimuzAppShell(
                                     },
                                     onToggleTrackLike = viewModel::toggleLibraryTrackLike,
                                     onQueueTrack = { track ->
-                                        viewModel.queueLibraryTrack(track, contextType = PlaybackContextType.LIKED_SONGS)
+                                        viewModel.queueLibraryTrack(
+                                            track,
+                                            contextType = PlaybackContextType.LIKED_SONGS,
+                                        )
                                     },
                                     onPlayNextTrack = { track ->
-                                        viewModel.playLibraryTrackNext(track, contextType = PlaybackContextType.LIKED_SONGS)
+                                        viewModel.playLibraryTrackNext(
+                                            track,
+                                            contextType = PlaybackContextType.LIKED_SONGS,
+                                        )
                                     },
                                     onAddTrackToCustomPlaylist = viewModel::addTrackToCustomPlaylist,
                                     onCreateCustomPlaylistWithTrack = { name, coverUri, gradientIndex, track ->
@@ -396,77 +430,83 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                is AnsimuzDestination.CustomPlaylist -> {
-                                    val playlist = viewModel.libraryState.customPlaylists.firstOrNull {
+                            is AnsimuzDestination.CustomPlaylist -> {
+                                val playlist =
+                                    viewModel.libraryState.customPlaylists.firstOrNull {
                                         it.playlistId == activeDestination.playlistId
                                     }
-                                    CustomPlaylistScreen(
-                                        playlist = playlist,
-                                        allCustomPlaylists = viewModel.libraryState.customPlaylists,
-                                        isTrackLiked = { track -> viewModel.isSearchResultLiked(track.toCatalogTrack().let {
-                                            com.greenbugx.ansimuz.music.MusicSearchResult(
-                                                providerId = it.providerId,
-                                                provider = it.provider,
-                                                title = it.title,
-                                                artists = it.artists.map { a -> a.name },
-                                                album = it.album,
-                                                durationMs = it.durationMs,
-                                                artworkUrl = it.artworkUrl,
-                                                sourceUrl = it.sourceUrl,
-                                                playability = it.playability,
-                                            )
-                                        }) },
-                                        onBack = { navigator.popBackStack() },
-                                        onDeletePlaylist = viewModel::deleteCustomPlaylist,
-                                        onPlayAll = { startIndex, shuffle ->
-                                            viewModel.playLibraryTracks(
-                                                playlist?.tracks.orEmpty(),
-                                                startIndex = startIndex,
-                                                shuffle = shuffle,
-                                                contextType = PlaybackContextType.USER_PLAYLIST,
-                                                sourceId = activeDestination.playlistId,
-                                            )
-                                        },
-                                        onAddAllToQueue = {
-                                            viewModel.addLibraryTracksToQueue(
-                                                playlist?.tracks.orEmpty(),
-                                                contextType = PlaybackContextType.USER_PLAYLIST,
-                                                sourceId = activeDestination.playlistId,
-                                            )
-                                        },
-                                        onToggleTrackLike = viewModel::toggleLibraryTrackLike,
-                                        onQueueTrack = { track ->
-                                            viewModel.queueLibraryTrack(
-                                                track,
-                                                contextType = PlaybackContextType.USER_PLAYLIST,
-                                                sourceId = activeDestination.playlistId,
-                                            )
-                                        },
-                                        onPlayNextTrack = { track ->
-                                            viewModel.playLibraryTrackNext(
-                                                track,
-                                                contextType = PlaybackContextType.USER_PLAYLIST,
-                                                sourceId = activeDestination.playlistId,
-                                            )
-                                        },
-                                        onRemoveTrack = { track ->
-                                            viewModel.removeTrackFromCustomPlaylist(activeDestination.playlistId, track)
-                                        },
-                                        onAddTrackToCustomPlaylist = viewModel::addTrackToCustomPlaylist,
-                                        onCreateCustomPlaylistWithTrack = { name, coverUri, gradientIndex, track ->
-                                            viewModel.createCustomPlaylist(
-                                                name = name,
-                                                pickedCoverUri = coverUri,
-                                                gradientIndex = gradientIndex,
-                                                initialTrack = track,
-                                            )
-                                        },
-                                        onLoadSongAbout = viewModel::loadSongAbout,
-                                        bottomPadding = dockBottomReserve,
-                                    )
-                                }
+                                CustomPlaylistScreen(
+                                    playlist = playlist,
+                                    allCustomPlaylists = viewModel.libraryState.customPlaylists,
+                                    isTrackLiked = { track ->
+                                        viewModel.isSearchResultLiked(
+                                            track.toCatalogTrack().let {
+                                                com.greenbugx.ansimuz.music.MusicSearchResult(
+                                                    providerId = it.providerId,
+                                                    provider = it.provider,
+                                                    title = it.title,
+                                                    artists = it.artists.map { a -> a.name },
+                                                    album = it.album,
+                                                    durationMs = it.durationMs,
+                                                    artworkUrl = it.artworkUrl,
+                                                    sourceUrl = it.sourceUrl,
+                                                    playability = it.playability,
+                                                )
+                                            },
+                                        )
+                                    },
+                                    onBack = { navigator.popBackStack() },
+                                    onDeletePlaylist = viewModel::deleteCustomPlaylist,
+                                    onPlayAll = { startIndex, shuffle ->
+                                        viewModel.playLibraryTracks(
+                                            playlist?.tracks.orEmpty(),
+                                            startIndex = startIndex,
+                                            shuffle = shuffle,
+                                            contextType = PlaybackContextType.USER_PLAYLIST,
+                                            sourceId = activeDestination.playlistId,
+                                        )
+                                    },
+                                    onAddAllToQueue = {
+                                        viewModel.addLibraryTracksToQueue(
+                                            playlist?.tracks.orEmpty(),
+                                            contextType = PlaybackContextType.USER_PLAYLIST,
+                                            sourceId = activeDestination.playlistId,
+                                        )
+                                    },
+                                    onToggleTrackLike = viewModel::toggleLibraryTrackLike,
+                                    onQueueTrack = { track ->
+                                        viewModel.queueLibraryTrack(
+                                            track,
+                                            contextType = PlaybackContextType.USER_PLAYLIST,
+                                            sourceId = activeDestination.playlistId,
+                                        )
+                                    },
+                                    onPlayNextTrack = { track ->
+                                        viewModel.playLibraryTrackNext(
+                                            track,
+                                            contextType = PlaybackContextType.USER_PLAYLIST,
+                                            sourceId = activeDestination.playlistId,
+                                        )
+                                    },
+                                    onRemoveTrack = { track ->
+                                        viewModel.removeTrackFromCustomPlaylist(activeDestination.playlistId, track)
+                                    },
+                                    onAddTrackToCustomPlaylist = viewModel::addTrackToCustomPlaylist,
+                                    onCreateCustomPlaylistWithTrack = { name, coverUri, gradientIndex, track ->
+                                        viewModel.createCustomPlaylist(
+                                            name = name,
+                                            pickedCoverUri = coverUri,
+                                            gradientIndex = gradientIndex,
+                                            initialTrack = track,
+                                        )
+                                    },
+                                    onLoadSongAbout = viewModel::loadSongAbout,
+                                    bottomPadding = dockBottomReserve,
+                                )
+                            }
 
-                                AnsimuzDestination.Downloads -> LibraryPlaceholderSubScreen(
+                            AnsimuzDestination.Downloads ->
+                                LibraryPlaceholderSubScreen(
                                     title = "Downloads",
                                     emptyTitle = "No downloads yet",
                                     emptySubtitle = "Downloaded songs and albums will appear here.",
@@ -474,7 +514,8 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                AnsimuzDestination.LocalMusic -> LibraryPlaceholderSubScreen(
+                            AnsimuzDestination.LocalMusic ->
+                                LibraryPlaceholderSubScreen(
                                     title = "Local Music",
                                     emptyTitle = "No local audio files",
                                     emptySubtitle = "Local music from your device storage will appear here.",
@@ -482,7 +523,8 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                AnsimuzDestination.Search -> SearchScreen(
+                            AnsimuzDestination.Search ->
+                                SearchScreen(
                                     state = viewModel.searchState,
                                     onQueryChange = viewModel::onSearchQueryChanged,
                                     onSubmit = viewModel::submitSearch,
@@ -514,22 +556,33 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                AnsimuzDestination.Settings -> SettingsScreen(
+                            AnsimuzDestination.Settings ->
+                                SettingsScreen(
                                     onBack = { navigator.popBackStack() },
                                     onOpenAppearance = { navigator.navigate(AnsimuzDestination.SettingsAppearance) },
-                                    onOpenPlaybackService = { navigator.navigate(AnsimuzDestination.SettingsPlaybackService) },
-                                    onOpenResolverBackend = { navigator.navigate(AnsimuzDestination.SettingsResolverBackend) },
+                                    onOpenPlaybackService = {
+                                        navigator.navigate(
+                                            AnsimuzDestination.SettingsPlaybackService,
+                                        )
+                                    },
+                                    onOpenResolverBackend = {
+                                        navigator.navigate(
+                                            AnsimuzDestination.SettingsResolverBackend,
+                                        )
+                                    },
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                AnsimuzDestination.SettingsAppearance -> SettingsAppearanceScreen(
+                            AnsimuzDestination.SettingsAppearance ->
+                                SettingsAppearanceScreen(
                                     state = viewModel.settingsState,
                                     onBack = { navigator.popBackStack() },
                                     onSelectTheme = viewModel::setThemePreference,
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                AnsimuzDestination.SettingsPlaybackService -> SettingsPlaybackServiceScreen(
+                            AnsimuzDestination.SettingsPlaybackService ->
+                                SettingsPlaybackServiceScreen(
                                     connectionState = viewModel.connectionState,
                                     playback = viewModel.playbackSnapshot,
                                     onBack = { navigator.popBackStack() },
@@ -537,14 +590,16 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                AnsimuzDestination.SettingsResolverBackend -> SettingsResolverBackendScreen(
+                            AnsimuzDestination.SettingsResolverBackend ->
+                                SettingsResolverBackendScreen(
                                     state = viewModel.settingsState,
                                     onBack = { navigator.popBackStack() },
                                     onRefreshStatus = viewModel::refreshResolverStatus,
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                AnsimuzDestination.Queue -> QueueScreen(
+                            AnsimuzDestination.Queue ->
+                                QueueScreen(
                                     queue = viewModel.queueSnapshot,
                                     playback = viewModel.playbackSnapshot,
                                     onBack = { navigator.popBackStack() },
@@ -557,12 +612,18 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                is AnsimuzDestination.Artist -> ArtistScreen(
+                            is AnsimuzDestination.Artist ->
+                                ArtistScreen(
                                     state = viewModel.artistState,
                                     onBack = { navigator.popBackStack() },
                                     onRetry = { viewModel.loadArtist(activeDestination.artistId, force = true) },
                                     onPlayTrack = { track ->
-                                        viewModel.playCatalogTrack(track, viewModel.artistState.artist?.topTracks.orEmpty())
+                                        viewModel.playCatalogTrack(
+                                            track,
+                                            viewModel.artistState.artist
+                                                ?.topTracks
+                                                .orEmpty(),
+                                        )
                                     },
                                     onQueueTrack = viewModel::addCatalogTrackToQueue,
                                     onPlayNextTrack = viewModel::playCatalogTrackNext,
@@ -586,11 +647,14 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                is AnsimuzDestination.Album -> AlbumScreen(
+                            is AnsimuzDestination.Album ->
+                                AlbumScreen(
                                     state = viewModel.albumState,
                                     onBack = { navigator.popBackStack() },
                                     onRetry = { viewModel.loadAlbum(activeDestination.albumId, force = true) },
-                                    onOpenArtist = { artistId -> navigator.navigate(AnsimuzDestination.Artist(artistId)) },
+                                    onOpenArtist = { artistId ->
+                                        navigator.navigate(AnsimuzDestination.Artist(artistId))
+                                    },
                                     onPlayAlbum = viewModel::playAlbum,
                                     onAddAlbumToQueue = viewModel::addAlbumToQueue,
                                     onQueueTrack = { track ->
@@ -627,7 +691,8 @@ fun AnsimuzAppShell(
                                     bottomPadding = dockBottomReserve,
                                 )
 
-                                is AnsimuzDestination.Playlist -> PlaylistScreen(
+                            is AnsimuzDestination.Playlist ->
+                                PlaylistScreen(
                                     state = viewModel.playlistState,
                                     onBack = { navigator.popBackStack() },
                                     onRetry = { viewModel.loadPlaylist(activeDestination.playlistId, force = true) },
@@ -667,13 +732,14 @@ fun AnsimuzAppShell(
                                     onLoadSongAbout = viewModel::loadSongAbout,
                                     bottomPadding = dockBottomReserve,
                                 )
-                            }
                         }
+                    }
                     SnackbarHost(
                         hostState = snackbarHostState,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 12.dp),
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp),
                     )
                 }
             }
@@ -801,23 +867,26 @@ private fun BottomDockHost(
         }
     }
 
-    val artworkAlphaProvider: () -> Float = remember(reducedMotion, miniBoundsRef) {
-        {
-            val p = playerProgress.value
-            val morphing = !reducedMotion &&
-                miniBoundsRef.rect != null &&
-                p > 0.002f &&
-                p < 0.998f
-            if (morphing) 0f else 1f
+    val artworkAlphaProvider: () -> Float =
+        remember(reducedMotion, miniBoundsRef) {
+            {
+                val p = playerProgress.value
+                val morphing =
+                    !reducedMotion &&
+                        miniBoundsRef.rect != null &&
+                        p > 0.002f &&
+                        p < 0.998f
+                if (morphing) 0f else 1f
+            }
         }
-    }
 
     MorphingBottomDock(
-        modifier = Modifier.graphicsLayer {
-            val p = playerProgress.value.coerceIn(0f, 1f)
-            alpha = (1f - p * 2.2f).coerceIn(0f, 1f)
-            translationY = p * 28f
-        },
+        modifier =
+            Modifier.graphicsLayer {
+                val p = playerProgress.value.coerceIn(0f, 1f)
+                alpha = (1f - p * 2.2f).coerceIn(0f, 1f)
+                translationY = p * 28f
+            },
         currentDestination = destination,
         hasActiveTrack = hasActiveTrack,
         navbarVisible = navbarRevealedByScroll,
@@ -875,67 +944,71 @@ private fun FullPlayerOverlay(
     if (!isPlayerRendered && !retainWarmPlayer) return
 
     val density = LocalDensity.current
-    val navBottomPx = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().let {
-        with(density) { it.toPx() }
-    }
+    val navBottomPx =
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().let {
+            with(density) { it.toPx() }
+        }
     val controlsHeightDp = if (playback.state == PlaybackState.ERROR && playback.lastError != null) 258.dp else 212.dp
     val nonHeroPx = with(density) { (controlsHeightDp + 68.dp + 20.dp).toPx() } + navBottomPx
     val minHeroPx = with(density) { 180.dp.toPx() }
 
-    val hideHeroProvider: () -> Boolean = remember(reducedMotion, miniBoundsRef) {
-        {
-            val p = playerProgress.value
-            !reducedMotion &&
-                isPlayerRendered &&
-                miniBoundsRef.rect != null &&
-                p > 0.002f &&
-                p < 0.998f
+    val hideHeroProvider: () -> Boolean =
+        remember(reducedMotion, miniBoundsRef) {
+            {
+                val p = playerProgress.value
+                !reducedMotion &&
+                    isPlayerRendered &&
+                    miniBoundsRef.rect != null &&
+                    p > 0.002f &&
+                    p < 0.998f
+            }
         }
-    }
     val morphStartShape = remember { RoundedCornerShape(12.dp) }
-    val morphEndShape = remember {
-        RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 40.dp, bottomEnd = 40.dp)
-    }
+    val morphEndShape =
+        remember {
+            RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 40.dp, bottomEnd = 40.dp)
+        }
 
     // Backdrop scrim + player container stay placed only while open/morphing (`isPlayerRendered`).
     // When dismissed back to mini-player with an active track, `FullPlayerScreen` stays warm in
     // the slot table inside an unplaced `Layout` with cleared semantics so reopens skip re-inflation.
     if (isPlayerRendered) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val rawP = playerProgress.value.coerceIn(0f, 1f)
-                    alpha = (rawP * 0.72f).coerceIn(0f, 0.72f)
-                }
-                .background(Color.Black),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val rawP = playerProgress.value.coerceIn(0f, 1f)
+                        alpha = (rawP * 0.72f).coerceIn(0f, 0.72f)
+                    }.background(Color.Black),
         )
     }
 
     Layout(
-        modifier = if (isPlayerRendered) {
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val rawP = playerProgress.value.coerceIn(0f, 1f)
-                    val easedP = rawP * rawP * (3f - 2f * rawP)
-                    val hasBounds = !reducedMotion && miniBoundsRef.rect != null
-                    val heightPx = containerHeightPxProvider()
-                    if (hasBounds) {
-                        translationY = (1f - easedP) * (heightPx * 0.14f)
-                        alpha = ((rawP - 0.08f) / 0.75f).coerceIn(0f, 1f)
-                    } else {
-                        translationY = (1f - easedP) * (heightPx * 0.88f)
-                        val scale = 0.94f + 0.06f * easedP
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                        alpha = (rawP * 2.4f).coerceIn(0f, 1f)
+        modifier =
+            if (isPlayerRendered) {
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val rawP = playerProgress.value.coerceIn(0f, 1f)
+                        val easedP = rawP * rawP * (3f - 2f * rawP)
+                        val hasBounds = !reducedMotion && miniBoundsRef.rect != null
+                        val heightPx = containerHeightPxProvider()
+                        if (hasBounds) {
+                            translationY = (1f - easedP) * (heightPx * 0.14f)
+                            alpha = ((rawP - 0.08f) / 0.75f).coerceIn(0f, 1f)
+                        } else {
+                            translationY = (1f - easedP) * (heightPx * 0.88f)
+                            val scale = 0.94f + 0.06f * easedP
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                            alpha = (rawP * 2.4f).coerceIn(0f, 1f)
+                        }
                     }
-                }
-        } else {
-            Modifier.clearAndSetSemantics {}
-        },
+            } else {
+                Modifier.clearAndSetSemantics {}
+            },
         content = {
             FullPlayerScreen(
                 playback = playback,
@@ -981,52 +1054,54 @@ private fun FullPlayerOverlay(
     // so zero backwards writes or shell recompositions occur on frame 1 or settled frames.
     if (isPlayerRendered) {
         Box(
-            modifier = Modifier
-                .layout { measurable, constraints ->
-                    val rawP = playerProgress.value.coerceIn(0f, 1f)
-                    val startRect = miniBoundsRef.rect
-                    if (reducedMotion || startRect == null || rawP <= 0.002f || rawP >= 0.998f) {
-                        return@layout layout(0, 0) {}
-                    }
-                    val endRect = heroBoundsRef.rect ?: Rect(
-                        left = 0f,
-                        top = 0f,
-                        right = containerWidthPxProvider().coerceAtLeast(1f),
-                        bottom = (containerHeightPxProvider() - nonHeroPx).coerceAtLeast(minHeroPx),
-                    )
-                    val startW = startRect.width.coerceAtLeast(1f)
-                    val startH = startRect.height.coerceAtLeast(1f)
-                    val endW = endRect.width.coerceAtLeast(1f)
-                    val endH = endRect.height.coerceAtLeast(1f)
-                    val easedP = rawP * rawP * (3f - 2f * rawP)
-                    val curW = (startW + (endW - startW) * easedP).roundToInt().coerceAtLeast(1)
-                    val curH = (startH + (endH - startH) * easedP).roundToInt().coerceAtLeast(1)
-                    val curX = (startRect.left + (endRect.left - startRect.left) * easedP).roundToInt()
-                    val curY = (startRect.top + (endRect.top - startRect.top) * easedP).roundToInt()
-                    val placeable = measurable.measure(Constraints.fixed(curW, curH))
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.place(curX, curY)
-                    }
-                }
-                .graphicsLayer {
-                    val rawP = playerProgress.value.coerceIn(0f, 1f)
-                    shape = when {
-                        rawP <= 0.002f -> morphStartShape
-                        rawP >= 0.998f -> morphEndShape
-                        else -> {
-                            val easedP = rawP * rawP * (3f - 2f * rawP)
-                            val topCorner = lerp(12.dp, 0.dp, easedP)
-                            val bottomCorner = lerp(12.dp, 40.dp, easedP)
-                            RoundedCornerShape(
-                                topStart = topCorner,
-                                topEnd = topCorner,
-                                bottomStart = bottomCorner,
-                                bottomEnd = bottomCorner,
-                            )
+            modifier =
+                Modifier
+                    .layout { measurable, constraints ->
+                        val rawP = playerProgress.value.coerceIn(0f, 1f)
+                        val startRect = miniBoundsRef.rect
+                        if (reducedMotion || startRect == null || rawP <= 0.002f || rawP >= 0.998f) {
+                            return@layout layout(0, 0) {}
                         }
-                    }
-                    clip = true
-                },
+                        val endRect =
+                            heroBoundsRef.rect ?: Rect(
+                                left = 0f,
+                                top = 0f,
+                                right = containerWidthPxProvider().coerceAtLeast(1f),
+                                bottom = (containerHeightPxProvider() - nonHeroPx).coerceAtLeast(minHeroPx),
+                            )
+                        val startW = startRect.width.coerceAtLeast(1f)
+                        val startH = startRect.height.coerceAtLeast(1f)
+                        val endW = endRect.width.coerceAtLeast(1f)
+                        val endH = endRect.height.coerceAtLeast(1f)
+                        val easedP = rawP * rawP * (3f - 2f * rawP)
+                        val curW = (startW + (endW - startW) * easedP).roundToInt().coerceAtLeast(1)
+                        val curH = (startH + (endH - startH) * easedP).roundToInt().coerceAtLeast(1)
+                        val curX = (startRect.left + (endRect.left - startRect.left) * easedP).roundToInt()
+                        val curY = (startRect.top + (endRect.top - startRect.top) * easedP).roundToInt()
+                        val placeable = measurable.measure(Constraints.fixed(curW, curH))
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeable.place(curX, curY)
+                        }
+                    }.graphicsLayer {
+                        val rawP = playerProgress.value.coerceIn(0f, 1f)
+                        shape =
+                            when {
+                                rawP <= 0.002f -> morphStartShape
+                                rawP >= 0.998f -> morphEndShape
+                                else -> {
+                                    val easedP = rawP * rawP * (3f - 2f * rawP)
+                                    val topCorner = lerp(12.dp, 0.dp, easedP)
+                                    val bottomCorner = lerp(12.dp, 40.dp, easedP)
+                                    RoundedCornerShape(
+                                        topStart = topCorner,
+                                        topEnd = topCorner,
+                                        bottomStart = bottomCorner,
+                                        bottomEnd = bottomCorner,
+                                    )
+                                }
+                            }
+                        clip = true
+                    },
         ) {
             AnsimuzArtwork(
                 url = queue.currentEntry?.artworkUri?.takeIf { it.startsWith("https://", ignoreCase = true) },

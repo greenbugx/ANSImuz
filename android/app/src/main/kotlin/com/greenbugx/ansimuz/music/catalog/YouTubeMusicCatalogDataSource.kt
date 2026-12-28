@@ -26,11 +26,22 @@ data class MatchedAlbum(
  * returns the existing JSON envelope formats or normalized match models.
  */
 interface YouTubeMusicCatalogDataSource {
-    suspend fun searchJson(query: String, limit: Int): String
-    suspend fun radioItemsJson(videoId: String, limit: Int): String
+    suspend fun searchJson(
+        query: String,
+        limit: Int,
+    ): String
+
+    suspend fun radioItemsJson(
+        videoId: String,
+        limit: Int,
+    ): String
+
     suspend fun homeJson(limit: Int): String
+
     suspend fun albumJson(albumId: String): String
+
     suspend fun artistJson(artistId: String): String
+
     suspend fun artistAlbumsJson(
         artistId: String,
         limit: Int,
@@ -38,11 +49,20 @@ interface YouTubeMusicCatalogDataSource {
         params: String?,
         section: String,
     ): String
-    suspend fun playlistJson(playlistId: String, limit: Int, offset: Int): String
+
+    suspend fun playlistJson(
+        playlistId: String,
+        limit: Int,
+        offset: Int,
+    ): String
 
     suspend fun matchTrack(track: MonochromeTrack): MatchedTrack?
+
     suspend fun matchAlbum(album: MonochromeAlbum): MatchedAlbum?
 
     /** Searches YouTube Music albums directly for a category/mood query. */
-    suspend fun searchAlbums(query: String, limit: Int): List<MatchedAlbum> = emptyList()
+    suspend fun searchAlbums(
+        query: String,
+        limit: Int,
+    ): List<MatchedAlbum> = emptyList()
 }

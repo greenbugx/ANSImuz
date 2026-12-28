@@ -23,24 +23,28 @@ class ArtworkFetcher(
     private val options: Options,
     private val backend: ArtworkBackend,
 ) : Fetcher {
-
     override suspend fun fetch(): FetchResult {
         val asset = backend.fetch(url)
         return SourceResult(
             source = ImageSource(Buffer().write(asset.bytes), options.context),
             mimeType = "image/jpeg",
-            dataSource = when (asset.source) {
-                ArtworkSource.MEMORY -> DataSource.MEMORY
-                ArtworkSource.DISK -> DataSource.DISK
-                ArtworkSource.NETWORK -> DataSource.NETWORK
-            },
+            dataSource =
+                when (asset.source) {
+                    ArtworkSource.MEMORY -> DataSource.MEMORY
+                    ArtworkSource.DISK -> DataSource.DISK
+                    ArtworkSource.NETWORK -> DataSource.NETWORK
+                },
         )
     }
 
     class Factory(
         private val backend: ArtworkBackend,
     ) : Fetcher.Factory<Uri> {
-        override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
+        override fun create(
+            data: Uri,
+            options: Options,
+            imageLoader: ImageLoader,
+        ): Fetcher? {
             // Coil maps String request data through StringMapper to a Uri
             // before selecting a fetcher factory, so this factory is
             // registered for Uri and intercepts HTTPS artwork URLs ahead of

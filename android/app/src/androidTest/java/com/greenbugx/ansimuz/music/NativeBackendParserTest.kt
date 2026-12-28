@@ -5,7 +5,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.greenbugx.ansimuz.history.FeedSnapshotEntity
 import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
-import com.greenbugx.ansimuz.history.PlayEntity
 import com.greenbugx.ansimuz.history.TrackEntity
 import com.greenbugx.ansimuz.history.TrackMappingEntity
 import com.greenbugx.ansimuz.music.monochrome.MonochromeDiscovery
@@ -25,16 +24,17 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class NativeBackendParserTest {
-
     private lateinit var db: ListeningHistoryDatabase
     private lateinit var dao: com.greenbugx.ansimuz.history.ListeningHistoryDao
 
     @Before
     fun setUp() {
-        db = Room.inMemoryDatabaseBuilder(
-            InstrumentationRegistry.getInstrumentation().targetContext,
-            ListeningHistoryDatabase::class.java,
-        ).build()
+        db =
+            Room
+                .inMemoryDatabaseBuilder(
+                    InstrumentationRegistry.getInstrumentation().targetContext,
+                    ListeningHistoryDatabase::class.java,
+                ).build()
         dao = db.listeningHistoryDao()
     }
 
@@ -45,14 +45,15 @@ class NativeBackendParserTest {
 
     @Test
     fun radioParserReadsRealisticPayload() {
-        val raw = """
+        val raw =
+            """
             {"tracks":[
               {"id":"x:xvDIiNyWMxrKbE5hNGo6Vr0ggPSm_1CO-pJPkKXC1h8","trackId":"x:xvDIiNyWMxrKbE5hNGo6Vr0ggPSm_1CO-pJPkKXC1h8",
                "title":"Caroline","artistNames":["Aminé"],"albumTitle":"MY BABY","duration":209640,
                "isrc":"USCGH1697037","artwork":"https://cdn.example/a.jpg","playable":true,"explicit":true},
               {"id":"x:second","title":"Second","artists":[{"name":"Other"}],"duration":1000}
             ]}
-        """.trimIndent()
+            """.trimIndent()
         val tracks = MonochromeDiscovery.parseRadio(raw)
         assertEquals(2, tracks.size)
         assertEquals("Caroline", tracks[0].title)
@@ -66,14 +67,15 @@ class NativeBackendParserTest {
 
     @Test
     fun radioParserRejectsInvalidAndUnplayableItems() {
-        val raw = """
+        val raw =
+            """
             {"tracks":[
               {"id":"youtubeVideoId12","title":"Not a seed"},
               {"id":"x:ok","title":"Playable"},
               {"id":"x:bad","title":"Unplayable","playable":false},
               {"id":"x:no-title","title":""}
             ]}
-        """.trimIndent()
+            """.trimIndent()
         val tracks = MonochromeDiscovery.parseRadio(raw)
         assertEquals(1, tracks.size)
         assertEquals("x:ok", tracks[0].monochromeId)
@@ -81,22 +83,24 @@ class NativeBackendParserTest {
 
     @Test
     fun radioAndAlbumParsersDeduplicateByMonochromeId() {
-        val radio = """
+        val radio =
+            """
             {"tracks":[
               {"id":"x:dup","title":"First"},
               {"id":"x:dup","title":"Duplicate"},
               {"id":"x:unique","title":"Unique"}
             ]}
-        """.trimIndent()
+            """.trimIndent()
         val tracks = MonochromeDiscovery.parseRadio(radio)
         assertEquals(listOf("x:dup", "x:unique"), tracks.map { it.monochromeId })
         assertEquals("First", tracks.first().title)
-        val albums = """
+        val albums =
+            """
             {"albums":[
               {"id":"x:album","title":"Album","trackCount":3},
               {"id":"x:album","title":"Album Duplicate","trackCount":3}
             ]}
-        """.trimIndent()
+            """.trimIndent()
         assertEquals(listOf("x:album"), MonochromeDiscovery.parseAlbums(albums).map { it.monochromeId })
     }
 
@@ -110,11 +114,12 @@ class NativeBackendParserTest {
 
     @Test
     fun albumParserKeepsTrackCountWithEmptyTracks() {
-        val raw = """
+        val raw =
+            """
             {"albums":[{"id":"x:MP8nwRoaKJXIcbohRksIpmpa-kWNnAVS0r5Kmey5LYQ","title":"Swimming",
               "artistNames":["Mac Miller"],"trackCount":13,"tracks":[],"artwork":"https://cdn.example/a.jpg",
               "releaseType":"Album","releaseDate":"2018-08-03T00:00:00.000Z"}]}
-        """.trimIndent()
+            """.trimIndent()
         val albums = MonochromeDiscovery.parseAlbums(raw)
         assertEquals(1, albums.size)
         assertEquals(13, albums[0].trackCount)
@@ -124,7 +129,8 @@ class NativeBackendParserTest {
 
     @Test
     fun catalogSearchParserReadsReleasesOnlyAndIgnoresTracksOrTopResults() {
-        val raw = """
+        val raw =
+            """
             {"artists":[],"playlists":[],
              "releases":[
                {"id":"x:release1","releaseId":"x:release1","title":"Sad Songs",
@@ -142,7 +148,7 @@ class NativeBackendParserTest {
              ],
              "topResults":[{"id":"x:top1","title":"Top Result"}]
             }
-        """.trimIndent()
+            """.trimIndent()
         val albums = MonochromeDiscovery.parseCatalogSearch(raw)
         assertEquals(listOf("x:release1", "x:release2"), albums.map { it.monochromeId })
         assertEquals("Sad Songs", albums[0].title)
@@ -180,7 +186,10 @@ class NativeBackendParserTest {
 
     @Test
     fun videoIdExtractionAcceptsWatchUrlAndRejectsBrowseIds() {
-        assertEquals("dQw4w9WgXcQ", InnerTubeXStreamResolver.videoIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals(
+            "dQw4w9WgXcQ",
+            InnerTubeXStreamResolver.videoIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+        )
         assertEquals("dQw4w9WgXcQ", InnerTubeXStreamResolver.videoIdFromUrl("https://youtu.be/dQw4w9WgXcQ"))
         assertEquals("dQw4w9WgXcQ", InnerTubeXStreamResolver.videoIdFromUrl("dQw4w9WgXcQ"))
         assertNull(InnerTubeXStreamResolver.videoIdFromUrl("https://music.youtube.com/browse/MPREb_123"))
@@ -188,65 +197,68 @@ class NativeBackendParserTest {
     }
 
     @Test
-    fun mappingJoinsHistoryIntoSeedCandidates() = runBlocking {
-        dao.recordPlay(TrackEntity("vid1", "Caroline", "Aminé", "https://cdn.example/a.jpg"), 1_000L)
-        dao.recordPlay(TrackEntity("vid1", "Caroline", "Aminé", "https://cdn.example/a.jpg"), 2_000L)
-        dao.recordPlay(TrackEntity("vid2", "Unmapped", "Artist", ""), 3_000L)
-        dao.upsertMapping(
-            TrackMappingEntity("x:mono1", "vid1", "Caroline", "Aminé", "USCGH1697037", 0.93, 4_000L),
-        )
+    fun mappingJoinsHistoryIntoSeedCandidates() =
+        runBlocking {
+            dao.recordPlay(TrackEntity("vid1", "Caroline", "Aminé", "https://cdn.example/a.jpg"), 1_000L)
+            dao.recordPlay(TrackEntity("vid1", "Caroline", "Aminé", "https://cdn.example/a.jpg"), 2_000L)
+            dao.recordPlay(TrackEntity("vid2", "Unmapped", "Artist", ""), 3_000L)
+            dao.upsertMapping(
+                TrackMappingEntity("x:mono1", "vid1", "Caroline", "Aminé", "USCGH1697037", 0.93, 4_000L),
+            )
 
-        val seeds = dao.seedCandidates(5)
-        assertEquals(1, seeds.size)
-        assertEquals("x:mono1", seeds[0].monochromeId)
-        assertEquals("vid1", seeds[0].videoId)
-        assertEquals(2, seeds[0].playCount)
-        assertEquals(2_000L, seeds[0].lastPlayedAtEpochMs)
+            val seeds = dao.seedCandidates(5)
+            assertEquals(1, seeds.size)
+            assertEquals("x:mono1", seeds[0].monochromeId)
+            assertEquals("vid1", seeds[0].videoId)
+            assertEquals(2, seeds[0].playCount)
+            assertEquals(2_000L, seeds[0].lastPlayedAtEpochMs)
 
-        val mapping = dao.mappingForVideoId("vid1")
-        assertNotNull(mapping)
-        assertEquals("USCGH1697037", mapping!!.isrc)
-        assertNull(dao.mappingForVideoId("vid2"))
-    }
-
-    @Test
-    fun snapshotRoundTripsAsSingleRow() = runBlocking {
-        assertNull(dao.snapshot())
-        dao.upsertSnapshot(
-            FeedSnapshotEntity(
-                seedFingerprint = "x:one,x:two",
-                fetchedAtEpochMs = 1_000L,
-                expiresAtEpochMs = 2_000L,
-                payloadJson = """{"home":"{}"}""",
-            ),
-        )
-        dao.upsertSnapshot(
-            FeedSnapshotEntity(
-                seedFingerprint = "x:three",
-                fetchedAtEpochMs = 3_000L,
-                expiresAtEpochMs = 4_000L,
-                payloadJson = """{"home":"{\"ok\":true}"}""",
-            ),
-        )
-        val snapshot = dao.snapshot()
-        assertNotNull(snapshot)
-        assertEquals("x:three", snapshot!!.seedFingerprint)
-        assertEquals(FeedSnapshotEntity.SINGLETON_ID, snapshot.id)
-    }
+            val mapping = dao.mappingForVideoId("vid1")
+            assertNotNull(mapping)
+            assertEquals("USCGH1697037", mapping!!.isrc)
+            assertNull(dao.mappingForVideoId("vid2"))
+        }
 
     @Test
-    fun playHistoryIsUnaffectedByMappingAndSnapshotWrites() = runBlocking {
-        dao.recordPlay(TrackEntity("vid1", "A", "B", ""), 1_000L)
-        dao.upsertMapping(TrackMappingEntity("x:a", "vid1", "A", "B", null, 0.8, 10L))
-        dao.upsertSnapshot(
-            FeedSnapshotEntity(
-                seedFingerprint = "fp",
-                fetchedAtEpochMs = 1L,
-                expiresAtEpochMs = 2L,
-                payloadJson = "{}",
-            ),
-        )
-        assertEquals(1, dao.playCountFor("vid1"))
-        assertEquals(1, dao.mappingCount())
-    }
+    fun snapshotRoundTripsAsSingleRow() =
+        runBlocking {
+            assertNull(dao.snapshot())
+            dao.upsertSnapshot(
+                FeedSnapshotEntity(
+                    seedFingerprint = "x:one,x:two",
+                    fetchedAtEpochMs = 1_000L,
+                    expiresAtEpochMs = 2_000L,
+                    payloadJson = """{"home":"{}"}""",
+                ),
+            )
+            dao.upsertSnapshot(
+                FeedSnapshotEntity(
+                    seedFingerprint = "x:three",
+                    fetchedAtEpochMs = 3_000L,
+                    expiresAtEpochMs = 4_000L,
+                    payloadJson = """{"home":"{\"ok\":true}"}""",
+                ),
+            )
+            val snapshot = dao.snapshot()
+            assertNotNull(snapshot)
+            assertEquals("x:three", snapshot!!.seedFingerprint)
+            assertEquals(FeedSnapshotEntity.SINGLETON_ID, snapshot.id)
+        }
+
+    @Test
+    fun playHistoryIsUnaffectedByMappingAndSnapshotWrites() =
+        runBlocking {
+            dao.recordPlay(TrackEntity("vid1", "A", "B", ""), 1_000L)
+            dao.upsertMapping(TrackMappingEntity("x:a", "vid1", "A", "B", null, 0.8, 10L))
+            dao.upsertSnapshot(
+                FeedSnapshotEntity(
+                    seedFingerprint = "fp",
+                    fetchedAtEpochMs = 1L,
+                    expiresAtEpochMs = 2L,
+                    payloadJson = "{}",
+                ),
+            )
+            assertEquals(1, dao.playCountFor("vid1"))
+            assertEquals(1, dao.mappingCount())
+        }
 }

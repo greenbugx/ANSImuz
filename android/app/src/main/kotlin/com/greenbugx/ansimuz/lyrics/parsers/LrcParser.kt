@@ -11,7 +11,6 @@ import com.greenbugx.ansimuz.lyrics.SyncType
  * multi-timestamp lines, `[offset: ...]`, and plain unsynchronized lyrics.
  */
 internal object LrcParser {
-
     private val TIME_TAG = Regex("""\[((?:\d{1,2}:)?\d{1,3}:\d{2}(?:[.:]\d{1,3})?)]""")
     private val WORD_TAG = Regex("""<((?:\d{1,2}:)?\d{1,3}:\d{2}(?:[.:]\d{1,3})?)>([^<]*)""")
     private val BACKGROUND_ROW_TAG = Regex("""^\s*\[bg\s*:(.*)]\s*$""", RegexOption.IGNORE_CASE)
@@ -82,17 +81,20 @@ internal object LrcParser {
             val isBg = isParenthesizedBackground(body.cleanText)
             val addedIndices = ArrayList<Int>(tagMatches.size)
             for (tag in tagMatches) {
-                val tagMs = LyricsTimestamps.parseTimestampMs(normalizeFractionDot(tag.groupValues[1]))
-                    ?.let { (it + offsetMs).coerceAtLeast(0L) }
+                val tagMs =
+                    LyricsTimestamps
+                        .parseTimestampMs(normalizeFractionDot(tag.groupValues[1]))
+                        ?.let { (it + offsetMs).coerceAtLeast(0L) }
                 addedIndices += timedLines.size
-                timedLines += LyricLine(
-                    text = body.cleanText,
-                    startMs = tagMs,
-                    endMs = body.lineEndMs,
-                    words = body.words,
-                    isBackground = isBg,
-                    singer = 0,
-                )
+                timedLines +=
+                    LyricLine(
+                        text = body.cleanText,
+                        startMs = tagMs,
+                        endMs = body.lineEndMs,
+                        words = body.words,
+                        isBackground = isBg,
+                        singer = 0,
+                    )
             }
             if (!isBg && body.cleanText.isNotEmpty()) {
                 lastLeadIndices = addedIndices
@@ -101,21 +103,23 @@ internal object LrcParser {
 
         if (timedLines.isNotEmpty()) {
             timedLines.sortBy { it.startMs ?: 0L }
-            val finalized = timedLines.mapIndexed { idx, line ->
-                val inferredEnd = if (line.endMs == null) timedLines.getOrNull(idx + 1)?.startMs else line.endMs
-                val updatedBg = line.background?.let { bg ->
-                    if (bg.endMs == null && inferredEnd != null && bg.words.none { it.endMs != null }) {
-                        bg.copy(endMs = inferredEnd)
+            val finalized =
+                timedLines.mapIndexed { idx, line ->
+                    val inferredEnd = if (line.endMs == null) timedLines.getOrNull(idx + 1)?.startMs else line.endMs
+                    val updatedBg =
+                        line.background?.let { bg ->
+                            if (bg.endMs == null && inferredEnd != null && bg.words.none { it.endMs != null }) {
+                                bg.copy(endMs = inferredEnd)
+                            } else {
+                                bg
+                            }
+                        }
+                    if (inferredEnd != line.endMs || updatedBg !== line.background) {
+                        line.copy(endMs = inferredEnd, background = updatedBg)
                     } else {
-                        bg
+                        line
                     }
                 }
-                if (inferredEnd != line.endMs || updatedBg !== line.background) {
-                    line.copy(endMs = inferredEnd, background = updatedBg)
-                } else {
-                    line
-                }
-            }
             val sync = if (hasWordSync) SyncType.WORD else SyncType.LINE
             return sync to finalized
         }
@@ -132,12 +136,13 @@ internal object LrcParser {
             }
             lastWasBlank = false
             val words = plain.split(MULTI_SPACE).filter { it.isNotEmpty() }.map { LyricWord(text = it) }
-            parsedPlain += LyricLine(
-                text = plain,
-                words = words,
-                isBackground = isParenthesizedBackground(plain),
-                singer = 0,
-            )
+            parsedPlain +=
+                LyricLine(
+                    text = plain,
+                    words = words,
+                    isBackground = isParenthesizedBackground(plain),
+                    singer = 0,
+                )
         }
         while (parsedPlain.isNotEmpty() && parsedPlain.last().text.isEmpty()) {
             parsedPlain.removeAt(parsedPlain.lastIndex)
@@ -159,7 +164,10 @@ internal object LrcParser {
         return stamp
     }
 
-    private fun parseBody(rawBody: String, offsetMs: Long): ParsedBody {
+    private fun parseBody(
+        rawBody: String,
+        offsetMs: Long,
+    ): ParsedBody {
         val wordMatches = WORD_TAG.findAll(rawBody).toList()
         val words = ArrayList<LyricWord>()
         val cleanText: String
@@ -168,17 +176,27 @@ internal object LrcParser {
 
         if (wordMatches.isNotEmpty()) {
             hasWordSync = true
-            data class RawTok(val startMs: Long?, val endMs: Long?, val raw: String)
 
-            val tokens = wordMatches.mapIndexed { idx, match ->
-                val ts = LyricsTimestamps.parseTimestampMs(normalizeFractionDot(match.groupValues[1]))
-                    ?.let { (it + offsetMs).coerceAtLeast(0L) }
-                val nextTs = wordMatches.getOrNull(idx + 1)?.let { next ->
-                    LyricsTimestamps.parseTimestampMs(normalizeFractionDot(next.groupValues[1]))
-                        ?.let { (it + offsetMs).coerceAtLeast(0L) }
+            data class RawTok(
+                val startMs: Long?,
+                val endMs: Long?,
+                val raw: String,
+            )
+
+            val tokens =
+                wordMatches.mapIndexed { idx, match ->
+                    val ts =
+                        LyricsTimestamps
+                            .parseTimestampMs(normalizeFractionDot(match.groupValues[1]))
+                            ?.let { (it + offsetMs).coerceAtLeast(0L) }
+                    val nextTs =
+                        wordMatches.getOrNull(idx + 1)?.let { next ->
+                            LyricsTimestamps
+                                .parseTimestampMs(normalizeFractionDot(next.groupValues[1]))
+                                ?.let { (it + offsetMs).coerceAtLeast(0L) }
+                        }
+                    RawTok(ts, nextTs, match.groupValues[2])
                 }
-                RawTok(ts, nextTs, match.groupValues[2])
-            }
 
             val currentSyllables = ArrayList<RawTok>()
             for (idx in tokens.indices) {
@@ -190,28 +208,31 @@ internal object LrcParser {
                 }
 
                 currentSyllables += tok
-                val isLastContent = (idx == tokens.lastIndex) ||
-                    (idx == tokens.lastIndex - 1 && tokens.last().raw.isBlank())
+                val isLastContent =
+                    (idx == tokens.lastIndex) ||
+                        (idx == tokens.lastIndex - 1 && tokens.last().raw.isBlank())
 
                 if (raw.endsWith(' ') || raw.endsWith('\t') || isLastContent) {
                     val combined = currentSyllables.joinToString("") { it.raw }.trim()
                     if (combined.isNotEmpty()) {
                         val wStart = currentSyllables.first().startMs
                         val wEnd = currentSyllables.last().endMs
-                        val syls = if (currentSyllables.size > 1) {
-                            currentSyllables.mapNotNull { s ->
-                                val t = s.raw.trim()
-                                if (t.isEmpty()) null else LyricSyllable(t, s.startMs, s.endMs)
+                        val syls =
+                            if (currentSyllables.size > 1) {
+                                currentSyllables.mapNotNull { s ->
+                                    val t = s.raw.trim()
+                                    if (t.isEmpty()) null else LyricSyllable(t, s.startMs, s.endMs)
+                                }
+                            } else {
+                                emptyList()
                             }
-                        } else {
-                            emptyList()
-                        }
-                        words += LyricWord(
-                            text = combined,
-                            startMs = wStart,
-                            endMs = wEnd,
-                            syllables = syls,
-                        )
+                        words +=
+                            LyricWord(
+                                text = combined,
+                                startMs = wStart,
+                                endMs = wEnd,
+                                syllables = syls,
+                            )
                     }
                     currentSyllables.clear()
                 }
@@ -250,10 +271,12 @@ internal object LrcParser {
         if (trimmedBody.isEmpty()) return null
 
         val leadingTag = TIME_TAG.find(trimmedBody)
-        val explicitStampMs = leadingTag?.let {
-            LyricsTimestamps.parseTimestampMs(normalizeFractionDot(it.groupValues[1]))
-                ?.let { ts -> (ts + offsetMs).coerceAtLeast(0L) }
-        }
+        val explicitStampMs =
+            leadingTag?.let {
+                LyricsTimestamps
+                    .parseTimestampMs(normalizeFractionDot(it.groupValues[1]))
+                    ?.let { ts -> (ts + offsetMs).coerceAtLeast(0L) }
+            }
         val bodyWithoutTimeTag = TIME_TAG.replace(trimmedBody, "").trim()
         val parsed = parseBody(bodyWithoutTimeTag, offsetMs)
         if (parsed.cleanText.isEmpty()) return null
@@ -261,33 +284,39 @@ internal object LrcParser {
         val bgWordStart = parsed.words.firstNotNullOfOrNull { it.startMs } ?: explicitStampMs
         val bgWordEnd = parsed.lineEndMs ?: parsed.words.mapNotNull { it.endMs }.maxOrNull()
 
-        val chosenIndices = if (targetLeadIndices.size > 1 && bgWordStart != null) {
-            val owner = targetLeadIndices.lastOrNull { idx ->
-                val leadStart = timedLines[idx].startMs ?: 0L
-                leadStart <= bgWordStart
-            } ?: targetLeadIndices.first()
-            listOf(owner)
-        } else {
-            targetLeadIndices
-        }
+        val chosenIndices =
+            if (targetLeadIndices.size > 1 && bgWordStart != null) {
+                val owner =
+                    targetLeadIndices.lastOrNull { idx ->
+                        val leadStart = timedLines[idx].startMs ?: 0L
+                        leadStart <= bgWordStart
+                    } ?: targetLeadIndices.first()
+                listOf(owner)
+            } else {
+                targetLeadIndices
+            }
 
         for (leadIdx in chosenIndices) {
             val lead = timedLines[leadIdx]
-            val addition = LyricLine(
-                text = parsed.cleanText,
-                startMs = bgWordStart ?: lead.startMs,
-                endMs = bgWordEnd ?: lead.endMs,
-                words = parsed.words,
-                isBackground = true,
-                singer = lead.singer,
-                background = null,
-            )
+            val addition =
+                LyricLine(
+                    text = parsed.cleanText,
+                    startMs = bgWordStart ?: lead.startMs,
+                    endMs = bgWordEnd ?: lead.endMs,
+                    words = parsed.words,
+                    isBackground = true,
+                    singer = lead.singer,
+                    background = null,
+                )
             timedLines[leadIdx] = lead.copy(background = mergeBackgroundLines(lead.background, addition))
         }
         return parsed.hasWordSync
     }
 
-    private fun mergeBackgroundLines(existing: LyricLine?, addition: LyricLine): LyricLine {
+    private fun mergeBackgroundLines(
+        existing: LyricLine?,
+        addition: LyricLine,
+    ): LyricLine {
         if (existing == null) return addition
         val mergedText = "${existing.text} ${addition.text}".trim()
         val mergedStart = listOfNotNull(existing.startMs, addition.startMs).minOrNull()
@@ -295,22 +324,26 @@ internal object LrcParser {
 
         val existingTimed = existing.words.any { it.startMs != null }
         val additionTimed = addition.words.any { it.startMs != null }
-        val mergedWords = when {
-            existingTimed && additionTimed -> existing.words + addition.words
-            !existingTimed && !additionTimed -> {
-                if (existing.words.isEmpty() && addition.words.isEmpty()) {
-                    emptyList()
-                } else {
-                    mergedText.split(MULTI_SPACE)
+        val mergedWords =
+            when {
+                existingTimed && additionTimed -> existing.words + addition.words
+                !existingTimed && !additionTimed -> {
+                    if (existing.words.isEmpty() && addition.words.isEmpty()) {
+                        emptyList()
+                    } else {
+                        mergedText
+                            .split(MULTI_SPACE)
+                            .filter { it.isNotEmpty() }
+                            .map { LyricWord(text = it) }
+                    }
+                }
+                // Mixed timed + untimed [bg:...] rows: keep text accurate without mismatched word sweep offsets.
+                else ->
+                    mergedText
+                        .split(MULTI_SPACE)
                         .filter { it.isNotEmpty() }
                         .map { LyricWord(text = it) }
-                }
             }
-            // Mixed timed + untimed [bg:...] rows: keep text accurate without mismatched word sweep offsets.
-            else -> mergedText.split(MULTI_SPACE)
-                .filter { it.isNotEmpty() }
-                .map { LyricWord(text = it) }
-        }
 
         return LyricLine(
             text = mergedText,

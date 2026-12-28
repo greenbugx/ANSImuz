@@ -113,11 +113,12 @@ internal data class LyricsActiveSelection(
     val activeIndices: Set<Int>,
 ) {
     companion object {
-        val NONE = LyricsActiveSelection(
-            primaryIndex = -1,
-            focusIndex = -1,
-            activeIndices = emptySet(),
-        )
+        val NONE =
+            LyricsActiveSelection(
+                primaryIndex = -1,
+                focusIndex = -1,
+                activeIndices = emptySet(),
+            )
     }
 }
 
@@ -159,15 +160,17 @@ internal fun toCurrentLyricsTrack(
     if (title.isEmpty() || title == "Nothing playing") return null
 
     val artist = activeEntry?.artist?.trim().orEmpty()
-    val durationMs = (
-        playback.durationMs
-            ?: activeEntry?.durationMs
-            ?: stream?.durationSeconds?.let { (it * 1000.0).toLong() }
+    val durationMs =
+        (
+            playback.durationMs
+                ?: activeEntry?.durationMs
+                ?: stream?.durationSeconds?.let { (it * 1000.0).toLong() }
         )?.takeIf { it > 0L }
 
-    val videoId = activeEntry?.mediaId?.trim()?.takeIf { it.isNotEmpty() }
-        ?: activeEntry?.sourceUrl?.let { SongAboutParser.extractYouTubeVideoId(it) }
-        ?: stream?.videoId?.trim()?.takeIf { it.isNotEmpty() }
+    val videoId =
+        activeEntry?.mediaId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: activeEntry?.sourceUrl?.let { SongAboutParser.extractYouTubeVideoId(it) }
+            ?: stream?.videoId?.trim()?.takeIf { it.isNotEmpty() }
 
     return LyricsTrack(
         title = title,
@@ -189,17 +192,19 @@ internal fun buildLyricsPresentationModel(
 ): LyricsPresentationModel {
     val rawLines = result.lines
     val isSynced = result.syncType != SyncType.PLAIN
-    val sungRawIndices = if (isSynced) {
-        rawLines.indices.filter { isSungLyricLine(rawLines[it]) }
-    } else {
-        rawLines.indices.toList()
-    }
+    val sungRawIndices =
+        if (isSynced) {
+            rawLines.indices.filter { isSungLyricLine(rawLines[it]) }
+        } else {
+            rawLines.indices.toList()
+        }
 
-    val firstTimedSungStartMs = if (isSynced) {
-        sungRawIndices.firstNotNullOfOrNull { idx -> rawLines[idx].startMs }
-    } else {
-        null
-    }
+    val firstTimedSungStartMs =
+        if (isSynced) {
+            sungRawIndices.firstNotNullOfOrNull { idx -> rawLines[idx].startMs }
+        } else {
+            null
+        }
     val introGapEndMs = firstTimedSungStartMs?.takeIf { it >= MIN_INTRO_GAP_MS }
 
     val renderLines = ArrayList<LyricsRenderLine>(sungRawIndices.size)
@@ -209,69 +214,76 @@ internal fun buildLyricsPresentationModel(
         val rawIdx = sungRawIndices[pos]
         val line = rawLines[rawIdx]
         val nextRawIdx = sungRawIndices.getOrNull(pos + 1)
-        val nextTimedStart = nextRawIdx?.let { rawLines[it].startMs }
-            ?: if (line.endMs == null && line.startMs != null) {
-                findNextStartMsAfter(rawLines, rawIdx)
+        val nextTimedStart =
+            nextRawIdx?.let { rawLines[it].startMs }
+                ?: if (line.endMs == null && line.startMs != null) {
+                    findNextStartMsAfter(rawLines, rawIdx)
+                } else {
+                    null
+                }
+        val leadEndFallback =
+            line.endMs ?: line.startMs?.let { s ->
+                nextTimedStart ?: (s + defaultLineSweepMs)
+            }
+
+        val currentVocalEnd =
+            if (isSynced) {
+                resolveKnownVocalEndMs(line, nextTimedStart, result.syncType)
             } else {
                 null
             }
-        val leadEndFallback = line.endMs ?: line.startMs?.let { s ->
-            nextTimedStart ?: (s + defaultLineSweepMs)
-        }
-
-        val currentVocalEnd = if (isSynced) {
-            resolveKnownVocalEndMs(line, nextTimedStart, result.syncType)
-        } else {
-            null
-        }
         if (currentVocalEnd != null && currentVocalEnd > runningMaxVocalEndMs) {
             runningMaxVocalEndMs = currentVocalEnd
         }
 
         val renderIndex = renderLines.size
-        val bgRender = line.background?.let { bg ->
+        val bgRender =
+            line.background?.let { bg ->
+                buildSingleRenderLine(
+                    index = renderIndex,
+                    keySuffix = "_bg",
+                    line = stripBackgroundParenthesesForDisplay(bg),
+                    syncType = result.syncType,
+                    fallbackStartMs = line.startMs,
+                    fallbackEndMs = leadEndFallback,
+                    defaultLineSweepMs = defaultLineSweepMs,
+                    attachedBg = null,
+                ).takeIf { it.text.isNotEmpty() }
+            }
+        val trailingBreak =
+            if (isSynced && nextRawIdx != null) {
+                detectTrailingInstrumentalBreak(
+                    rawLines = rawLines,
+                    rawIdx = rawIdx,
+                    nextRawIdx = nextRawIdx,
+                    syncType = result.syncType,
+                    runningMaxVocalEndMs = runningMaxVocalEndMs,
+                )
+            } else {
+                null
+            }
+        renderLines +=
             buildSingleRenderLine(
                 index = renderIndex,
-                keySuffix = "_bg",
-                line = stripBackgroundParenthesesForDisplay(bg),
+                keySuffix = "",
+                line = line,
                 syncType = result.syncType,
                 fallbackStartMs = line.startMs,
                 fallbackEndMs = leadEndFallback,
                 defaultLineSweepMs = defaultLineSweepMs,
-                attachedBg = null,
-            ).takeIf { it.text.isNotEmpty() }
-        }
-        val trailingBreak = if (isSynced && nextRawIdx != null) {
-            detectTrailingInstrumentalBreak(
-                rawLines = rawLines,
-                rawIdx = rawIdx,
-                nextRawIdx = nextRawIdx,
-                syncType = result.syncType,
-                runningMaxVocalEndMs = runningMaxVocalEndMs,
+                attachedBg = bgRender,
+                trailingBreak = trailingBreak,
             )
-        } else {
-            null
-        }
-        renderLines += buildSingleRenderLine(
-            index = renderIndex,
-            keySuffix = "",
-            line = line,
-            syncType = result.syncType,
-            fallbackStartMs = line.startMs,
-            fallbackEndMs = leadEndFallback,
-            defaultLineSweepMs = defaultLineSweepMs,
-            attachedBg = bgRender,
-            trailingBreak = trailingBreak,
-        )
     }
 
     val alignedLines = applySingerHorizontalAlignments(renderLines)
 
     // Build sorted timed-line index array (preserving monotonic order) + prefix-max end times
     // so overlapping line detection does not scan the entire list on every frame.
-    val timedList = alignedLines
-        .filter { it.startMs != null && it.text.isNotBlank() }
-        .sortedWith(compareBy<LyricsRenderLine> { it.startMs ?: 0L }.thenBy { it.index })
+    val timedList =
+        alignedLines
+            .filter { it.startMs != null && it.text.isNotBlank() }
+            .sortedWith(compareBy<LyricsRenderLine> { it.startMs ?: 0L }.thenBy { it.index })
 
     val timedIndices = IntArray(timedList.size) { idx -> timedList[idx].index }
     val maxEndPrefix = LongArray(timedList.size)
@@ -302,9 +314,7 @@ internal fun buildLyricsPresentationModel(
  * When multi-singer data is present, singers cycle in first-appearance order:
  * 1st -> Left, 2nd -> Right, 3rd -> Center, 4th -> Left, 5th -> Right, 6th -> Center, etc.
  */
-internal fun applySingerHorizontalAlignments(
-    lines: List<LyricsRenderLine>,
-): List<LyricsRenderLine> {
+internal fun applySingerHorizontalAlignments(lines: List<LyricsRenderLine>): List<LyricsRenderLine> {
     if (lines.isEmpty()) return lines
 
     val singerSlotByRawId = LinkedHashMap<Int, Int>()
@@ -322,14 +332,17 @@ internal fun applySingerHorizontalAlignments(
             line
         } else {
             val ownSlot = singerSlotByRawId[line.singer]
-            val ownAlignment = ownSlot?.let(::resolveMultiSingerHorizontalAlignment)
-                ?: LyricsHorizontalAlignment.CENTER
-            val updatedBg = line.background?.let { bg ->
-                val bgSlot = singerSlotByRawId[bg.singer] ?: ownSlot
-                val bgAlignment = bgSlot?.let(::resolveMultiSingerHorizontalAlignment)
-                    ?: ownAlignment
-                if (bg.horizontalAlignment == bgAlignment) bg else bg.copy(horizontalAlignment = bgAlignment)
-            }
+            val ownAlignment =
+                ownSlot?.let(::resolveMultiSingerHorizontalAlignment)
+                    ?: LyricsHorizontalAlignment.CENTER
+            val updatedBg =
+                line.background?.let { bg ->
+                    val bgSlot = singerSlotByRawId[bg.singer] ?: ownSlot
+                    val bgAlignment =
+                        bgSlot?.let(::resolveMultiSingerHorizontalAlignment)
+                            ?: ownAlignment
+                    if (bg.horizontalAlignment == bgAlignment) bg else bg.copy(horizontalAlignment = bgAlignment)
+                }
             if (line.horizontalAlignment == ownAlignment && updatedBg === line.background) {
                 line
             } else {
@@ -348,8 +361,12 @@ internal fun isInstrumentalNoteOnlyText(text: String): Boolean {
     while (i < text.length) {
         val cp = text.codePointAt(i)
         when {
-            cp == 0x266A || cp == 0x266B || cp == 0x266C || cp == 0x2669 ||
-                cp == 0x1F3B5 || cp == 0x1F3B6 -> hasNote = true
+            cp == 0x266A ||
+                cp == 0x266B ||
+                cp == 0x266C ||
+                cp == 0x2669 ||
+                cp == 0x1F3B5 ||
+                cp == 0x1F3B6 -> hasNote = true
             cp == 0xFE0E || cp == 0xFE0F || Character.isWhitespace(cp) -> Unit
             else -> return false
         }
@@ -358,8 +375,7 @@ internal fun isInstrumentalNoteOnlyText(text: String): Boolean {
     return hasNote
 }
 
-private fun isSungLyricLine(line: LyricLine): Boolean =
-    line.text.isNotBlank() && !isInstrumentalNoteOnlyText(line.text)
+private fun isSungLyricLine(line: LyricLine): Boolean = line.text.isNotBlank() && !isInstrumentalNoteOnlyText(line.text)
 
 private fun resolveKnownVocalEndMs(
     line: LyricLine,
@@ -367,15 +383,17 @@ private fun resolveKnownVocalEndMs(
     syncType: SyncType,
 ): Long? {
     val lineEndExplicit = line.endMs?.takeIf { nextStartMs == null || it < nextStartMs }
-    val leadKnownEnd = if (syncType == SyncType.WORD) {
-        line.words.mapNotNull { it.endMs }.maxOrNull() ?: lineEndExplicit
-    } else {
-        lineEndExplicit
-    }
-    val bgKnownEnd = line.background?.let { bg ->
-        val bgEndExplicit = bg.endMs?.takeIf { nextStartMs == null || it < nextStartMs }
-        bg.words.mapNotNull { it.endMs }.maxOrNull() ?: bgEndExplicit
-    }
+    val leadKnownEnd =
+        if (syncType == SyncType.WORD) {
+            line.words.mapNotNull { it.endMs }.maxOrNull() ?: lineEndExplicit
+        } else {
+            lineEndExplicit
+        }
+    val bgKnownEnd =
+        line.background?.let { bg ->
+            val bgEndExplicit = bg.endMs?.takeIf { nextStartMs == null || it < nextStartMs }
+            bg.words.mapNotNull { it.endMs }.maxOrNull() ?: bgEndExplicit
+        }
     return listOfNotNull(leadKnownEnd, bgKnownEnd).maxOrNull()
 }
 
@@ -408,7 +426,8 @@ private fun detectTrailingInstrumentalBreak(
     //    earlier overlapping vocal) is known and precedes the next line by > MIN_INSTRUMENTAL_GAP_MS.
     val vocalEndMs = resolveKnownVocalEndMs(line, nextStart, syncType) ?: return null
     val effectiveEndMs = maxOf(vocalEndMs, runningMaxVocalEndMs)
-    if (effectiveEndMs > lineStart && effectiveEndMs < nextStart &&
+    if (effectiveEndMs > lineStart &&
+        effectiveEndMs < nextStart &&
         (nextStart - effectiveEndMs) > MIN_INSTRUMENTAL_GAP_MS
     ) {
         return LyricsInstrumentalBreak(startMs = effectiveEndMs, endMs = nextStart)
@@ -419,25 +438,28 @@ private fun detectTrailingInstrumentalBreak(
 private val BG_PAREN_MULTI_SPACE = Regex("""\s+""")
 
 internal fun stripBackgroundParenthesesText(raw: String): String =
-    BG_PAREN_MULTI_SPACE.replace(
-        raw.filterNot { it == '(' || it == ')' || it == '（' || it == '）' }.trim(),
-        " ",
-    ).trim()
+    BG_PAREN_MULTI_SPACE
+        .replace(
+            raw.filterNot { it == '(' || it == ')' || it == '（' || it == '）' }.trim(),
+            " ",
+        ).trim()
 
 private fun stripBackgroundParenthesesForDisplay(line: LyricLine): LyricLine {
     val cleanText = stripBackgroundParenthesesText(line.text)
-    val cleanWords = line.words.mapNotNull { word ->
-        val cleanWord = stripBackgroundParenthesesText(word.text)
-        if (cleanWord.isEmpty()) {
-            null
-        } else {
-            val cleanSyllables = word.syllables.mapNotNull { syl ->
-                val cleanSyl = stripBackgroundParenthesesText(syl.text)
-                if (cleanSyl.isEmpty()) null else syl.copy(text = cleanSyl)
+    val cleanWords =
+        line.words.mapNotNull { word ->
+            val cleanWord = stripBackgroundParenthesesText(word.text)
+            if (cleanWord.isEmpty()) {
+                null
+            } else {
+                val cleanSyllables =
+                    word.syllables.mapNotNull { syl ->
+                        val cleanSyl = stripBackgroundParenthesesText(syl.text)
+                        if (cleanSyl.isEmpty()) null else syl.copy(text = cleanSyl)
+                    }
+                word.copy(text = cleanWord, syllables = cleanSyllables)
             }
-            word.copy(text = cleanWord, syllables = cleanSyllables)
         }
-    }
     return line.copy(
         text = cleanText,
         words = cleanWords,
@@ -458,12 +480,13 @@ private fun buildSingleRenderLine(
 ): LyricsRenderLine {
     val text = line.text
     val effectiveStart = line.startMs ?: fallbackStartMs
-    val resolvedEndMs = when {
-        line.endMs != null -> line.endMs
-        fallbackEndMs != null -> fallbackEndMs
-        effectiveStart != null -> effectiveStart + defaultLineSweepMs
-        else -> null
-    }
+    val resolvedEndMs =
+        when {
+            line.endMs != null -> line.endMs
+            fallbackEndMs != null -> fallbackEndMs
+            effectiveStart != null -> effectiveStart + defaultLineSweepMs
+            else -> null
+        }
     val isWordCapable = syncType == SyncType.WORD
     val segments = ArrayList<LyricsRenderSegment>()
     val wordSpans = ArrayList<LyricsRenderWordSpan>()
@@ -485,47 +508,54 @@ private fun buildSingleRenderLine(
                 for (sIdx in timedSyls.indices) {
                     val syl = timedSyls[sIdx]
                     val sStartMs = syl.startMs ?: continue
-                    val sEndMs = syl.endMs ?: timedSyls.getOrNull(sIdx + 1)?.startMs ?: word.endMs ?: resolvedEndMs ?: sStartMs
-                    val foundSylStart = text.indexOf(syl.text, startIndex = sylCursor)
-                        .takeIf { it in foundWordStart until foundWordEnd }
-                        ?: continue
+                    val sEndMs =
+                        syl.endMs ?: timedSyls.getOrNull(sIdx + 1)?.startMs ?: word.endMs ?: resolvedEndMs ?: sStartMs
+                    val foundSylStart =
+                        text
+                            .indexOf(syl.text, startIndex = sylCursor)
+                            .takeIf { it in foundWordStart until foundWordEnd }
+                            ?: continue
                     val foundSylEnd = (foundSylStart + syl.text.length).coerceAtMost(foundWordEnd)
                     sylCursor = foundSylEnd
-                    segments += LyricsRenderSegment(
-                        charStart = foundSylStart,
-                        charEnd = foundSylEnd,
-                        startMs = sStartMs,
-                        endMs = sEndMs,
-                        wordIndex = wIdx,
-                    )
+                    segments +=
+                        LyricsRenderSegment(
+                            charStart = foundSylStart,
+                            charEnd = foundSylEnd,
+                            startMs = sStartMs,
+                            endMs = sEndMs,
+                            wordIndex = wIdx,
+                        )
                 }
                 val wordMinStart = timedSyls.first().startMs
                 val wordMaxEnd = word.endMs ?: timedSyls.last().endMs ?: resolvedEndMs
-                wordSpans += LyricsRenderWordSpan(
-                    wordIndex = wIdx,
-                    charStart = foundWordStart,
-                    charEnd = foundWordEnd,
-                    startMs = wordMinStart,
-                    endMs = wordMaxEnd,
-                )
+                wordSpans +=
+                    LyricsRenderWordSpan(
+                        wordIndex = wIdx,
+                        charStart = foundWordStart,
+                        charEnd = foundWordEnd,
+                        startMs = wordMinStart,
+                        endMs = wordMaxEnd,
+                    )
             } else {
                 val wStartMs = word.startMs
                 val wEndMs = word.endMs ?: line.words.getOrNull(wIdx + 1)?.startMs ?: resolvedEndMs ?: wStartMs
-                wordSpans += LyricsRenderWordSpan(
-                    wordIndex = wIdx,
-                    charStart = foundWordStart,
-                    charEnd = foundWordEnd,
-                    startMs = wStartMs,
-                    endMs = wEndMs,
-                )
-                if (wStartMs != null) {
-                    segments += LyricsRenderSegment(
+                wordSpans +=
+                    LyricsRenderWordSpan(
+                        wordIndex = wIdx,
                         charStart = foundWordStart,
                         charEnd = foundWordEnd,
                         startMs = wStartMs,
-                        endMs = wEndMs ?: wStartMs,
-                        wordIndex = wIdx,
+                        endMs = wEndMs,
                     )
+                if (wStartMs != null) {
+                    segments +=
+                        LyricsRenderSegment(
+                            charStart = foundWordStart,
+                            charEnd = foundWordEnd,
+                            startMs = wStartMs,
+                            endMs = wEndMs ?: wStartMs,
+                            wordIndex = wIdx,
+                        )
                 }
             }
         }
@@ -547,7 +577,10 @@ private fun buildSingleRenderLine(
     )
 }
 
-private fun findNextStartMsAfter(lines: List<LyricLine>, currentIndex: Int): Long? {
+private fun findNextStartMsAfter(
+    lines: List<LyricLine>,
+    currentIndex: Int,
+): Long? {
     for (j in (currentIndex + 1) until lines.size) {
         val s = lines[j].startMs
         if (s != null && lines[j].text.isNotBlank()) return s
@@ -621,11 +654,12 @@ internal fun findActiveLyricsSelection(
     }
 
     // Prefer keeping focus on a non-background vocal line if multiple overlapping lines are active.
-    val focusIndex = if (model.lines[primaryLineIdx].isBackground) {
-        active.firstOrNull { idx -> !model.lines[idx].isBackground } ?: primaryLineIdx
-    } else {
-        primaryLineIdx
-    }
+    val focusIndex =
+        if (model.lines[primaryLineIdx].isBackground) {
+            active.firstOrNull { idx -> !model.lines[idx].isBackground } ?: primaryLineIdx
+        } else {
+            primaryLineIdx
+        }
 
     return LyricsActiveSelection(
         primaryIndex = primaryLineIdx,
@@ -698,28 +732,31 @@ internal fun computeLineVisualEmphasis(
     }
 
     val absDist = abs(distanceFromFocus).coerceAtLeast(1)
-    val baseAlpha = when (absDist) {
-        1 -> 0.42f
-        2 -> 0.26f
-        3 -> 0.16f
-        else -> 0.10f
-    }
-    val baseScale = when (absDist) {
-        1 -> 0.89f
-        2 -> 0.86f
-        3 -> 0.84f
-        else -> 0.82f
-    }
-    val blurDp = if (!allowBlur) {
-        0f
-    } else {
+    val baseAlpha =
         when (absDist) {
-            0, 1 -> 0f
-            2 -> 1.0f
-            3 -> 1.7f
-            else -> 2.4f
+            1 -> 0.42f
+            2 -> 0.26f
+            3 -> 0.16f
+            else -> 0.10f
         }
-    }
+    val baseScale =
+        when (absDist) {
+            1 -> 0.89f
+            2 -> 0.86f
+            3 -> 0.84f
+            else -> 0.82f
+        }
+    val blurDp =
+        if (!allowBlur) {
+            0f
+        } else {
+            when (absDist) {
+                0, 1 -> 0f
+                2 -> 1.0f
+                3 -> 1.7f
+                else -> 2.4f
+            }
+        }
 
     val finalAlpha = if (isBackground) (baseAlpha * 0.76f) else baseAlpha
     val finalScale = if (isBackground) (baseScale * 0.94f) else baseScale
@@ -752,11 +789,12 @@ internal fun decideAutoScrollTarget(
         return LyricsScrollDecision(LyricsScrollActionKind.NONE)
     }
 
-    val kind = if (isFirstAnchorForTrack || isSeekJump || reducedMotion) {
-        LyricsScrollActionKind.JUMP
-    } else {
-        LyricsScrollActionKind.ANIMATE
-    }
+    val kind =
+        if (isFirstAnchorForTrack || isSeekJump || reducedMotion) {
+            LyricsScrollActionKind.JUMP
+        } else {
+            LyricsScrollActionKind.ANIMATE
+        }
     return LyricsScrollDecision(kind = kind, targetIndex = targetIndex)
 }
 
@@ -774,8 +812,9 @@ internal fun stepInterpolatedPlaybackClock(
 ): LyricsInterpolatedClock {
     val cleanPolled = polledPosMs.coerceAtLeast(0L)
     if (cleanPolled != previousAnchorPolledMs) {
-        val elapsedSinceAnchorMs = ((currentFrameNs - anchorFrameNs) / 1_000_000L)
-            .coerceIn(0L, LYRICS_MAX_INTERPOLATION_LEAD_MS)
+        val elapsedSinceAnchorMs =
+            ((currentFrameNs - anchorFrameNs) / 1_000_000L)
+                .coerceIn(0L, LYRICS_MAX_INTERPOLATION_LEAD_MS)
         val estimatedAtTick = previousAnchorPolledMs + elapsedSinceAnchorMs
         val delta = cleanPolled - estimatedAtTick
         val jumpedBackwardHard = cleanPolled + LYRICS_PROGRESS_JITTER_TOLERANCE_MS < lastOutputPosMs
@@ -790,8 +829,9 @@ internal fun stepInterpolatedPlaybackClock(
         )
     }
 
-    val elapsedMs = ((currentFrameNs - anchorFrameNs) / 1_000_000L)
-        .coerceIn(0L, LYRICS_MAX_INTERPOLATION_LEAD_MS)
+    val elapsedMs =
+        ((currentFrameNs - anchorFrameNs) / 1_000_000L)
+            .coerceIn(0L, LYRICS_MAX_INTERPOLATION_LEAD_MS)
     val advanced = (previousAnchorPolledMs + elapsedMs).coerceAtLeast(lastOutputPosMs)
     val clamped = if (durationMs > 0L) advanced.coerceAtMost(durationMs) else advanced
     return LyricsInterpolatedClock(

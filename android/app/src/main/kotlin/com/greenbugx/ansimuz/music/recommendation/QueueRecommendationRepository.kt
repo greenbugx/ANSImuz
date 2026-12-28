@@ -31,21 +31,33 @@ class InMemoryNegativeSignalStore(
     private val dislikedIds = HashSet<String>()
     private val dislikedSigs = HashSet<String>()
 
-    override fun recordFastSkip(videoId: String?, title: String?, artist: String?) {
+    override fun recordFastSkip(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    ) {
         val cleanId = videoId?.trim()?.takeIf { it.isNotEmpty() } ?: return
         synchronized(lock) {
             fastSkips[cleanId] = (fastSkips[cleanId] ?: 0) + 1
         }
     }
 
-    override fun recordDislikedOrRemoved(videoId: String?, title: String?, artist: String?) {
+    override fun recordDislikedOrRemoved(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    ) {
         synchronized(lock) {
             videoId?.trim()?.takeIf { it.isNotEmpty() }?.let { dislikedIds.add(it) }
             RecommendationRanker.signatureKey(title, artist)?.let { dislikedSigs.add(it) }
         }
     }
 
-    override fun clearNegativeSignal(videoId: String?, title: String?, artist: String?) {
+    override fun clearNegativeSignal(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    ) {
         synchronized(lock) {
             videoId?.trim()?.takeIf { it.isNotEmpty() }?.let {
                 fastSkips.remove(it)
@@ -59,11 +71,12 @@ class InMemoryNegativeSignalStore(
 
     override fun dislikedSignatures(): Set<String> = synchronized(lock) { dislikedSigs.toSet() }
 
-    override fun fastSkippedVideoIds(): Set<String> = synchronized(lock) {
-        fastSkips.entries.mapNotNullTo(HashSet()) { (id, count) ->
-            if (count >= fastSkipThreshold) id else null
+    override fun fastSkippedVideoIds(): Set<String> =
+        synchronized(lock) {
+            fastSkips.entries.mapNotNullTo(HashSet()) { (id, count) ->
+                if (count >= fastSkipThreshold) id else null
+            }
         }
-    }
 
     companion object {
         const val DEFAULT_FAST_SKIP_THRESHOLD = 2
@@ -82,7 +95,11 @@ class SharedPrefsNegativeSignalStore(
     private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val lock = Any()
 
-    override fun recordFastSkip(videoId: String?, title: String?, artist: String?) {
+    override fun recordFastSkip(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    ) {
         val cleanId = videoId?.trim()?.takeIf { it.isNotEmpty() } ?: return
         synchronized(lock) {
             val map = readFastSkipsLocked().toMutableMap()
@@ -91,7 +108,11 @@ class SharedPrefsNegativeSignalStore(
         }
     }
 
-    override fun recordDislikedOrRemoved(videoId: String?, title: String?, artist: String?) {
+    override fun recordDislikedOrRemoved(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    ) {
         synchronized(lock) {
             videoId?.trim()?.takeIf { it.isNotEmpty() }?.let { id ->
                 val set = readSetLocked(KEY_DISLIKED_IDS).toMutableSet()
@@ -106,7 +127,11 @@ class SharedPrefsNegativeSignalStore(
         }
     }
 
-    override fun clearNegativeSignal(videoId: String?, title: String?, artist: String?) {
+    override fun clearNegativeSignal(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    ) {
         synchronized(lock) {
             videoId?.trim()?.takeIf { it.isNotEmpty() }?.let { id ->
                 val skips = readFastSkipsLocked().toMutableMap()
@@ -125,11 +150,12 @@ class SharedPrefsNegativeSignalStore(
 
     override fun dislikedSignatures(): Set<String> = synchronized(lock) { readSetLocked(KEY_DISLIKED_SIGS) }
 
-    override fun fastSkippedVideoIds(): Set<String> = synchronized(lock) {
-        readFastSkipsLocked().entries.mapNotNullTo(HashSet()) { (id, count) ->
-            if (count >= fastSkipThreshold) id else null
+    override fun fastSkippedVideoIds(): Set<String> =
+        synchronized(lock) {
+            readFastSkipsLocked().entries.mapNotNullTo(HashSet()) { (id, count) ->
+                if (count >= fastSkipThreshold) id else null
+            }
         }
-    }
 
     private fun readSetLocked(key: String): Set<String> {
         val raw = prefs.getString(key, null) ?: return emptySet()
@@ -137,13 +163,20 @@ class SharedPrefsNegativeSignalStore(
             val arr = JSONArray(raw)
             LinkedHashSet<String>(arr.length()).apply {
                 for (i in 0 until arr.length()) {
-                    arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    arr
+                        .optString(i)
+                        .trim()
+                        .takeIf { it.isNotEmpty() }
+                        ?.let(::add)
                 }
             }
         }.getOrElse { emptySet() }
     }
 
-    private fun writeSetLocked(key: String, values: Set<String>) {
+    private fun writeSetLocked(
+        key: String,
+        values: Set<String>,
+    ) {
         val trimmed = values.toList().takeLast(MAX_STORED_ENTRIES)
         prefs.edit().putString(key, JSONArray(trimmed).toString()).apply()
     }
@@ -195,7 +228,6 @@ class QueueRecommendationRepository(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
 ) : QueueRecommendationProvider {
-
     private data class MemoryPoolEntry(
         val candidates: List<RecommendedTrackCandidate>,
         val fetchedAtEpochMs: Long,
@@ -208,14 +240,15 @@ class QueueRecommendationRepository(
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val memoryCache = object : LinkedHashMap<String, MemoryPoolEntry>(
-        MAX_MEMORY_CACHE_ENTRIES,
-        0.75f,
-        true,
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MemoryPoolEntry>?): Boolean =
-            size > MAX_MEMORY_CACHE_ENTRIES
-    }
+    private val memoryCache =
+        object : LinkedHashMap<String, MemoryPoolEntry>(
+            MAX_MEMORY_CACHE_ENTRIES,
+            0.75f,
+            true,
+        ) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MemoryPoolEntry>?): Boolean =
+                size > MAX_MEMORY_CACHE_ENTRIES
+        }
     private val seedCooldowns = ConcurrentHashMap<String, CooldownState>()
 
     override fun recommendTracksForQueue(
@@ -241,12 +274,13 @@ class QueueRecommendationRepository(
             return future
         }
 
-        val job = scope.launch {
-            val result = executeRecommendationRequest(request)
-            if (!future.isCancelled) {
-                future.complete(result)
+        val job =
+            scope.launch {
+                val result = executeRecommendationRequest(request)
+                if (!future.isCancelled) {
+                    future.complete(result)
+                }
             }
-        }
         job.invokeOnCompletion { error ->
             if (error == null || future.isCancelled) return@invokeOnCompletion
             if (error is CancellationException) {
@@ -296,193 +330,204 @@ class QueueRecommendationRepository(
 
     private suspend fun executeRecommendationRequest(
         request: QueueRecommendationRequest,
-    ): QueueRecommendationBatchResult = withContext(Dispatchers.IO) {
-        val now = clock()
-        val signals = loadUserSignals(now)
-        val orderedSeeds = buildSeedOrder(request)
+    ): QueueRecommendationBatchResult =
+        withContext(Dispatchers.IO) {
+            val now = clock()
+            val signals = loadUserSignals(now)
+            val orderedSeeds = buildSeedOrder(request)
 
-        // Pass 1: inspect fresh Room/memory cache across available seeds before touching network.
-        var bestStaleFallback: Pair<String, List<RecommendedTrackCandidate>>? = null
-        for (seedId in orderedSeeds) {
-            val cacheKey = cacheKeyFor(request, seedId)
-            val cached = readCachedPool(cacheKey)
-            if (cached != null) {
-                val filtered = RecommendationRanker.selectBatch(
-                    candidates = cached.candidates,
-                    request = request,
-                    signals = signals,
-                )
-                val isFresh = now < cached.expiresAtEpochMs
-                if (isFresh && filtered.size >= QueueRecommendationRequest.MIN_BATCH_SIZE) {
-                    metrics.cacheHits.incrementAndGet()
-                    return@withContext QueueRecommendationBatchResult(
-                        tracks = filtered.map { it.toQueueEntry() },
-                        usedSeedVideoId = seedId,
-                        fromCache = true,
-                        providerCalled = false,
-                    )
-                }
-                if (isFresh && filtered.isNotEmpty() && now - cached.fetchedAtEpochMs < MIN_REFILL_AGE_MS) {
-                    metrics.cacheHits.incrementAndGet()
-                    return@withContext QueueRecommendationBatchResult(
-                        tracks = filtered.map { it.toQueueEntry() },
-                        usedSeedVideoId = seedId,
-                        fromCache = true,
-                        providerCalled = false,
-                    )
-                }
-                if (filtered.isNotEmpty() && bestStaleFallback == null) {
-                    bestStaleFallback = seedId to filtered
+            // Pass 1: inspect fresh Room/memory cache across available seeds before touching network.
+            var bestStaleFallback: Pair<String, List<RecommendedTrackCandidate>>? = null
+            for (seedId in orderedSeeds) {
+                val cacheKey = cacheKeyFor(request, seedId)
+                val cached = readCachedPool(cacheKey)
+                if (cached != null) {
+                    val filtered =
+                        RecommendationRanker.selectBatch(
+                            candidates = cached.candidates,
+                            request = request,
+                            signals = signals,
+                        )
+                    val isFresh = now < cached.expiresAtEpochMs
+                    if (isFresh && filtered.size >= QueueRecommendationRequest.MIN_BATCH_SIZE) {
+                        metrics.cacheHits.incrementAndGet()
+                        return@withContext QueueRecommendationBatchResult(
+                            tracks = filtered.map { it.toQueueEntry() },
+                            usedSeedVideoId = seedId,
+                            fromCache = true,
+                            providerCalled = false,
+                        )
+                    }
+                    if (isFresh && filtered.isNotEmpty() && now - cached.fetchedAtEpochMs < MIN_REFILL_AGE_MS) {
+                        metrics.cacheHits.incrementAndGet()
+                        return@withContext QueueRecommendationBatchResult(
+                            tracks = filtered.map { it.toQueueEntry() },
+                            usedSeedVideoId = seedId,
+                            fromCache = true,
+                            providerCalled = false,
+                        )
+                    }
+                    if (filtered.isNotEmpty() && bestStaleFallback == null) {
+                        bestStaleFallback = seedId to filtered
+                    }
                 }
             }
-        }
 
-        // Pass 2: select a fetch seed not yet exhausted/cooling down and make at most one
-        // single-flight batch provider call.
-        val fetchSeed = orderedSeeds.firstOrNull { it !in request.usedSeedVideoIds }
-            ?: orderedSeeds.first()
-        val fetchCacheKey = cacheKeyFor(request, fetchSeed)
+            // Pass 2: select a fetch seed not yet exhausted/cooling down and make at most one
+            // single-flight batch provider call.
+            val fetchSeed =
+                orderedSeeds.firstOrNull { it !in request.usedSeedVideoIds }
+                    ?: orderedSeeds.first()
+            val fetchCacheKey = cacheKeyFor(request, fetchSeed)
 
-        val seedCooldown = seedCooldowns[fetchCacheKey]
-        if (http.isCoolingDown("ytmusic", now) || (seedCooldown != null && seedCooldown.untilEpochMs > now)) {
-            val remainingMs = ((seedCooldown?.untilEpochMs ?: (now + RATE_LIMIT_COOLDOWN_MS)) - now)
-                .coerceAtLeast(1_000L)
-            bestStaleFallback?.let { (staleSeed, staleFiltered) ->
-                metrics.staleCacheHits.incrementAndGet()
+            val seedCooldown = seedCooldowns[fetchCacheKey]
+            if (http.isCoolingDown("ytmusic", now) || (seedCooldown != null && seedCooldown.untilEpochMs > now)) {
+                val remainingMs =
+                    ((seedCooldown?.untilEpochMs ?: (now + RATE_LIMIT_COOLDOWN_MS)) - now)
+                        .coerceAtLeast(1_000L)
+                bestStaleFallback?.let { (staleSeed, staleFiltered) ->
+                    metrics.staleCacheHits.incrementAndGet()
+                    return@withContext QueueRecommendationBatchResult(
+                        tracks = staleFiltered.map { it.toQueueEntry() },
+                        usedSeedVideoId = staleSeed,
+                        fromCache = true,
+                        providerCalled = false,
+                        cooldownActive = true,
+                        retryAfterMs = remainingMs,
+                    )
+                }
                 return@withContext QueueRecommendationBatchResult(
-                    tracks = staleFiltered.map { it.toQueueEntry() },
-                    usedSeedVideoId = staleSeed,
-                    fromCache = true,
+                    tracks = emptyList(),
+                    usedSeedVideoId = fetchSeed,
+                    fromCache = false,
                     providerCalled = false,
                     cooldownActive = true,
                     retryAfterMs = remainingMs,
+                    errorMessage = "Recommendation provider cooldown active.",
                 )
             }
-            return@withContext QueueRecommendationBatchResult(
-                tracks = emptyList(),
-                usedSeedVideoId = fetchSeed,
-                fromCache = false,
-                providerCalled = false,
-                cooldownActive = true,
-                retryAfterMs = remainingMs,
-                errorMessage = "Recommendation provider cooldown active.",
-            )
-        }
 
-        metrics.cacheMisses.incrementAndGet()
+            metrics.cacheMisses.incrementAndGet()
 
-        return@withContext try {
-            val fetchedPool = http.singleFlight("ytm:queue-rec:$fetchCacheKey") {
-                val radioRaw = catalog.radioItemsJson(fetchSeed, CANDIDATE_POOL_LIMIT)
-                var parsed = parseRadioArray(radioRaw)
-                if (parsed.size < QueueRecommendationRequest.MIN_BATCH_SIZE &&
-                    !request.seedArtist.isNullOrBlank() &&
-                    fetchSeed == request.seedVideoId.trim()
-                ) {
-                    val searchFallback = runCatching {
-                        catalog.searchJson(request.seedArtist.trim(), CANDIDATE_POOL_LIMIT)
-                    }.getOrNull()
-                    if (!searchFallback.isNullOrBlank()) {
-                        val searchCandidates = parseSearchEnvelope(searchFallback)
-                        val seen = parsed.mapTo(HashSet()) { it.videoId }
-                        val combined = parsed.toMutableList()
-                        for (c in searchCandidates) {
-                            if (seen.add(c.videoId)) combined.add(c)
+            return@withContext try {
+                val fetchedPool =
+                    http.singleFlight("ytm:queue-rec:$fetchCacheKey") {
+                        val radioRaw = catalog.radioItemsJson(fetchSeed, CANDIDATE_POOL_LIMIT)
+                        var parsed = parseRadioArray(radioRaw)
+                        if (parsed.size < QueueRecommendationRequest.MIN_BATCH_SIZE &&
+                            !request.seedArtist.isNullOrBlank() &&
+                            fetchSeed == request.seedVideoId.trim()
+                        ) {
+                            val searchFallback =
+                                runCatching {
+                                    catalog.searchJson(request.seedArtist.trim(), CANDIDATE_POOL_LIMIT)
+                                }.getOrNull()
+                            if (!searchFallback.isNullOrBlank()) {
+                                val searchCandidates = parseSearchEnvelope(searchFallback)
+                                val seen = parsed.mapTo(HashSet()) { it.videoId }
+                                val combined = parsed.toMutableList()
+                                for (c in searchCandidates) {
+                                    if (seen.add(c.videoId)) combined.add(c)
+                                }
+                                parsed = combined
+                            }
                         }
-                        parsed = combined
+                        if (parsed.isNotEmpty()) {
+                            writeCachedPool(fetchCacheKey, parsed, clock())
+                        }
+                        parsed
                     }
-                }
-                if (parsed.isNotEmpty()) {
-                    writeCachedPool(fetchCacheKey, parsed, clock())
-                }
-                parsed
-            }
 
-            seedCooldowns.remove(fetchCacheKey)
-            val ranked = RecommendationRanker.selectBatch(
-                candidates = fetchedPool,
-                request = request,
-                signals = signals,
-            )
-            QueueRecommendationBatchResult(
-                tracks = ranked.map { it.toQueueEntry() },
-                usedSeedVideoId = fetchSeed,
-                fromCache = false,
-                providerCalled = true,
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (httpErr: BackendHttpException) {
-            val isRateLimited = httpErr.kind == BackendHttpException.Kind.RATE_LIMITED
-            val prevFailures = seedCooldowns[fetchCacheKey]?.consecutiveFailures ?: 0
-            val nextFailures = prevFailures + 1
-            val cooldownDuration = if (isRateLimited) {
-                RATE_LIMIT_COOLDOWN_MS
-            } else {
-                minOf(
-                    MAX_FAILURE_COOLDOWN_MS,
-                    BASE_FAILURE_COOLDOWN_MS * (1L shl (nextFailures - 1).coerceIn(0, 3)),
+                seedCooldowns.remove(fetchCacheKey)
+                val ranked =
+                    RecommendationRanker.selectBatch(
+                        candidates = fetchedPool,
+                        request = request,
+                        signals = signals,
+                    )
+                QueueRecommendationBatchResult(
+                    tracks = ranked.map { it.toQueueEntry() },
+                    usedSeedVideoId = fetchSeed,
+                    fromCache = false,
+                    providerCalled = true,
                 )
-            }
-            seedCooldowns[fetchCacheKey] = CooldownState(
-                untilEpochMs = clock() + cooldownDuration,
-                consecutiveFailures = nextFailures,
-            )
-            bestStaleFallback?.let { (staleSeed, staleFiltered) ->
-                metrics.staleCacheHits.incrementAndGet()
-                return@withContext QueueRecommendationBatchResult(
-                    tracks = staleFiltered.map { it.toQueueEntry() },
-                    usedSeedVideoId = staleSeed,
-                    fromCache = true,
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (httpErr: BackendHttpException) {
+                val isRateLimited = httpErr.kind == BackendHttpException.Kind.RATE_LIMITED
+                val prevFailures = seedCooldowns[fetchCacheKey]?.consecutiveFailures ?: 0
+                val nextFailures = prevFailures + 1
+                val cooldownDuration =
+                    if (isRateLimited) {
+                        RATE_LIMIT_COOLDOWN_MS
+                    } else {
+                        minOf(
+                            MAX_FAILURE_COOLDOWN_MS,
+                            BASE_FAILURE_COOLDOWN_MS * (1L shl (nextFailures - 1).coerceIn(0, 3)),
+                        )
+                    }
+                seedCooldowns[fetchCacheKey] =
+                    CooldownState(
+                        untilEpochMs = clock() + cooldownDuration,
+                        consecutiveFailures = nextFailures,
+                    )
+                bestStaleFallback?.let { (staleSeed, staleFiltered) ->
+                    metrics.staleCacheHits.incrementAndGet()
+                    return@withContext QueueRecommendationBatchResult(
+                        tracks = staleFiltered.map { it.toQueueEntry() },
+                        usedSeedVideoId = staleSeed,
+                        fromCache = true,
+                        providerCalled = true,
+                        cooldownActive = true,
+                        retryAfterMs = cooldownDuration,
+                        errorMessage = httpErr.message,
+                    )
+                }
+                QueueRecommendationBatchResult(
+                    tracks = emptyList(),
+                    usedSeedVideoId = fetchSeed,
+                    fromCache = false,
                     providerCalled = true,
                     cooldownActive = true,
                     retryAfterMs = cooldownDuration,
-                    errorMessage = httpErr.message,
+                    errorMessage = httpErr.message ?: "Recommendation provider request failed.",
                 )
-            }
-            QueueRecommendationBatchResult(
-                tracks = emptyList(),
-                usedSeedVideoId = fetchSeed,
-                fromCache = false,
-                providerCalled = true,
-                cooldownActive = true,
-                retryAfterMs = cooldownDuration,
-                errorMessage = httpErr.message ?: "Recommendation provider request failed.",
-            )
-        } catch (error: CatalogUnavailableException) {
-            val prevFailures = seedCooldowns[fetchCacheKey]?.consecutiveFailures ?: 0
-            val nextFailures = prevFailures + 1
-            val cooldownDuration = minOf(
-                MAX_FAILURE_COOLDOWN_MS,
-                BASE_FAILURE_COOLDOWN_MS * (1L shl (nextFailures - 1).coerceIn(0, 3)),
-            )
-            seedCooldowns[fetchCacheKey] = CooldownState(
-                untilEpochMs = clock() + cooldownDuration,
-                consecutiveFailures = nextFailures,
-            )
-            bestStaleFallback?.let { (staleSeed, staleFiltered) ->
-                metrics.staleCacheHits.incrementAndGet()
-                return@withContext QueueRecommendationBatchResult(
-                    tracks = staleFiltered.map { it.toQueueEntry() },
-                    usedSeedVideoId = staleSeed,
-                    fromCache = true,
+            } catch (error: CatalogUnavailableException) {
+                val prevFailures = seedCooldowns[fetchCacheKey]?.consecutiveFailures ?: 0
+                val nextFailures = prevFailures + 1
+                val cooldownDuration =
+                    minOf(
+                        MAX_FAILURE_COOLDOWN_MS,
+                        BASE_FAILURE_COOLDOWN_MS * (1L shl (nextFailures - 1).coerceIn(0, 3)),
+                    )
+                seedCooldowns[fetchCacheKey] =
+                    CooldownState(
+                        untilEpochMs = clock() + cooldownDuration,
+                        consecutiveFailures = nextFailures,
+                    )
+                bestStaleFallback?.let { (staleSeed, staleFiltered) ->
+                    metrics.staleCacheHits.incrementAndGet()
+                    return@withContext QueueRecommendationBatchResult(
+                        tracks = staleFiltered.map { it.toQueueEntry() },
+                        usedSeedVideoId = staleSeed,
+                        fromCache = true,
+                        providerCalled = true,
+                        cooldownActive = true,
+                        retryAfterMs = cooldownDuration,
+                        errorMessage = error.message,
+                    )
+                }
+                QueueRecommendationBatchResult(
+                    tracks = emptyList(),
+                    usedSeedVideoId = fetchSeed,
+                    fromCache = false,
                     providerCalled = true,
                     cooldownActive = true,
                     retryAfterMs = cooldownDuration,
-                    errorMessage = error.message,
+                    errorMessage = error.message ?: "Catalog recommendations unavailable.",
                 )
             }
-            QueueRecommendationBatchResult(
-                tracks = emptyList(),
-                usedSeedVideoId = fetchSeed,
-                fromCache = false,
-                providerCalled = true,
-                cooldownActive = true,
-                retryAfterMs = cooldownDuration,
-                errorMessage = error.message ?: "Catalog recommendations unavailable.",
-            )
         }
-    }
 
     private fun buildSeedOrder(request: QueueRecommendationRequest): List<String> {
         val result = ArrayList<String>(1 + request.alternateSeedVideoIds.size)
@@ -499,15 +544,19 @@ class QueueRecommendationRepository(
 
     private suspend fun loadUserSignals(now: Long): QueueRecommendationUserSignals {
         val recent = runCatching { store.recentlyPlayed(RECENT_HISTORY_LIMIT) }.getOrElse { emptyList() }
-        val topArtists = runCatching {
-            store.topArtists(sinceEpochMs = (now - THIRTY_DAYS_MS).coerceAtLeast(0L), limit = TOP_ARTISTS_LIMIT)
-        }.getOrElse { emptyList() }
+        val topArtists =
+            runCatching {
+                store.topArtists(sinceEpochMs = (now - THIRTY_DAYS_MS).coerceAtLeast(0L), limit = TOP_ARTISTS_LIMIT)
+            }.getOrElse { emptyList() }
         val liked = runCatching { store.likedSongsSnapshot(LIKED_SNAPSHOT_LIMIT) }.getOrElse { emptyList() }
 
         val recentIds = HashSet<String>(recent.size)
         val recentSigs = HashSet<String>(recent.size)
         for (row in recent) {
-            row.videoId.trim().takeIf { it.isNotEmpty() }?.let { recentIds.add(it) }
+            row.videoId
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { recentIds.add(it) }
             RecommendationRanker.signatureKey(row.title, row.artist)?.let { recentSigs.add(it) }
         }
 
@@ -521,7 +570,10 @@ class QueueRecommendationRepository(
         val likedIds = HashSet<String>(liked.size)
         val likedArtists = HashSet<String>(liked.size)
         for (entity in liked) {
-            entity.videoId?.trim()?.takeIf { it.isNotEmpty() }?.let { likedIds.add(it) }
+            entity.videoId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { likedIds.add(it) }
             likedArtists.addAll(RecommendationRanker.normalizeArtistList(entity.artist))
         }
 
@@ -543,11 +595,12 @@ class QueueRecommendationRepository(
         }
         val entity = runCatching { store.albumCache(cacheKey) }.getOrNull() ?: return null
         val decoded = decodePoolJson(entity.payloadJson) ?: return null
-        val entry = MemoryPoolEntry(
-            candidates = decoded,
-            fetchedAtEpochMs = entity.fetchedAtEpochMs,
-            expiresAtEpochMs = entity.expiresAtEpochMs,
-        )
+        val entry =
+            MemoryPoolEntry(
+                candidates = decoded,
+                fetchedAtEpochMs = entity.fetchedAtEpochMs,
+                expiresAtEpochMs = entity.expiresAtEpochMs,
+            )
         synchronized(memoryCache) {
             memoryCache[cacheKey] = entry
         }
@@ -560,11 +613,12 @@ class QueueRecommendationRepository(
         now: Long,
     ) {
         val expiresAt = now + cacheTtlMs
-        val entry = MemoryPoolEntry(
-            candidates = candidates,
-            fetchedAtEpochMs = now,
-            expiresAtEpochMs = expiresAt,
-        )
+        val entry =
+            MemoryPoolEntry(
+                candidates = candidates,
+                fetchedAtEpochMs = now,
+                expiresAtEpochMs = expiresAt,
+            )
         synchronized(memoryCache) {
             memoryCache[cacheKey] = entry
         }
@@ -591,15 +645,19 @@ class QueueRecommendationRepository(
             val obj = arr.optJSONObject(i) ?: continue
             val kind = obj.optString("kind").trim()
             if (kind.isNotEmpty() && !kind.equals("song", ignoreCase = true)) continue
-            val videoId = obj.optString("id")
-                .ifBlank { obj.optString("providerId") }
-                .trim()
+            val videoId =
+                obj
+                    .optString("id")
+                    .ifBlank { obj.optString("providerId") }
+                    .trim()
             val title = obj.optString("title").trim()
             if (videoId.isEmpty() || title.isEmpty()) continue
             val artist = extractArtistString(obj)
-            val sourceUrl = obj.optString("sourceUrl")
-                .trim()
-                .ifBlank { "https://www.youtube.com/watch?v=$videoId" }
+            val sourceUrl =
+                obj
+                    .optString("sourceUrl")
+                    .trim()
+                    .ifBlank { "https://www.youtube.com/watch?v=$videoId" }
             val durationMs = obj.optLong("durationMs", -1L).takeIf { it > 0L }
             val artworkUrl = obj.optString("artworkUrl").trim().takeIf { it.isNotEmpty() }
             val album = obj.optString("album").trim().takeIf { it.isNotEmpty() }
@@ -633,9 +691,11 @@ class QueueRecommendationRepository(
             val title = obj.optString("title").trim()
             if (videoId.isEmpty() || title.isEmpty()) continue
             val artist = extractArtistString(obj)
-            val sourceUrl = obj.optString("sourceUrl")
-                .trim()
-                .ifBlank { "https://www.youtube.com/watch?v=$videoId" }
+            val sourceUrl =
+                obj
+                    .optString("sourceUrl")
+                    .trim()
+                    .ifBlank { "https://www.youtube.com/watch?v=$videoId" }
             val durationMs = obj.optLong("durationMs", -1L).takeIf { it > 0L }
             val artworkUrl = obj.optString("artworkUrl").trim().takeIf { it.isNotEmpty() }
             val album = obj.optString("album").trim().takeIf { it.isNotEmpty() }
@@ -662,11 +722,12 @@ class QueueRecommendationRepository(
             val names = ArrayList<String>(arr.length())
             for (j in 0 until arr.length()) {
                 val item = arr.opt(j)
-                val name = when (item) {
-                    is JSONObject -> item.optString("name").trim()
-                    is String -> item.trim()
-                    else -> ""
-                }
+                val name =
+                    when (item) {
+                        is JSONObject -> item.optString("name").trim()
+                        is String -> item.trim()
+                        else -> ""
+                    }
                 if (name.isNotEmpty()) names.add(name)
             }
             if (names.isNotEmpty()) return names.joinToString(", ")
@@ -677,13 +738,14 @@ class QueueRecommendationRepository(
     private fun encodePoolJson(candidates: List<RecommendedTrackCandidate>): String {
         val arr = JSONArray()
         for (item in candidates) {
-            val obj = JSONObject()
-                .put("videoId", item.videoId)
-                .put("title", item.title)
-                .put("artist", item.artist)
-                .put("sourceUrl", item.sourceUrl)
-                .put("baseRankIndex", item.baseRankIndex)
-                .put("sourceKind", item.sourceKind)
+            val obj =
+                JSONObject()
+                    .put("videoId", item.videoId)
+                    .put("title", item.title)
+                    .put("artist", item.artist)
+                    .put("sourceUrl", item.sourceUrl)
+                    .put("baseRankIndex", item.baseRankIndex)
+                    .put("sourceKind", item.sourceKind)
             item.album?.let { obj.put("album", it) }
             item.durationMs?.let { obj.put("durationMs", it) }
             item.artworkUrl?.let { obj.put("artworkUrl", it) }
@@ -695,35 +757,39 @@ class QueueRecommendationRepository(
             .toString()
     }
 
-    private fun decodePoolJson(raw: String): List<RecommendedTrackCandidate>? = runCatching {
-        val root = JSONObject(raw)
-        if (root.optString("algoVersion") != ALGO_VERSION) return null
-        val arr = root.optJSONArray("candidates") ?: return null
-        val list = ArrayList<RecommendedTrackCandidate>(arr.length())
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val videoId = obj.optString("videoId").trim()
-            val title = obj.optString("title").trim()
-            val sourceUrl = obj.optString("sourceUrl").trim()
-            if (videoId.isEmpty() || title.isEmpty() || sourceUrl.isEmpty()) continue
-            list.add(
-                RecommendedTrackCandidate(
-                    videoId = videoId,
-                    title = title,
-                    artist = obj.optString("artist").trim(),
-                    album = obj.optString("album").trim().takeIf { it.isNotEmpty() },
-                    durationMs = obj.optLong("durationMs", -1L).takeIf { it > 0L },
-                    artworkUrl = obj.optString("artworkUrl").trim().takeIf { it.isNotEmpty() },
-                    sourceUrl = sourceUrl,
-                    baseRankIndex = obj.optInt("baseRankIndex", i),
-                    sourceKind = obj.optString("sourceKind", "ytmusic_radio"),
-                ),
-            )
-        }
-        list
-    }.getOrNull()
+    private fun decodePoolJson(raw: String): List<RecommendedTrackCandidate>? =
+        runCatching {
+            val root = JSONObject(raw)
+            if (root.optString("algoVersion") != ALGO_VERSION) return null
+            val arr = root.optJSONArray("candidates") ?: return null
+            val list = ArrayList<RecommendedTrackCandidate>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val videoId = obj.optString("videoId").trim()
+                val title = obj.optString("title").trim()
+                val sourceUrl = obj.optString("sourceUrl").trim()
+                if (videoId.isEmpty() || title.isEmpty() || sourceUrl.isEmpty()) continue
+                list.add(
+                    RecommendedTrackCandidate(
+                        videoId = videoId,
+                        title = title,
+                        artist = obj.optString("artist").trim(),
+                        album = obj.optString("album").trim().takeIf { it.isNotEmpty() },
+                        durationMs = obj.optLong("durationMs", -1L).takeIf { it > 0L },
+                        artworkUrl = obj.optString("artworkUrl").trim().takeIf { it.isNotEmpty() },
+                        sourceUrl = sourceUrl,
+                        baseRankIndex = obj.optInt("baseRankIndex", i),
+                        sourceKind = obj.optString("sourceKind", "ytmusic_radio"),
+                    ),
+                )
+            }
+            list
+        }.getOrNull()
 
-    private fun cacheKeyFor(request: QueueRecommendationRequest, seedId: String): String =
+    private fun cacheKeyFor(
+        request: QueueRecommendationRequest,
+        seedId: String,
+    ): String =
         "rec:$ALGO_VERSION:${sanitizeKey(request.userScope)}:" +
             "${sanitizeKey(request.provider)}:${sanitizeKey(request.region)}:${sanitizeKey(seedId)}"
 

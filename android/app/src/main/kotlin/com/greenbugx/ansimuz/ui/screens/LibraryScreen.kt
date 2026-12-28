@@ -74,21 +74,24 @@ fun LibraryScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            top = 12.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        contentPadding =
+            PaddingValues(
+                top = 12.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         item(key = "library_header", contentType = "library_header") {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(
@@ -171,9 +174,10 @@ fun LibraryScreen(
                         key = { "liked_pl:${it.playlistId}" },
                         contentType = { "liked_playlist_card" },
                     ) { playlist ->
-                        val subtitle = playlist.owner?.takeIf { it.isNotBlank() }
-                            ?: playlist.trackCount?.let { "$it tracks" }
-                            ?: "Playlist"
+                        val subtitle =
+                            playlist.owner?.takeIf { it.isNotBlank() }
+                                ?: playlist.trackCount?.let { "$it tracks" }
+                                ?: "Playlist"
                         LibrarySquareShelfCard(
                             title = playlist.title,
                             subtitle = subtitle,
@@ -277,10 +281,11 @@ fun LibraryScreen(
                             key = { "liked_alb:${it.albumId}" },
                             contentType = { "liked_album_card" },
                         ) { album ->
-                            val subtitle = listOfNotNull(
-                                album.artist.takeIf { it.isNotBlank() },
-                                album.year?.takeIf { it.isNotBlank() },
-                            ).joinToString(" · ").ifBlank { "Album" }
+                            val subtitle =
+                                listOfNotNull(
+                                    album.artist.takeIf { it.isNotBlank() },
+                                    album.year?.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ").ifBlank { "Album" }
                             LibrarySquareShelfCard(
                                 title = album.title,
                                 subtitle = subtitle,
@@ -315,15 +320,17 @@ private fun LibraryShortcutCard(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .height(58.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+        modifier =
+            modifier
+                .height(58.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -352,13 +359,14 @@ private fun LibrarySquareShelfCard(
     coverContent: @Composable () -> Unit,
 ) {
     Column(
-        modifier = Modifier
-            .width(150.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
+        modifier =
+            Modifier
+                .width(150.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                ),
     ) {
         Box(modifier = Modifier.size(150.dp)) {
             coverContent()
@@ -384,5 +392,4 @@ private fun LibrarySquareShelfCard(
     }
 }
 
-private fun songCountLabel(count: Int): String =
-    if (count == 1) "1 song" else "$count songs"
+private fun songCountLabel(count: Int): String = if (count == 1) "1 song" else "$count songs"

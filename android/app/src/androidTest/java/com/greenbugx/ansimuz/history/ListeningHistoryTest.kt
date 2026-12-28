@@ -49,7 +49,6 @@ import java.util.concurrent.atomic.AtomicReference
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class ListeningHistoryTest {
-
     private val app: AnsimuzApplication
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
 
@@ -79,7 +78,9 @@ class ListeningHistoryTest {
         }
     }
 
-    private class StubStreamResolver(private val durationSeconds: Double) : StreamResolver {
+    private class StubStreamResolver(
+        private val durationSeconds: Double,
+    ) : StreamResolver {
         override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> =
             CompletableFuture.completedFuture(
                 ResolvedAudioStream(
@@ -99,7 +100,9 @@ class ListeningHistoryTest {
             )
     }
 
-    private class ByteArrayDataSource(private val data: ByteArray) : BaseDataSource(false) {
+    private class ByteArrayDataSource(
+        private val data: ByteArray,
+    ) : BaseDataSource(false) {
         private var uri: Uri? = null
         private var readPosition = 0
         private var bytesRemaining = 0
@@ -110,17 +113,22 @@ class ListeningHistoryTest {
             transferInitializing(dataSpec)
             val start = dataSpec.position.toInt().coerceIn(0, data.size)
             readPosition = start
-            bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                dataSpec.length.toInt().coerceAtMost(data.size - start)
-            } else {
-                data.size - start
-            }
+            bytesRemaining =
+                if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    dataSpec.length.toInt().coerceAtMost(data.size - start)
+                } else {
+                    data.size - start
+                }
             opened = true
             transferStarted(dataSpec)
             return bytesRemaining.toLong()
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
             if (length == 0) return 0
             if (bytesRemaining == 0) return C.RESULT_END_OF_INPUT
             val toRead = minOf(length, bytesRemaining)
@@ -144,11 +152,16 @@ class ListeningHistoryTest {
 
     private fun singleWavProvider(wav: ByteArray): HttpDataSourceFactoryProvider =
         object : HttpDataSourceFactoryProvider {
-            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
-                DataSource.Factory { ByteArrayDataSource(wav) }
+            override fun create(
+                userAgent: String?,
+                requestHeaders: Map<String, String>,
+            ): DataSource.Factory = DataSource.Factory { ByteArrayDataSource(wav) }
         }
 
-    private fun generateSilentWav(durationSeconds: Int, sampleRate: Int = 16_000): ByteArray {
+    private fun generateSilentWav(
+        durationSeconds: Int,
+        sampleRate: Int = 16_000,
+    ): ByteArray {
         val channels = 1
         val bitsPerSample = 16
         val byteRate = sampleRate * channels * (bitsPerSample / 8)
@@ -193,11 +206,12 @@ class ListeningHistoryTest {
     ) {
         val matched = AtomicReference<PlaybackSnapshot?>(null)
         val latch = CountDownLatch(1)
-        val listener = PlaybackListener { snap ->
-            if (predicate(snap) && matched.compareAndSet(null, snap)) {
-                latch.countDown()
+        val listener =
+            PlaybackListener { snap ->
+                if (predicate(snap) && matched.compareAndSet(null, snap)) {
+                    latch.countDown()
+                }
             }
-        }
         controller.addListener(listener)
         try {
             var current: PlaybackSnapshot? = null
@@ -212,99 +226,104 @@ class ListeningHistoryTest {
     }
 
     @Test
-    fun recordPlayUpsertsTrackAndAppendsOnePlayPerListen() = runBlocking {
-        dao.recordPlay(TrackEntity(videoId = "v1", title = "Song A", artist = "Artist A", artworkUrl = ""), 1_000L)
-        dao.recordPlay(
-            TrackEntity(
-                videoId = "v1",
-                title = "Song A (Remaster)",
-                artist = "Artist A",
-                artworkUrl = "https://i.ytimg.com/a.jpg",
-            ),
-            2_000L,
-        )
-        dao.recordPlay(TrackEntity(videoId = "v2", title = "Song B", artist = "Artist B", artworkUrl = ""), 1_500L)
-
-        assertEquals(listOf("v1", "v2"), dao.allTracks().map { it.videoId }.sorted())
-        val v1 = dao.trackFor("v1")!!
-        assertEquals("Song A (Remaster)", v1.title)
-        assertEquals("https://i.ytimg.com/a.jpg", v1.artworkUrl)
-
-        assertEquals(2, dao.playCountFor("v1"))
-        assertEquals(1, dao.playCountFor("v2"))
-        val plays = dao.allPlays()
-        assertEquals(listOf(1_000L, 1_500L, 2_000L), plays.map { it.playedAtEpochMs })
-        assertTrue("Auto-generated play IDs must be assigned", plays.all { it.id > 0L })
-    }
-
-    @Test
-    fun historyQueriesApplyPlayCountsAndTimeWindows() = runBlocking {
-        val now = 1_000_000_000_000L
-        val day = 24L * 60L * 60L * 1000L
-        val week = 7L * day
-
-        // Played three times in the last week.
-        repeat(3) { index ->
-            dao.recordPlay(
-                TrackEntity("repeat", "Repeat Song", "Artist R", ""),
-                now - (index + 1) * day,
-            )
-        }
-        // Five old plays, all older than three weeks.
-        repeat(5) { index ->
-            dao.recordPlay(
-                TrackEntity("old", "Old Favourite", "Artist O", ""),
-                now - 30L * day + index * day,
-            )
-        }
-        // One fresh single play.
-        dao.recordPlay(TrackEntity("fresh", "Fresh Song", "Artist F", ""), now)
-
-        val recent = dao.recentlyPlayed(limit = 10)
-        assertEquals(listOf("fresh", "repeat", "old"), recent.map { it.videoId })
-        assertEquals(3, recent.first { it.videoId == "repeat" }.playCount)
-
-        val speedDial = dao.speedDial(sinceEpochMs = now - 30L * day, limit = 9)
-        assertEquals(listOf("old", "repeat", "fresh"), speedDial.map { it.videoId })
-        assertEquals(5, speedDial.first().playCount)
-
-        val onRepeat = dao.onRepeat(sinceEpochMs = now - week, minPlays = 3, limit = 12)
-        assertEquals(listOf("repeat"), onRepeat.map { it.videoId })
-        assertEquals(3, onRepeat.single().playCount)
-
-        val forgotten = dao.forgottenFavourites(beforeEpochMs = now - 21L * day, minPlays = 5, limit = 12)
-        assertEquals(listOf("old"), forgotten.map { it.videoId })
-    }
-
-    @Test
-    fun observeHomeRowsEmitsLiveUpdatesWhenPlaysAreRecorded() = runBlocking {
-        val repo = ListeningHistoryRepository(app)
-        val initial = repo.observeHomeRows().first()
-        assertTrue(initial.isEmpty)
-
-        val nextEmission = kotlinx.coroutines.CompletableDeferred<HomeHistoryRows>()
-        val collector = launch {
-            val updated = repo.observeHomeRows().drop(1).first { rows ->
-                rows.recentlyPlayed.any { it.videoId == "live1" }
-            }
-            nextEmission.complete(updated)
-        }
-        try {
+    fun recordPlayUpsertsTrackAndAppendsOnePlayPerListen() =
+        runBlocking {
+            dao.recordPlay(TrackEntity(videoId = "v1", title = "Song A", artist = "Artist A", artworkUrl = ""), 1_000L)
             dao.recordPlay(
                 TrackEntity(
-                    videoId = "live1",
-                    title = "Live Track",
-                    artist = "Live Artist",
-                    artworkUrl = "https://i.ytimg.com/vi/live1/hqdefault.jpg",
+                    videoId = "v1",
+                    title = "Song A (Remaster)",
+                    artist = "Artist A",
+                    artworkUrl = "https://i.ytimg.com/a.jpg",
                 ),
-                System.currentTimeMillis(),
+                2_000L,
             )
-            val rows = withTimeout(5_000L) { nextEmission.await() }
-            assertEquals(listOf("live1"), rows.recentlyPlayed.map { it.videoId })
-        } finally {
-            collector.cancel()
+            dao.recordPlay(TrackEntity(videoId = "v2", title = "Song B", artist = "Artist B", artworkUrl = ""), 1_500L)
+
+            assertEquals(listOf("v1", "v2"), dao.allTracks().map { it.videoId }.sorted())
+            val v1 = dao.trackFor("v1")!!
+            assertEquals("Song A (Remaster)", v1.title)
+            assertEquals("https://i.ytimg.com/a.jpg", v1.artworkUrl)
+
+            assertEquals(2, dao.playCountFor("v1"))
+            assertEquals(1, dao.playCountFor("v2"))
+            val plays = dao.allPlays()
+            assertEquals(listOf(1_000L, 1_500L, 2_000L), plays.map { it.playedAtEpochMs })
+            assertTrue("Auto-generated play IDs must be assigned", plays.all { it.id > 0L })
         }
-    }
+
+    @Test
+    fun historyQueriesApplyPlayCountsAndTimeWindows() =
+        runBlocking {
+            val now = 1_000_000_000_000L
+            val day = 24L * 60L * 60L * 1000L
+            val week = 7L * day
+
+            // Played three times in the last week.
+            repeat(3) { index ->
+                dao.recordPlay(
+                    TrackEntity("repeat", "Repeat Song", "Artist R", ""),
+                    now - (index + 1) * day,
+                )
+            }
+            // Five old plays, all older than three weeks.
+            repeat(5) { index ->
+                dao.recordPlay(
+                    TrackEntity("old", "Old Favourite", "Artist O", ""),
+                    now - 30L * day + index * day,
+                )
+            }
+            // One fresh single play.
+            dao.recordPlay(TrackEntity("fresh", "Fresh Song", "Artist F", ""), now)
+
+            val recent = dao.recentlyPlayed(limit = 10)
+            assertEquals(listOf("fresh", "repeat", "old"), recent.map { it.videoId })
+            assertEquals(3, recent.first { it.videoId == "repeat" }.playCount)
+
+            val speedDial = dao.speedDial(sinceEpochMs = now - 30L * day, limit = 9)
+            assertEquals(listOf("old", "repeat", "fresh"), speedDial.map { it.videoId })
+            assertEquals(5, speedDial.first().playCount)
+
+            val onRepeat = dao.onRepeat(sinceEpochMs = now - week, minPlays = 3, limit = 12)
+            assertEquals(listOf("repeat"), onRepeat.map { it.videoId })
+            assertEquals(3, onRepeat.single().playCount)
+
+            val forgotten = dao.forgottenFavourites(beforeEpochMs = now - 21L * day, minPlays = 5, limit = 12)
+            assertEquals(listOf("old"), forgotten.map { it.videoId })
+        }
+
+    @Test
+    fun observeHomeRowsEmitsLiveUpdatesWhenPlaysAreRecorded() =
+        runBlocking {
+            val repo = ListeningHistoryRepository(app)
+            val initial = repo.observeHomeRows().first()
+            assertTrue(initial.isEmpty)
+
+            val nextEmission = kotlinx.coroutines.CompletableDeferred<HomeHistoryRows>()
+            val collector =
+                launch {
+                    val updated =
+                        repo.observeHomeRows().drop(1).first { rows ->
+                            rows.recentlyPlayed.any { it.videoId == "live1" }
+                        }
+                    nextEmission.complete(updated)
+                }
+            try {
+                dao.recordPlay(
+                    TrackEntity(
+                        videoId = "live1",
+                        title = "Live Track",
+                        artist = "Live Artist",
+                        artworkUrl = "https://i.ytimg.com/vi/live1/hqdefault.jpg",
+                    ),
+                    System.currentTimeMillis(),
+                )
+                val rows = withTimeout(5_000L) { nextEmission.await() }
+                assertEquals(listOf("live1"), rows.recentlyPlayed.map { it.videoId })
+            } finally {
+                collector.cancel()
+            }
+        }
 
     @Test
     fun serviceSkippedShortTracksNeverRecordPlays() {
@@ -315,13 +334,14 @@ class ListeningHistoryTest {
         val controller = AnsimuzPlaybackController(app)
         try {
             controller.connect().get(10L, TimeUnit.SECONDS)
-            val entry = QueueEntry.create(
-                sourceUrl = "https://www.youtube.com/watch?v=shortvid01",
-                mediaId = "shortvid01",
-                title = "Short Song",
-                artist = "Short Artist",
-                durationMs = 5_000L,
-            )
+            val entry =
+                QueueEntry.create(
+                    sourceUrl = "https://www.youtube.com/watch?v=shortvid01",
+                    mediaId = "shortvid01",
+                    title = "Short Song",
+                    artist = "Short Artist",
+                    durationMs = 5_000L,
+                )
             controller.replaceQueue(listOf(entry), startIndex = 0, autoPlay = true).get(10L, TimeUnit.SECONDS)
             awaitState(controller, description = "short track ENDED") { it.state == PlaybackState.ENDED }
             Thread.sleep(3_000L)
@@ -344,14 +364,15 @@ class ListeningHistoryTest {
         val controller = AnsimuzPlaybackController(app)
         try {
             controller.connect().get(10L, TimeUnit.SECONDS)
-            val entry = QueueEntry.create(
-                sourceUrl = "https://www.youtube.com/watch?v=histvid001",
-                mediaId = "histvid001",
-                title = "History Integration Song",
-                artist = "History Artist",
-                durationMs = 40_000L,
-                artworkUri = "https://i.ytimg.com/vi/histvid001/hqdefault.jpg",
-            )
+            val entry =
+                QueueEntry.create(
+                    sourceUrl = "https://www.youtube.com/watch?v=histvid001",
+                    mediaId = "histvid001",
+                    title = "History Integration Song",
+                    artist = "History Artist",
+                    durationMs = 40_000L,
+                    artworkUri = "https://i.ytimg.com/vi/histvid001/hqdefault.jpg",
+                )
             controller.replaceQueue(listOf(entry), startIndex = 0, autoPlay = true).get(10L, TimeUnit.SECONDS)
 
             awaitCondition(timeoutMs = 75_000L, description = "play row recorded after ~30s of listening") {

@@ -20,11 +20,11 @@ import kotlinx.coroutines.sync.withPermit
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
-import java.net.SocketTimeoutException as JavaSocketTimeoutException
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import java.net.SocketTimeoutException as JavaSocketTimeoutException
 
 /**
  * Outcome of a single bounded HTTP GET request for a lyrics provider.
@@ -60,39 +60,39 @@ internal class LyricsHttpClient(
     private val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) : Closeable {
-
     private val semaphore = Semaphore(maxConcurrentRequests.coerceAtLeast(1))
 
-    private val client: HttpClient = if (engine != null) {
-        HttpClient(engine) {
-            expectSuccess = false
-            followRedirects = true
-            install(HttpTimeout) {
-                connectTimeoutMillis = CONNECT_TIMEOUT_MS
-                requestTimeoutMillis = CALL_TIMEOUT_MS
-                socketTimeoutMillis = CALL_TIMEOUT_MS
-            }
-        }
-    } else {
-        HttpClient(OkHttp) {
-            expectSuccess = false
-            followRedirects = true
-            engine {
-                config {
-                    connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    readTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    writeTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    retryOnConnectionFailure(false)
+    private val client: HttpClient =
+        if (engine != null) {
+            HttpClient(engine) {
+                expectSuccess = false
+                followRedirects = true
+                install(HttpTimeout) {
+                    connectTimeoutMillis = CONNECT_TIMEOUT_MS
+                    requestTimeoutMillis = CALL_TIMEOUT_MS
+                    socketTimeoutMillis = CALL_TIMEOUT_MS
                 }
             }
-            install(HttpTimeout) {
-                connectTimeoutMillis = CONNECT_TIMEOUT_MS
-                requestTimeoutMillis = CALL_TIMEOUT_MS
-                socketTimeoutMillis = CALL_TIMEOUT_MS
+        } else {
+            HttpClient(OkHttp) {
+                expectSuccess = false
+                followRedirects = true
+                engine {
+                    config {
+                        connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        readTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        writeTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        callTimeout(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        retryOnConnectionFailure(false)
+                    }
+                }
+                install(HttpTimeout) {
+                    connectTimeoutMillis = CONNECT_TIMEOUT_MS
+                    requestTimeoutMillis = CALL_TIMEOUT_MS
+                    socketTimeoutMillis = CALL_TIMEOUT_MS
+                }
             }
         }
-    }
 
     /**
      * Executes a single HTTP GET under the global concurrency semaphore.
@@ -102,15 +102,16 @@ internal class LyricsHttpClient(
         url: String,
         headers: Map<String, String> = emptyMap(),
         userAgent: String = DEFAULT_USER_AGENT,
-    ): LyricsHttpResponse {
-        return semaphore.withPermit {
+    ): LyricsHttpResponse =
+        semaphore.withPermit {
             try {
-                val response = client.get(url) {
-                    header(HttpHeaders.UserAgent, userAgent)
-                    headers.forEach { (key, value) ->
-                        header(key, value)
+                val response =
+                    client.get(url) {
+                        header(HttpHeaders.UserAgent, userAgent)
+                        headers.forEach { (key, value) ->
+                            header(key, value)
+                        }
                     }
-                }
                 handleResponse(response)
             } catch (ce: CancellationException) {
                 throw ce
@@ -135,11 +136,12 @@ internal class LyricsHttpClient(
                     message = e.message ?: "Socket timed out",
                 )
             } catch (e: IOException) {
-                val kind = if (e.cause is JavaSocketTimeoutException) {
-                    ProviderAttempt.FailureKind.TIMEOUT
-                } else {
-                    ProviderAttempt.FailureKind.CONNECTION
-                }
+                val kind =
+                    if (e.cause is JavaSocketTimeoutException) {
+                        ProviderAttempt.FailureKind.TIMEOUT
+                    } else {
+                        ProviderAttempt.FailureKind.CONNECTION
+                    }
                 LyricsHttpResponse.TransportFailure(
                     kind = kind,
                     message = e.message ?: e::class.java.simpleName,
@@ -151,7 +153,6 @@ internal class LyricsHttpClient(
                 )
             }
         }
-    }
 
     private suspend fun handleResponse(response: HttpResponse): LyricsHttpResponse {
         val status = response.status.value
@@ -163,21 +164,23 @@ internal class LyricsHttpClient(
             )
         }
 
-        val bodyText = readBoundedBodyText(response)
-            ?: return LyricsHttpResponse.TransportFailure(
-                kind = ProviderAttempt.FailureKind.UNEXPECTED,
-                message = "Lyrics payload exceeded $maxResponseBytes byte limit",
-            )
+        val bodyText =
+            readBoundedBodyText(response)
+                ?: return LyricsHttpResponse.TransportFailure(
+                    kind = ProviderAttempt.FailureKind.UNEXPECTED,
+                    message = "Lyrics payload exceeded $maxResponseBytes byte limit",
+                )
 
         if (status in 200..299) {
             return LyricsHttpResponse.Success(statusCode = status, body = bodyText)
         }
 
-        val retryAfterMs = if (status == 429 || status in 500..599) {
-            parseRetryAfterMs(response.headers[HttpHeaders.RetryAfter], clockMs())
-        } else {
-            null
-        }
+        val retryAfterMs =
+            if (status == 429 || status in 500..599) {
+                parseRetryAfterMs(response.headers[HttpHeaders.RetryAfter], clockMs())
+            } else {
+                null
+            }
         return LyricsHttpResponse.HttpError(
             statusCode = status,
             retryAfterMs = retryAfterMs,
@@ -217,7 +220,10 @@ internal class LyricsHttpClient(
         const val DEFAULT_USER_AGENT =
             "ANSImuz/0.2.0-beta.1 (+https://github.com/greenbugx/ANSImuz; contact: greenbugx@proton.me)"
 
-        internal fun parseRetryAfterMs(headerValue: String?, nowMs: Long): Long? {
+        internal fun parseRetryAfterMs(
+            headerValue: String?,
+            nowMs: Long,
+        ): Long? {
             val trimmed = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             trimmed.toLongOrNull()?.let { seconds ->
                 return (seconds * 1000L).coerceAtLeast(0L)

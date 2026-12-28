@@ -10,7 +10,6 @@ import com.greenbugx.ansimuz.lyrics.SyncType
  * ported from Python `parsers/qrc.py`.
  */
 internal object QrcParser {
-
     private val XML_ATTR_DOUBLE = Regex("""LyricContent="([^"]*)"""")
     private val XML_ATTR_SINGLE = Regex("""LyricContent='([^']*)'""")
     private val LINE_PATTERN = Regex("""^\s*\[(\d+),(\d+)](.*)$""")
@@ -21,9 +20,10 @@ internal object QrcParser {
     fun parse(qrcText: String?): Pair<SyncType, List<LyricLine>> {
         if (qrcText.isNullOrBlank()) return SyncType.PLAIN to emptyList()
 
-        val extracted = XML_ATTR_DOUBLE.find(qrcText)?.groupValues?.get(1)
-            ?: XML_ATTR_SINGLE.find(qrcText)?.groupValues?.get(1)
-            ?: qrcText
+        val extracted =
+            XML_ATTR_DOUBLE.find(qrcText)?.groupValues?.get(1)
+                ?: XML_ATTR_SINGLE.find(qrcText)?.groupValues?.get(1)
+                ?: qrcText
         val rawLyrics = decodeEntities(extracted)
 
         val lines = ArrayList<LyricLine>()
@@ -36,14 +36,21 @@ internal object QrcParser {
             val lineEndMs = if (durMs > 0L) startMs + durMs else null
             val body = lineMatch.groupValues[3]
 
-            data class QrcTok(val raw: String, val startMs: Long, val endMs: Long)
+            data class QrcTok(
+                val raw: String,
+                val startMs: Long,
+                val endMs: Long,
+            )
 
-            val tokens = WORD_PATTERN.findAll(body).mapNotNull { match ->
-                val txt = match.groupValues[1]
-                val s = match.groupValues[2].toLongOrNull() ?: return@mapNotNull null
-                val d = match.groupValues[3].toLongOrNull() ?: 0L
-                QrcTok(txt, s, s + d)
-            }.toList()
+            val tokens =
+                WORD_PATTERN
+                    .findAll(body)
+                    .mapNotNull { match ->
+                        val txt = match.groupValues[1]
+                        val s = match.groupValues[2].toLongOrNull() ?: return@mapNotNull null
+                        val d = match.groupValues[3].toLongOrNull() ?: 0L
+                        QrcTok(txt, s, s + d)
+                    }.toList()
 
             val words = ArrayList<LyricWord>()
             val currSyls = ArrayList<QrcTok>()
@@ -54,14 +61,15 @@ internal object QrcParser {
                 if (combined.isNotEmpty()) {
                     val wStart = currSyls.first().startMs
                     val wEnd = currSyls.last().endMs
-                    val syls = if (currSyls.size > 1) {
-                        currSyls.mapNotNull { s ->
-                            val t = s.raw.trim()
-                            if (t.isEmpty()) null else LyricSyllable(t, s.startMs, s.endMs)
+                    val syls =
+                        if (currSyls.size > 1) {
+                            currSyls.mapNotNull { s ->
+                                val t = s.raw.trim()
+                                if (t.isEmpty()) null else LyricSyllable(t, s.startMs, s.endMs)
+                            }
+                        } else {
+                            emptyList()
                         }
-                    } else {
-                        emptyList()
-                    }
                     words += LyricWord(combined, wStart, wEnd, syls)
                 }
                 currSyls.clear()
@@ -80,19 +88,21 @@ internal object QrcParser {
             }
             flushCurrWord()
 
-            var fullText = if (words.isNotEmpty()) {
-                hasWordSync = true
-                words.joinToString(" ") { it.text }
-            } else {
-                MULTI_SPACE.replace(CLEAN_STAMP.replace(body, "").trim(), " ")
-            }
+            var fullText =
+                if (words.isNotEmpty()) {
+                    hasWordSync = true
+                    words.joinToString(" ") { it.text }
+                } else {
+                    MULTI_SPACE.replace(CLEAN_STAMP.replace(body, "").trim(), " ")
+                }
 
             val bTrim = body.trim()
             val tTrim = fullText.trim()
-            val isBg = (tTrim.startsWith('(') && tTrim.endsWith(')')) ||
-                (tTrim.startsWith('（') && tTrim.endsWith('）')) ||
-                (bTrim.startsWith('(') && bTrim.endsWith(')')) ||
-                (bTrim.startsWith('（') && bTrim.endsWith('）'))
+            val isBg =
+                (tTrim.startsWith('(') && tTrim.endsWith(')')) ||
+                    (tTrim.startsWith('（') && tTrim.endsWith('）')) ||
+                    (bTrim.startsWith('(') && bTrim.endsWith(')')) ||
+                    (bTrim.startsWith('（') && bTrim.endsWith('）'))
             if (isBg &&
                 !(tTrim.startsWith('(') && tTrim.endsWith(')')) &&
                 !(tTrim.startsWith('（') && tTrim.endsWith('）'))
@@ -100,23 +110,25 @@ internal object QrcParser {
                 fullText = "($fullText)"
             }
 
-            lines += LyricLine(
-                text = fullText,
-                startMs = startMs,
-                endMs = lineEndMs,
-                words = words,
-                isBackground = isBg,
-                singer = 0,
-            )
+            lines +=
+                LyricLine(
+                    text = fullText,
+                    startMs = startMs,
+                    endMs = lineEndMs,
+                    words = words,
+                    isBackground = isBg,
+                    singer = 0,
+                )
         }
 
         if (lines.isEmpty()) return SyncType.PLAIN to emptyList()
 
         lines.sortBy { it.startMs ?: 0L }
-        val finalized = lines.mapIndexed { idx, line ->
-            val inferredEnd = if (line.endMs == null) lines.getOrNull(idx + 1)?.startMs else line.endMs
-            if (inferredEnd != line.endMs) line.copy(endMs = inferredEnd) else line
-        }
+        val finalized =
+            lines.mapIndexed { idx, line ->
+                val inferredEnd = if (line.endMs == null) lines.getOrNull(idx + 1)?.startMs else line.endMs
+                if (inferredEnd != line.endMs) line.copy(endMs = inferredEnd) else line
+            }
         val syncType = if (hasWordSync) SyncType.WORD else SyncType.LINE
         return syncType to finalized
     }
@@ -135,7 +147,10 @@ internal object QrcParser {
             .replace("&amp;", "&")
     }
 
-    private fun decodeCodePoint(raw: String, radix: Int): String? {
+    private fun decodeCodePoint(
+        raw: String,
+        radix: Int,
+    ): String? {
         val cp = raw.toIntOrNull(radix) ?: return null
         return if (Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else null
     }

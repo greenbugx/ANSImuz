@@ -7,9 +7,7 @@ import java.util.concurrent.CompletableFuture
  * service from concrete catalog, caching, and scoring implementations.
  */
 interface QueueRecommendationProvider {
-    fun recommendTracksForQueue(
-        request: QueueRecommendationRequest,
-    ): CompletableFuture<QueueRecommendationBatchResult>
+    fun recommendTracksForQueue(request: QueueRecommendationRequest): CompletableFuture<QueueRecommendationBatchResult>
 
     fun recordNegativeSignal(
         videoId: String?,

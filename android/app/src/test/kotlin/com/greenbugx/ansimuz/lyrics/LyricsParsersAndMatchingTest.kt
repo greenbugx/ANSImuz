@@ -16,7 +16,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LyricsParsersAndMatchingTest {
-
     @Test
     fun timestampsParseAllSupportedFormats() {
         assertEquals(0L, LyricsTimestamps.parseTimestampMs("00:00.00"))
@@ -30,12 +29,13 @@ class LyricsParsersAndMatchingTest {
 
     @Test
     fun lrcParserHandlesStandardEnhancedMultiStampOffsetAndPlain() {
-        val enhancedLrc = """
+        val enhancedLrc =
+            """
             [ti:Test Song]
             [offset:500]
             [00:10.00][00:40.00]<00:10.00>Hel<00:10.30>lo <00:10.60>world
             [00:15.00](ooh yeah)
-        """.trimIndent()
+            """.trimIndent()
 
         val (syncType, lines) = LrcParser.parse(enhancedLrc)
         assertEquals(SyncType.WORD, syncType)
@@ -60,7 +60,8 @@ class LyricsParsersAndMatchingTest {
 
     @Test
     fun ttmlParserExtractsWordTimingAgentsBodyOffsetRelativeSpansAndSkipsTranslations() {
-        val ttml = """
+        val ttml =
+            """
             <?xml version="1.0" encoding="UTF-8"?>
             <tt xmlns="http://www.w3.org/ns/ttml"
                 xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
@@ -89,7 +90,7 @@ class LyricsParsersAndMatchingTest {
                 </div>
               </body>
             </tt>
-        """.trimIndent()
+            """.trimIndent()
 
         val (syncType, lines) = TtmlParser.parse(ttml)
         assertEquals(SyncType.WORD, syncType)
@@ -128,12 +129,13 @@ class LyricsParsersAndMatchingTest {
 
     @Test
     fun qrcParserDecodesXmlWrapperAndSyllableTimings() {
-        val qrcXml = """
+        val qrcXml =
+            """
             <?xml version="1.0" encoding="utf-8"?>
             <QrcInfos>
               <Lyric_1 LyricType="1" LyricContent="[1000,2500]Hel(1000,400)lo (1400,600)world&apos;s(2000,1500)"/>
             </QrcInfos>
-        """.trimIndent()
+            """.trimIndent()
 
         val (syncType, lines) = QrcParser.parse(qrcXml)
         assertEquals(SyncType.WORD, syncType)
@@ -148,55 +150,56 @@ class LyricsParsersAndMatchingTest {
 
     @Test
     fun lyricsPlusParserParsesSyllabusAgentsAndBackground() {
-        val payload = JSONObject().apply {
-            put(
-                "metadata",
-                JSONObject().apply {
-                    put(
-                        "agents",
-                        JSONObject().apply {
-                            put("v1", JSONObject().put("type", "person").put("alias", "Lead"))
-                            put("v2", JSONObject().put("type", "background").put("alias", "Back"))
-                        },
-                    )
-                },
-            )
-            put(
-                "lyrics",
-                JSONArray().apply {
-                    put(
-                        JSONObject().apply {
-                            put("time", 1200)
-                            put("duration", 0)
-                            put("element", JSONObject().put("singer", "Lead"))
-                            put(
-                                "syllabus",
-                                JSONArray().apply {
-                                    put(JSONObject().put("text", "Sing ").put("time", 1200).put("duration", 400))
-                                    put(JSONObject().put("text", "now").put("time", 1600).put("duration", 500))
-                                },
-                            )
-                        },
-                    )
-                    put(
-                        JSONObject().apply {
-                            put("time", 2400)
-                            put("duration", 0)
-                            put("text", "Next line")
-                            put("element", JSONObject().put("singer", "Lead"))
-                        },
-                    )
-                    put(
-                        JSONObject().apply {
-                            put("time", 3000)
-                            put("duration", 1000)
-                            put("text", "(yeah)")
-                            put("element", JSONObject().put("singer", "Back").put("type", "background"))
-                        },
-                    )
-                },
-            )
-        }
+        val payload =
+            JSONObject().apply {
+                put(
+                    "metadata",
+                    JSONObject().apply {
+                        put(
+                            "agents",
+                            JSONObject().apply {
+                                put("v1", JSONObject().put("type", "person").put("alias", "Lead"))
+                                put("v2", JSONObject().put("type", "background").put("alias", "Back"))
+                            },
+                        )
+                    },
+                )
+                put(
+                    "lyrics",
+                    JSONArray().apply {
+                        put(
+                            JSONObject().apply {
+                                put("time", 1200)
+                                put("duration", 0)
+                                put("element", JSONObject().put("singer", "Lead"))
+                                put(
+                                    "syllabus",
+                                    JSONArray().apply {
+                                        put(JSONObject().put("text", "Sing ").put("time", 1200).put("duration", 400))
+                                        put(JSONObject().put("text", "now").put("time", 1600).put("duration", 500))
+                                    },
+                                )
+                            },
+                        )
+                        put(
+                            JSONObject().apply {
+                                put("time", 2400)
+                                put("duration", 0)
+                                put("text", "Next line")
+                                put("element", JSONObject().put("singer", "Lead"))
+                            },
+                        )
+                        put(
+                            JSONObject().apply {
+                                put("time", 3000)
+                                put("duration", 1000)
+                                put("text", "(yeah)")
+                                put("element", JSONObject().put("singer", "Back").put("type", "background"))
+                            },
+                        )
+                    },
+                )
+            }
 
         val (syncType, lines) = LyricsPlusParser.parse(payload)
         assertEquals(SyncType.WORD, syncType)
@@ -212,7 +215,8 @@ class LyricsParsersAndMatchingTest {
 
     @Test
     fun geniusHtmlParserExtractsContainersStripsArtifactsAndDetectsSections() {
-        val html = """
+        val html =
+            """
             <html>
               <body>
                 <div data-lyrics-container="true">
@@ -226,7 +230,7 @@ class LyricsParsersAndMatchingTest {
                 </div>
               </body>
             </html>
-        """.trimIndent()
+            """.trimIndent()
 
         val lines = GeniusHtmlParser.parseHtml(html)
         assertNotNull(lines)
@@ -260,22 +264,26 @@ class LyricsParsersAndMatchingTest {
         assertTrue(exactSim > 0.90)
         assertTrue(mismatchSim < 0.35)
 
-        val keyA = LyricsTextNormalizer.buildCanonicalTrackKey(
-            LyricsTrack(title = "Song (Official Video)", artist = "Artist A", durationMs = 180_400L),
-        )
-        val keyB = LyricsTextNormalizer.buildCanonicalTrackKey(
-            LyricsTrack(title = "Song", artist = "Artist A", durationMs = 180_900L),
-        )
-        val keyOtherDur = LyricsTextNormalizer.buildCanonicalTrackKey(
-            LyricsTrack(title = "Song", artist = "Artist A", durationMs = 200_000L),
-        )
+        val keyA =
+            LyricsTextNormalizer.buildCanonicalTrackKey(
+                LyricsTrack(title = "Song (Official Video)", artist = "Artist A", durationMs = 180_400L),
+            )
+        val keyB =
+            LyricsTextNormalizer.buildCanonicalTrackKey(
+                LyricsTrack(title = "Song", artist = "Artist A", durationMs = 180_900L),
+            )
+        val keyOtherDur =
+            LyricsTextNormalizer.buildCanonicalTrackKey(
+                LyricsTrack(title = "Song", artist = "Artist A", durationMs = 200_000L),
+            )
         assertEquals(keyA, keyB)
         assertNotEquals(keyA, keyOtherDur)
     }
 
     @Test
     fun lyricsfileParserParsesOfficialWordSyncedExampleAndIgnoresPlainBlock() {
-        val yaml = """
+        val yaml =
+            """
             version: '1.0'
 
             metadata:
@@ -318,7 +326,7 @@ class LyricsParsersAndMatchingTest {
               Stay until the morning
               - text: 'Plain decoy should be ignored'
               start_ms: 99999
-        """.trimIndent()
+            """.trimIndent()
 
         val parsed = LyricsfileParser.parse(yaml)
         assertNotNull(parsed)
@@ -359,7 +367,7 @@ class LyricsParsersAndMatchingTest {
                 "      - text: '#1'\r\n" +
                 "        start_ms: 2000\r\n" +
                 "        end_ms: 2500\r\n"
-            )
+        )
 
         val parsed = LyricsfileParser.parse(yaml)
         assertNotNull(parsed)
@@ -382,7 +390,8 @@ class LyricsParsersAndMatchingTest {
 
     @Test
     fun lyricsfileParserHandlesWordlessLinesBackgroundBracketsLastWordEndAndOutOfOrderSorting() {
-        val yaml = """
+        val yaml =
+            """
             version: '1.0'
             lines:
               - text: 'Late line without words'
@@ -405,7 +414,7 @@ class LyricsParsersAndMatchingTest {
                 start_ms: 5000
               - text: 'Unstamped start sorts to zero'
                 end_ms: 900
-        """.trimIndent()
+            """.trimIndent()
 
         val parsed = LyricsfileParser.parse(yaml)
         assertNotNull(parsed)
@@ -439,15 +448,22 @@ class LyricsParsersAndMatchingTest {
         assertTrue(lines[4].words.all { it.startMs == null && it.endMs == null })
 
         // Line-only sync (no words block at all) yields SyncType.LINE
-        val lineOnlyYaml = """
+        val lineOnlyYaml =
+            """
             lines:
               - text: 'City lights'
                 start_ms: 1200
                 end_ms: 3400
-        """.trimIndent()
+            """.trimIndent()
         val lineOnly = LyricsfileParser.parse(lineOnlyYaml)!!
         assertEquals(SyncType.LINE, lineOnly.first)
-        assertEquals(listOf("City", "lights"), lineOnly.second.single().words.map { it.text })
+        assertEquals(
+            listOf("City", "lights"),
+            lineOnly.second
+                .single()
+                .words
+                .map { it.text },
+        )
     }
 
     @Test
@@ -460,28 +476,50 @@ class LyricsParsersAndMatchingTest {
         assertEquals(null, LyricsfileParser.parse("lines: []\nplain: |\n  Empty sequence"))
 
         // Lines present but completely untimed -> returns null so provider falls back cleanly
-        val untimed = """
+        val untimed =
+            """
             lines:
               - text: 'Untimed only'
               - text: 'Still untimed'
-        """.trimIndent()
+            """.trimIndent()
         assertEquals(null, LyricsfileParser.parse(untimed))
 
         // Truncated input after `lines:` header with unparseable timing -> null, no throw
         assertEquals(null, LyricsfileParser.parse("lines:\n  - text: 'Cutoff\n    start_ms: notanumber"))
 
         // Truncated after valid timed word -> still safely returns valid parsed lines without throwing
-        val truncatedWithOneValid = "lines:\n  - text: 'Valid'\n    start_ms: 500\n    words:\n      - text: 'Valid'\n        start_ms: 500\n      - text: 'broken"
+        val truncatedWithOneValid =
+            """
+            lines:
+              - text: 'Valid'
+                start_ms: 500
+                words:
+                  - text: 'Valid'
+                    start_ms: 500
+                  - text: 'broken
+            """.trimIndent()
         val partial = LyricsfileParser.parse(truncatedWithOneValid)
         assertNotNull(partial)
         assertEquals(SyncType.WORD, partial!!.first)
-        assertEquals(2, partial.second.single().words.size)
-        assertEquals("'broken", partial.second.single().words[1].text)
+        assertEquals(
+            2,
+            partial.second
+                .single()
+                .words.size,
+        )
+        assertEquals(
+            "'broken",
+            partial.second
+                .single()
+                .words[1]
+                .text,
+        )
     }
 
     @Test
     fun ttmlParserExtractsXBgSpansIntoBackgroundLineSeparateFromLead() {
-        val ttml = """
+        val ttml =
+            """
             <?xml version="1.0" encoding="UTF-8"?>
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -500,7 +538,7 @@ class LyricsParsersAndMatchingTest {
                 </div>
               </body>
             </tt>
-        """.trimIndent()
+            """.trimIndent()
 
         val (syncType, lines) = TtmlParser.parse(ttml)
         assertEquals(SyncType.WORD, syncType)
@@ -532,7 +570,8 @@ class LyricsParsersAndMatchingTest {
 
     @Test
     fun lrcParserAttachesMergesAndDropsLeadingBackgroundRows() {
-        val lrc = """
+        val lrc =
+            """
             [ti:BetterLyrics LRC]
             [offset:100]
             [bg:<00:05.00>(orphan dropped)]
@@ -541,7 +580,7 @@ class LyricsParsersAndMatchingTest {
             [bg:<00:12.00>(yeah)]
             [00:15.00]Second line
             [bg:(softly)]
-        """.trimIndent()
+            """.trimIndent()
 
         val (syncType, lines) = LrcParser.parse(lrc)
         assertEquals(SyncType.WORD, syncType)
@@ -568,40 +607,41 @@ class LyricsParsersAndMatchingTest {
 
     @Test
     fun lyricsPlusParserSplitsBackgroundSyllablesIntoAttachedBackground() {
-        val payload = JSONObject().apply {
-            put(
-                "lyrics",
-                JSONArray().apply {
-                    put(
-                        JSONObject().apply {
-                            put("time", 1000)
-                            put("duration", 3000)
-                            put(
-                                "syllabus",
-                                JSONArray().apply {
-                                    put(JSONObject().put("text", "Main ").put("time", 1000).put("duration", 500))
-                                    put(JSONObject().put("text", "line").put("time", 1500).put("duration", 500))
-                                    put(
-                                        JSONObject()
-                                            .put("text", "(back ")
-                                            .put("time", 2100)
-                                            .put("duration", 400)
-                                            .put("isBackground", true),
-                                    )
-                                    put(
-                                        JSONObject()
-                                            .put("text", "vocal)")
-                                            .put("time", 2500)
-                                            .put("duration", 600)
-                                            .put("role", "x-bg"),
-                                    )
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-        }
+        val payload =
+            JSONObject().apply {
+                put(
+                    "lyrics",
+                    JSONArray().apply {
+                        put(
+                            JSONObject().apply {
+                                put("time", 1000)
+                                put("duration", 3000)
+                                put(
+                                    "syllabus",
+                                    JSONArray().apply {
+                                        put(JSONObject().put("text", "Main ").put("time", 1000).put("duration", 500))
+                                        put(JSONObject().put("text", "line").put("time", 1500).put("duration", 500))
+                                        put(
+                                            JSONObject()
+                                                .put("text", "(back ")
+                                                .put("time", 2100)
+                                                .put("duration", 400)
+                                                .put("isBackground", true),
+                                        )
+                                        put(
+                                            JSONObject()
+                                                .put("text", "vocal)")
+                                                .put("time", 2500)
+                                                .put("duration", 600)
+                                                .put("role", "x-bg"),
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            }
 
         val (syncType, lines) = LyricsPlusParser.parse(payload)
         assertEquals(SyncType.WORD, syncType)
@@ -622,17 +662,19 @@ class LyricsParsersAndMatchingTest {
     @Test
     fun backgroundSplitterHandlesWordBoundaryLineSyncFullWidthAndEdgeCases() {
         // 1) Word-synced split at word boundary preserves timings and outer parens
-        val wordLine = LyricLine(
-            text = "Foolishly patient (Foolishly patient)",
-            startMs = 10_000L,
-            endMs = 15_000L,
-            words = listOf(
-                LyricWord("Foolishly", 10_000L, 11_000L),
-                LyricWord("patient", 11_000L, 12_000L),
-                LyricWord("(Foolishly", 12_500L, 13_800L),
-                LyricWord("patient)", 13_800L, 15_000L),
-            ),
-        )
+        val wordLine =
+            LyricLine(
+                text = "Foolishly patient (Foolishly patient)",
+                startMs = 10_000L,
+                endMs = 15_000L,
+                words =
+                    listOf(
+                        LyricWord("Foolishly", 10_000L, 11_000L),
+                        LyricWord("patient", 11_000L, 12_000L),
+                        LyricWord("(Foolishly", 12_500L, 13_800L),
+                        LyricWord("patient)", 13_800L, 15_000L),
+                    ),
+            )
         val splitWord = LyricsBackgroundSplitter.splitLine(wordLine)
         assertEquals("Foolishly patient", splitWord.text)
         assertEquals(listOf("Foolishly", "patient"), splitWord.words.map { it.text })
@@ -644,12 +686,13 @@ class LyricsParsersAndMatchingTest {
         assertEquals(listOf("(Foolishly", "patient)"), bgWord.words.map { it.text })
 
         // 2) Line-synced line (both empty words and untimed words) shares lead timestamps
-        val lineSynced = LyricLine(
-            text = "Keep waiting (echo)",
-            startMs = 20_000L,
-            endMs = 23_000L,
-            words = listOf(LyricWord("Keep"), LyricWord("waiting"), LyricWord("(echo)")),
-        )
+        val lineSynced =
+            LyricLine(
+                text = "Keep waiting (echo)",
+                startMs = 20_000L,
+                endMs = 23_000L,
+                words = listOf(LyricWord("Keep"), LyricWord("waiting"), LyricWord("(echo)")),
+            )
         val splitLineSynced = LyricsBackgroundSplitter.splitLine(lineSynced)
         assertEquals("Keep waiting", splitLineSynced.text)
         assertNotNull(splitLineSynced.background)
@@ -680,27 +723,30 @@ class LyricsParsersAndMatchingTest {
         val wholeBracket = LyricLine(text = "(All backing)", startMs = 1_000L, endMs = 2_000L)
         assertEquals(wholeBracket, LyricsBackgroundSplitter.splitLine(wholeBracket))
 
-        val alreadyHasBg = LyricLine(
-            text = "Lead (more)",
-            startMs = 1_000L,
-            endMs = 2_000L,
-            background = LyricLine(text = "(existing)", isBackground = true),
-        )
+        val alreadyHasBg =
+            LyricLine(
+                text = "Lead (more)",
+                startMs = 1_000L,
+                endMs = 2_000L,
+                background = LyricLine(text = "(existing)", isBackground = true),
+            )
         assertEquals(alreadyHasBg, LyricsBackgroundSplitter.splitLine(alreadyHasBg))
 
         // Word-synced non-boundary bracket (`word(back)` joined inside one LyricWord) leaves line untouched
-        val badWordBoundary = LyricLine(
-            text = "Lead word(back)",
-            startMs = 1_000L,
-            endMs = 3_000L,
-            words = listOf(LyricWord("Lead", 1_000L, 1_500L), LyricWord("word(back)", 1_500L, 3_000L)),
-        )
+        val badWordBoundary =
+            LyricLine(
+                text = "Lead word(back)",
+                startMs = 1_000L,
+                endMs = 3_000L,
+                words = listOf(LyricWord("Lead", 1_000L, 1_500L), LyricWord("word(back)", 1_500L, 3_000L)),
+            )
         assertEquals(badWordBoundary, LyricsBackgroundSplitter.splitLine(badWordBoundary))
     }
 
     @Test
     fun ttmlParserPreservesSeparateAgentIdOnNestedXBgSpan() {
-        val ttml = """
+        val ttml =
+            """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
                 <head>
                     <metadata>
@@ -720,7 +766,7 @@ class LyricsParsersAndMatchingTest {
                     </div>
                 </body>
             </tt>
-        """.trimIndent()
+            """.trimIndent()
 
         val (_, lines) = TtmlParser.parse(ttml)
         assertEquals(2, lines.size)

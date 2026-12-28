@@ -33,18 +33,34 @@ data class MatchResult(
  * - Reject ambiguous candidates instead of guessing a different recording.
  */
 object TrackMatcher {
-
     const val ACCEPT_THRESHOLD = 0.72
     const val AMBIGUITY_MARGIN = 0.08
     private const val DURATION_TOLERANCE_MS = 10_000L
     private const val DURATION_HARD_REJECT_MS = 45_000L
 
-    private val VERSION_MARKERS = listOf(
-        "remix", "rmx", "live", "acoustic", "instrumental", "karaoke",
-        "sped up", "spedup", "slowed", "nightcore", "cover", "demo", "edit",
-        "extended", "radio edit", "remaster", "remastered", "version",
-        "clean", "explicit",
-    )
+    private val VERSION_MARKERS =
+        listOf(
+            "remix",
+            "rmx",
+            "live",
+            "acoustic",
+            "instrumental",
+            "karaoke",
+            "sped up",
+            "spedup",
+            "slowed",
+            "nightcore",
+            "cover",
+            "demo",
+            "edit",
+            "extended",
+            "radio edit",
+            "remaster",
+            "remastered",
+            "version",
+            "clean",
+            "explicit",
+        )
 
     /**
      * Picks the best candidate, or `null` when nothing is confident enough or
@@ -61,14 +77,15 @@ object TrackMatcher {
     ): MatchResult? {
         if (candidates.isEmpty()) return null
         // An exact recording-identifier match outranks heuristic scoring.
-        val exact = if (!isrc.isNullOrBlank()) {
-            candidates.firstOrNull { candidate ->
-                candidate.videoId.isNotBlank() &&
-                    candidateIsrcs[candidate.videoId]?.equals(isrc, ignoreCase = true) == true
+        val exact =
+            if (!isrc.isNullOrBlank()) {
+                candidates.firstOrNull { candidate ->
+                    candidate.videoId.isNotBlank() &&
+                        candidateIsrcs[candidate.videoId]?.equals(isrc, ignoreCase = true) == true
+                }
+            } else {
+                null
             }
-        } else {
-            null
-        }
         if (exact != null) {
             return MatchResult(
                 exact,
@@ -77,13 +94,15 @@ object TrackMatcher {
             )
         }
 
-        val scored = candidates.map { candidate ->
-            MatchResult(
-                candidate = candidate,
-                score = score(title, artistNames, durationMs, candidate, albumTitle = albumTitle),
-                isrcMatched = false,
-            )
-        }.sortedByDescending { it.score }
+        val scored =
+            candidates
+                .map { candidate ->
+                    MatchResult(
+                        candidate = candidate,
+                        score = score(title, artistNames, durationMs, candidate, albumTitle = albumTitle),
+                        isrcMatched = false,
+                    )
+                }.sortedByDescending { it.score }
 
         val top = scored.first()
         if (top.score < ACCEPT_THRESHOLD) return null
@@ -105,7 +124,8 @@ object TrackMatcher {
     ): Double {
         if (candidate.videoId.isBlank()) return 0.0
         if (title.isBlank() || candidate.title.isBlank()) return 0.0
-        if (durationMs != null && candidate.durationMs != null &&
+        if (durationMs != null &&
+            candidate.durationMs != null &&
             kotlin.math.abs(durationMs - candidate.durationMs) > DURATION_HARD_REJECT_MS
         ) {
             return 0.0
@@ -126,7 +146,10 @@ object TrackMatcher {
      * A conflicting album/version hint is a weak negative signal only when
      * both sides name an album; missing album metadata never penalizes a match.
      */
-    private fun albumPenalty(expectedAlbum: String?, candidateAlbum: String?): Double {
+    private fun albumPenalty(
+        expectedAlbum: String?,
+        candidateAlbum: String?,
+    ): Double {
         val a = normalized(expectedAlbum.orEmpty())
         val b = normalized(candidateAlbum.orEmpty())
         if (a.isEmpty() || b.isEmpty()) return 0.0
@@ -134,7 +157,10 @@ object TrackMatcher {
         return 0.10
     }
 
-    private fun durationScore(expected: Long?, actual: Long?): Double {
+    private fun durationScore(
+        expected: Long?,
+        actual: Long?,
+    ): Double {
         if (expected == null || actual == null || expected <= 0L || actual <= 0L) return 0.5
         val delta = kotlin.math.abs(expected - actual)
         if (delta > DURATION_HARD_REJECT_MS) return 0.0
@@ -143,7 +169,10 @@ object TrackMatcher {
             (DURATION_HARD_REJECT_MS - DURATION_TOLERANCE_MS)
     }
 
-    private fun versionPenalty(expectedTitle: String, candidateTitle: String): Double {
+    private fun versionPenalty(
+        expectedTitle: String,
+        candidateTitle: String,
+    ): Double {
         // Version markers live inside brackets, which normalization removes, so
         // compare the raw lowercase titles here.
         val expected = expectedTitle.lowercase()
@@ -157,15 +186,24 @@ object TrackMatcher {
         return penalty.coerceAtMost(0.70)
     }
 
-    private fun artistSimilarity(expected: List<String>, actual: List<String>): Double {
+    private fun artistSimilarity(
+        expected: List<String>,
+        actual: List<String>,
+    ): Double {
         val expectedSet = expected.map { normalized(it) }.filter { it.isNotEmpty() }.toSet()
         val actualSet = actual.map { normalized(it) }.filter { it.isNotEmpty() }.toSet()
         if (expectedSet.isEmpty() || actualSet.isEmpty()) return 0.5
-        val overlap = expectedSet.count { name -> actualSet.any { it == name || it.contains(name) || name.contains(it) } }
+        val overlap =
+            expectedSet.count { name ->
+                actualSet.any { it == name || it.contains(name) || name.contains(it) }
+            }
         return overlap.toDouble() / expectedSet.size
     }
 
-    private fun titleSimilarity(expected: String, actual: String): Double {
+    private fun titleSimilarity(
+        expected: String,
+        actual: String,
+    ): Double {
         val a = normalized(expected)
         val b = normalized(actual)
         if (a.isEmpty() || b.isEmpty()) return 0.0
@@ -175,10 +213,11 @@ object TrackMatcher {
         val union = aTokens + bTokens
         if (union.isEmpty()) return 0.0
         val jaccard = aTokens.intersect(bTokens).size.toDouble() / union.size
-        val contains = when {
-            b.contains(a) || a.contains(b) -> 0.95
-            else -> 0.0
-        }
+        val contains =
+            when {
+                b.contains(a) || a.contains(b) -> 0.95
+                else -> 0.0
+            }
         return kotlin.math.max(jaccard, contains)
     }
 

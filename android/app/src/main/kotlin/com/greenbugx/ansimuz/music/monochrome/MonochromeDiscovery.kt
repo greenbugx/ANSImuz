@@ -74,20 +74,33 @@ data class MonochromeCatalogSearchResult(
  * Monochrome DTOs or transport details.
  */
 interface MonochromeDiscoveryDataSource {
-    suspend fun radio(seedIds: List<String>, limit: Int): List<MonochromeTrack>
-    suspend fun albums(seedIds: List<String>, limit: Int): List<MonochromeAlbum>
+    suspend fun radio(
+        seedIds: List<String>,
+        limit: Int,
+    ): List<MonochromeTrack>
+
+    suspend fun albums(
+        seedIds: List<String>,
+        limit: Int,
+    ): List<MonochromeAlbum>
 
     /**
      * Catalog search for Home mood tabs. Returns release metadata only;
      * tracks are intentionally ignored so album songs are never preloaded.
      */
-    suspend fun catalogSearch(query: String, limit: Int): List<MonochromeAlbum>
+    suspend fun catalogSearch(
+        query: String,
+        limit: Int,
+    ): List<MonochromeAlbum>
 
     /**
      * Same catalog search endpoint, also returning verified track ids that the
      * Home feed may use as bounded album-discovery fallback seeds.
      */
-    suspend fun catalogSearchResult(query: String, limit: Int): MonochromeCatalogSearchResult
+    suspend fun catalogSearchResult(
+        query: String,
+        limit: Int,
+    ): MonochromeCatalogSearchResult
 
     /** Fetches a release with its track list only when an album is opened. */
     suspend fun release(releaseId: String): MonochromeRelease?
@@ -103,39 +116,54 @@ interface MonochromeDiscoveryDataSource {
  * - Query parameters are built with a URL builder, never string concatenation.
  * - Radio and album requests are independent and bounded.
  */
-class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDataSource {
-
-    override suspend fun radio(seedIds: List<String>, limit: Int): List<MonochromeTrack> {
+class MonochromeDiscovery(
+    private val http: BackendHttp,
+) : MonochromeDiscoveryDataSource {
+    override suspend fun radio(
+        seedIds: List<String>,
+        limit: Int,
+    ): List<MonochromeTrack> {
         val seed = seedIds.firstOrNull { isValidSeed(it) } ?: return emptyList()
         val url = buildUrl(RADIO_PATH, seed, limit)
-        val body = http.singleFlight("monochrome:radio:$seed:$limit") {
-            http.getText(url, SERVICE, DEFAULT_HEADERS)
-        }
+        val body =
+            http.singleFlight("monochrome:radio:$seed:$limit") {
+                http.getText(url, SERVICE, DEFAULT_HEADERS)
+            }
         return parseRadio(body)
     }
 
-    override suspend fun albums(seedIds: List<String>, limit: Int): List<MonochromeAlbum> {
+    override suspend fun albums(
+        seedIds: List<String>,
+        limit: Int,
+    ): List<MonochromeAlbum> {
         val seed = seedIds.firstOrNull { isValidSeed(it) } ?: return emptyList()
         val url = buildUrl(ALBUMS_PATH, seed, limit)
-        val body = http.singleFlight("monochrome:albums:$seed:$limit") {
-            http.getText(url, SERVICE, DEFAULT_HEADERS)
-        }
+        val body =
+            http.singleFlight("monochrome:albums:$seed:$limit") {
+                http.getText(url, SERVICE, DEFAULT_HEADERS)
+            }
         return parseAlbums(body)
     }
 
-    override suspend fun catalogSearch(query: String, limit: Int): List<MonochromeAlbum> =
-        catalogSearchResult(query, limit).albums
+    override suspend fun catalogSearch(
+        query: String,
+        limit: Int,
+    ): List<MonochromeAlbum> = catalogSearchResult(query, limit).albums
 
-    override suspend fun catalogSearchResult(query: String, limit: Int): MonochromeCatalogSearchResult {
+    override suspend fun catalogSearchResult(
+        query: String,
+        limit: Int,
+    ): MonochromeCatalogSearchResult {
         val clean = query.trim()
         if (clean.isEmpty() || clean.length > MAX_QUERY_LENGTH) {
             return MonochromeCatalogSearchResult(emptyList(), emptyList())
         }
         val boundedLimit = limit.coerceIn(1, MAX_LIMIT)
         val url = catalogSearchUrl(clean, boundedLimit)
-        val body = http.singleFlight("monochrome:catalog:$clean:$boundedLimit") {
-            http.getText(url, SERVICE, DEFAULT_HEADERS)
-        }
+        val body =
+            http.singleFlight("monochrome:catalog:$clean:$boundedLimit") {
+                http.getText(url, SERVICE, DEFAULT_HEADERS)
+            }
         return MonochromeCatalogSearchResult(
             albums = parseCatalogSearch(body).take(boundedLimit),
             trackSeeds = parseCatalogTrackSeeds(body).take(MAX_CATALOG_SEED_CANDIDATES),
@@ -147,19 +175,25 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
         val clean = releaseId.trim()
         if (!isValidSeed(clean)) return null
         val url = releaseUrl(clean)
-        val body = http.singleFlight("monochrome:release:$clean") {
-            http.getText(url, SERVICE, DEFAULT_HEADERS)
-        }
+        val body =
+            http.singleFlight("monochrome:release:$clean") {
+                http.getText(url, SERVICE, DEFAULT_HEADERS)
+            }
         return parseRelease(body)
     }
 
-    private fun buildUrl(path: String, seedId: String, limit: Int): String {
+    private fun buildUrl(
+        path: String,
+        seedId: String,
+        limit: Int,
+    ): String {
         val boundedLimit = limit.coerceIn(1, MAX_LIMIT)
-        return URLBuilder().apply {
-            takeFrom(BASE_URL + path)
-            parameters.append("ids", seedId)
-            parameters.append("limit", boundedLimit.toString())
-        }.buildString()
+        return URLBuilder()
+            .apply {
+                takeFrom(BASE_URL + path)
+                parameters.append("ids", seedId)
+                parameters.append("limit", boundedLimit.toString())
+            }.buildString()
     }
 
     companion object {
@@ -180,10 +214,11 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
         const val MAX_RELEASE_TRACKS = 100
 
         private const val SERVICE = "monochrome"
-        private val DEFAULT_HEADERS = mapOf(
-            "Accept" to "application/json",
-            "User-Agent" to "ANSImuz/1.0",
-        )
+        private val DEFAULT_HEADERS =
+            mapOf(
+                "Accept" to "application/json",
+                "User-Agent" to "ANSImuz/1.0",
+            )
 
         /** Monochrome content ids are opaque `x:` handles; anything else is not a seed. */
         fun isValidSeed(value: String?): Boolean {
@@ -226,9 +261,10 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
             val seeds = ArrayList<String>(tracks.length())
             for (i in 0 until tracks.length()) {
                 val item = tracks.optJSONObject(i) ?: continue
-                val id = item.optString("trackId").trim().ifEmpty {
-                    item.optString("id").trim()
-                }
+                val id =
+                    item.optString("trackId").trim().ifEmpty {
+                        item.optString("id").trim()
+                    }
                 if (!isValidSeed(id)) continue
                 val playable = if (item.has("playable")) item.optBoolean("playable") else true
                 if (!playable) continue
@@ -255,15 +291,18 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
          */
         fun parseRelease(raw: String): MonochromeRelease? {
             val root = parseObject(raw) ?: return null
-            val id = root.optString("id").trim().ifEmpty {
-                root.optString("releaseId").trim()
-            }
+            val id =
+                root.optString("id").trim().ifEmpty {
+                    root.optString("releaseId").trim()
+                }
             val title = root.optString("title").trim()
             if (!isValidSeed(id) || title.isEmpty()) return null
             val artwork = readHttpsUrl(root, "artwork")
-            val tracks = root.optJSONArray("tracks")
-                ?.let { parseTrackArray(it, fallbackArtworkUrl = artwork) }
-                .orEmpty()
+            val tracks =
+                root
+                    .optJSONArray("tracks")
+                    ?.let { parseTrackArray(it, fallbackArtworkUrl = artwork) }
+                    .orEmpty()
             return MonochromeRelease(
                 monochromeId = id,
                 title = title,
@@ -282,28 +321,34 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
          * per response) and ignores paging parameters, so one bounded request
          * fills a whole Home mood tab.
          */
-        fun catalogSearchUrl(query: String, limit: Int): String = URLBuilder().apply {
-            takeFrom(BASE_URL + CATALOG_SEARCH_PATH)
-            parameters.append("q", query)
-            parameters.append("limit", limit.coerceIn(1, MAX_LIMIT).toString())
-        }.buildString()
+        fun catalogSearchUrl(
+            query: String,
+            limit: Int,
+        ): String =
+            URLBuilder()
+                .apply {
+                    takeFrom(BASE_URL + CATALOG_SEARCH_PATH)
+                    parameters.append("q", query)
+                    parameters.append("limit", limit.coerceIn(1, MAX_LIMIT).toString())
+                }.buildString()
 
         /** Builds the verified `/catalog/releases/<url-encoded id>` URL. */
         fun releaseUrl(releaseId: String): String =
             BASE_URL + CATALOG_RELEASES_PATH + "/" + encodePathSegment(releaseId.trim())
 
-        private fun encodePathSegment(value: String): String = buildString {
-            for (ch in value) {
-                if (ch.isLetterOrDigit() || ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == ':') {
-                    append(ch)
-                } else {
-                    for (byte in ch.toString().toByteArray(Charsets.UTF_8)) {
-                        append('%')
-                        append(String.format("%02X", byte.toInt() and 0xFF))
+        private fun encodePathSegment(value: String): String =
+            buildString {
+                for (ch in value) {
+                    if (ch.isLetterOrDigit() || ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == ':') {
+                        append(ch)
+                    } else {
+                        for (byte in ch.toString().toByteArray(Charsets.UTF_8)) {
+                            append('%')
+                            append(String.format("%02X", byte.toInt() and 0xFF))
+                        }
                     }
                 }
             }
-        }
 
         private fun parseTrackArray(
             tracks: JSONArray,
@@ -312,9 +357,10 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
             val result = ArrayList<MonochromeTrack>(tracks.length())
             for (i in 0 until tracks.length()) {
                 val item = tracks.optJSONObject(i) ?: continue
-                val id = item.optString("trackId").trim().ifEmpty {
-                    item.optString("id").trim()
-                }
+                val id =
+                    item.optString("trackId").trim().ifEmpty {
+                        item.optString("id").trim()
+                    }
                 val title = item.optString("title").trim()
                 if (!isValidSeed(id) || title.isEmpty()) continue
                 val playable = if (item.has("playable")) item.optBoolean("playable") else true
@@ -341,9 +387,10 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
             val result = ArrayList<MonochromeAlbum>(array.length())
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
-                val id = item.optString("id").trim().ifEmpty {
-                    item.optString("releaseId").trim()
-                }
+                val id =
+                    item.optString("id").trim().ifEmpty {
+                        item.optString("releaseId").trim()
+                    }
                 val title = item.optString("title").trim()
                 if (!isValidSeed(id) || title.isEmpty()) continue
                 result.add(
@@ -361,11 +408,12 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
             return result.distinctBy { it.monochromeId }
         }
 
-        private fun parseObject(raw: String): JSONObject? = try {
-            if (raw.isBlank()) null else JSONObject(raw)
-        } catch (_: Exception) {
-            null
-        }
+        private fun parseObject(raw: String): JSONObject? =
+            try {
+                if (raw.isBlank()) null else JSONObject(raw)
+            } catch (_: Exception) {
+                null
+            }
 
         private fun readArtistNames(item: JSONObject): List<String> {
             val fromNames = readArtistNamesFrom(item.optJSONArray("artistNames"))
@@ -377,28 +425,36 @@ class MonochromeDiscovery(private val http: BackendHttp) : MonochromeDiscoveryDa
             if (array == null) return emptyList()
             val names = ArrayList<String>(array.length())
             for (i in 0 until array.length()) {
-                val name = when (val value = array.opt(i)) {
-                    is String -> value.trim()
-                    is JSONObject -> value.optString("name").ifEmpty {
-                        value.optString("displayName")
-                    }.trim()
-                    else -> ""
-                }
+                val name =
+                    when (val value = array.opt(i)) {
+                        is String -> value.trim()
+                        is JSONObject ->
+                            value
+                                .optString("name")
+                                .ifEmpty {
+                                    value.optString("displayName")
+                                }.trim()
+                        else -> ""
+                    }
                 if (name.isNotEmpty()) names.add(name)
             }
             return names.distinct()
         }
 
-        private fun readPositiveLong(item: JSONObject, key: String): Long? {
+        private fun readPositiveLong(
+            item: JSONObject,
+            key: String,
+        ): Long? {
             if (!item.has(key) || item.isNull(key)) return null
             return item.optLong(key).takeIf { it > 0L }
         }
 
-        private fun readHttpsUrl(item: JSONObject, key: String): String? =
-            item.optString(key).trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+        private fun readHttpsUrl(
+            item: JSONObject,
+            key: String,
+        ): String? = item.optString(key).trim().takeIf { it.startsWith("https://", ignoreCase = true) }
     }
 }
 
 /** Maps a scheduler failure into the caller-facing Monochrome error kind. */
-fun BackendHttpException.isRateLimited(): Boolean =
-    kind == BackendHttpException.Kind.RATE_LIMITED
+fun BackendHttpException.isRateLimited(): Boolean = kind == BackendHttpException.Kind.RATE_LIMITED

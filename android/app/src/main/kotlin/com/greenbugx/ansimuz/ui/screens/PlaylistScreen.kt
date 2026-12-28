@@ -85,16 +85,18 @@ fun PlaylistScreen(
 ) {
     var expandDesc by remember(state.playlistId) { mutableStateOf(false) }
     val reducedMotion = rememberReducedMotion()
-    val phase = when {
-        state.isLoading && state.playlist == null -> PlaylistBodyPhase.LOADING
-        state.errorMessage != null && state.playlist == null -> PlaylistBodyPhase.ERROR
-        else -> PlaylistBodyPhase.CONTENT
-    }
+    val phase =
+        when {
+            state.isLoading && state.playlist == null -> PlaylistBodyPhase.LOADING
+            state.errorMessage != null && state.playlist == null -> PlaylistBodyPhase.ERROR
+            else -> PlaylistBodyPhase.CONTENT
+        }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
     ) {
         AnimatedContent(
             targetState = phase,
@@ -108,255 +110,276 @@ fun PlaylistScreen(
             },
             label = "playlist_phase",
         ) { targetPhase ->
-        when (targetPhase) {
-            PlaylistBodyPhase.LOADING -> Box(modifier = Modifier.fillMaxSize()) {
-                LoadingStateView("Loading playlist…", modifier = Modifier.fillMaxSize())
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(AnsimuzIcons.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
-                    }
-                    Text(
-                        text = "Playlist",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-            }
-            PlaylistBodyPhase.ERROR -> Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(AnsimuzIcons.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
-                    }
-                    Text(
-                        text = "Playlist",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-                ErrorStateView(state.errorMessage ?: "Failed to load playlist.", onRetry = onRetry)
-            }
-            PlaylistBodyPhase.CONTENT -> {
-                val playlist = state.playlist ?: return@AnimatedContent
-                var heroMenuOpen by remember(playlist.playlistId) { mutableStateOf(false) }
-                var showPlaylistAbout by remember(playlist.playlistId) { mutableStateOf(false) }
-                if (showPlaylistAbout) {
-                    AboutMediaDialog(
-                        info = playlistAboutInfo(playlist),
-                        onDismiss = { showPlaylistAbout = false },
-                    )
-                }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item(key = "playlist_cover", contentType = "playlist_cover") {
-                            CatalogHeroCover(
-                                artworkUrl = playlist.artworkUrl,
-                                contentDescription = playlist.title,
-                                placeholderIcon = AnsimuzIcons.QueueMusic,
+            when (targetPhase) {
+                PlaylistBodyPhase.LOADING ->
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LoadingStateView("Loading playlist…", modifier = Modifier.fillMaxSize())
+                        Row(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    AnsimuzIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                )
+                            }
+                            Text(
+                                text = "Playlist",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
                         }
-                        item(key = "playlist_header", contentType = "playlist_header") {
-                            Column(
-                                modifier = Modifier
+                    }
+                PlaylistBodyPhase.ERROR ->
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier =
+                                Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = playlist.title,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = onBack) {
+                                Icon(
+                                    AnsimuzIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onBackground,
                                 )
-                                val meta = listOfNotNull(
-                                    playlist.owner,
-                                    "${playlist.trackCount} tracks",
-                                    playlist.privacy?.lowercase()?.replaceFirstChar { it.uppercase() },
-                                ).joinToString(" · ")
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = meta,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (!playlist.description.isNullOrBlank()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = playlist.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = if (expandDesc) Int.MAX_VALUE else 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier
-                                            .then(
-                                                if (reducedMotion) {
-                                                    Modifier
-                                                } else {
-                                                    Modifier.animateContentSize(AnsimuzMotion.sizeChangeSpring())
-                                                },
-                                            )
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                            ) { expandDesc = !expandDesc },
-                                    )
-                                }
-                                Spacer(Modifier.height(14.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(
-                                        onClick = { onPlayPlaylist(playlist, 0, false) },
-                                        shape = RoundedCornerShape(20.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        ),
-                                    ) {
-                                        Icon(
-                                            imageVector = AnsimuzIcons.Play,
-                                            contentDescription = "Play",
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onPlayPlaylist(playlist, 0, true) },
-                                        shape = RoundedCornerShape(20.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = AnsimuzIcons.Shuffle,
-                                            contentDescription = "Shuffle",
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onAddPlaylistToQueue(playlist) },
-                                        shape = RoundedCornerShape(20.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = AnsimuzIcons.QueueMusic,
-                                            contentDescription = "Queue",
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
                             }
+                            Text(
+                                text = "Playlist",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
                         }
-
-                        if (playlist.tracks.isEmpty()) {
-                            item(key = "playlist_empty", contentType = "playlist_empty") {
-                                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
-                                    EmptyStateView(title = "This playlist is empty")
-                                }
-                            }
-                        } else {
-                            itemsIndexed(
-                                items = playlist.tracks,
-                                key = { idx, t -> "pl:$idx:${t.setVideoId ?: t.providerId ?: t.title}" },
-                                contentType = { _, _ -> "playlist_track" },
-                            ) { index, track ->
-                                CatalogTrackRow(
-                                    track = track,
-                                    showTrackNumber = false,
-                                    liked = isTrackLiked(track),
-                                    customPlaylists = customPlaylists,
-                                    onToggleLike = { onToggleTrackLike(track) },
-                                    onPlay = { onPlayPlaylist(playlist, index, false) },
-                                    onQueue = { onQueueTrack(track) },
-                                    onPlayNext = { onPlayNextTrack(track) },
-                                    onAddToCustomPlaylist = { target -> onAddTrackToCustomPlaylist(target, track) },
-                                    onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
-                                        onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
-                                    },
-                                    onLoadSongAbout = onLoadSongAbout,
-                                    modifier = Modifier.padding(horizontal = 18.dp),
+                        ErrorStateView(state.errorMessage ?: "Failed to load playlist.", onRetry = onRetry)
+                    }
+                PlaylistBodyPhase.CONTENT -> {
+                    val playlist = state.playlist ?: return@AnimatedContent
+                    var heroMenuOpen by remember(playlist.playlistId) { mutableStateOf(false) }
+                    var showPlaylistAbout by remember(playlist.playlistId) { mutableStateOf(false) }
+                    if (showPlaylistAbout) {
+                        AboutMediaDialog(
+                            info = playlistAboutInfo(playlist),
+                            onDismiss = { showPlaylistAbout = false },
+                        )
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding =
+                                PaddingValues(
+                                    bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item(key = "playlist_cover", contentType = "playlist_cover") {
+                                CatalogHeroCover(
+                                    artworkUrl = playlist.artworkUrl,
+                                    contentDescription = playlist.title,
+                                    placeholderIcon = AnsimuzIcons.QueueMusic,
                                 )
                             }
-                        }
-
-                        if (playlist.hasMore || state.isLoadingMore || state.paginationError != null) {
-                            item(key = "playlist_pagination", contentType = "playlist_pagination") {
+                            item(key = "playlist_header", contentType = "playlist_header") {
                                 Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    if (state.paginationError != null) {
-                                        Text(
-                                            text = state.paginationError,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = playlist.title,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val meta =
+                                        listOfNotNull(
+                                            playlist.owner,
+                                            "${playlist.trackCount} tracks",
+                                            playlist.privacy?.lowercase()?.replaceFirstChar { it.uppercase() },
+                                        ).joinToString(" · ")
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (!playlist.description.isNullOrBlank()) {
                                         Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = playlist.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = if (expandDesc) Int.MAX_VALUE else 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                            modifier =
+                                                Modifier
+                                                    .then(
+                                                        if (reducedMotion) {
+                                                            Modifier
+                                                        } else {
+                                                            Modifier.animateContentSize(
+                                                                AnsimuzMotion.sizeChangeSpring(),
+                                                            )
+                                                        },
+                                                    ).clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                    ) { expandDesc = !expandDesc },
+                                        )
                                     }
-                                    if (state.isLoadingMore) {
-                                        OutlinedButton(
-                                            onClick = {},
-                                            enabled = false,
+                                    Spacer(Modifier.height(14.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(
+                                            onClick = { onPlayPlaylist(playlist, 0, false) },
                                             shape = RoundedCornerShape(20.dp),
+                                            colors =
+                                                ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                                ),
                                         ) {
-                                            Text("Loading more…")
+                                            Icon(
+                                                imageVector = AnsimuzIcons.Play,
+                                                contentDescription = "Play",
+                                                modifier = Modifier.size(20.dp),
+                                            )
                                         }
-                                    } else if (playlist.hasMore) {
                                         OutlinedButton(
-                                            onClick = onLoadMore,
+                                            onClick = { onPlayPlaylist(playlist, 0, true) },
                                             shape = RoundedCornerShape(20.dp),
                                         ) {
-                                            Text("Load more tracks")
+                                            Icon(
+                                                imageVector = AnsimuzIcons.Shuffle,
+                                                contentDescription = "Shuffle",
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onAddPlaylistToQueue(playlist) },
+                                            shape = RoundedCornerShape(20.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = AnsimuzIcons.QueueMusic,
+                                                contentDescription = "Queue",
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                            }
+
+                            if (playlist.tracks.isEmpty()) {
+                                item(key = "playlist_empty", contentType = "playlist_empty") {
+                                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                                        EmptyStateView(title = "This playlist is empty")
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(
+                                    items = playlist.tracks,
+                                    key = { idx, t -> "pl:$idx:${t.setVideoId ?: t.providerId ?: t.title}" },
+                                    contentType = { _, _ -> "playlist_track" },
+                                ) { index, track ->
+                                    CatalogTrackRow(
+                                        track = track,
+                                        showTrackNumber = false,
+                                        liked = isTrackLiked(track),
+                                        customPlaylists = customPlaylists,
+                                        onToggleLike = { onToggleTrackLike(track) },
+                                        onPlay = { onPlayPlaylist(playlist, index, false) },
+                                        onQueue = { onQueueTrack(track) },
+                                        onPlayNext = { onPlayNextTrack(track) },
+                                        onAddToCustomPlaylist = { target -> onAddTrackToCustomPlaylist(target, track) },
+                                        onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
+                                            onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
+                                        },
+                                        onLoadSongAbout = onLoadSongAbout,
+                                        modifier = Modifier.padding(horizontal = 18.dp),
+                                    )
+                                }
+                            }
+
+                            if (playlist.hasMore || state.isLoadingMore || state.paginationError != null) {
+                                item(key = "playlist_pagination", contentType = "playlist_pagination") {
+                                    Column(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        if (state.paginationError != null) {
+                                            Text(
+                                                text = state.paginationError,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                            Spacer(Modifier.height(8.dp))
+                                        }
+                                        if (state.isLoadingMore) {
+                                            OutlinedButton(
+                                                onClick = {},
+                                                enabled = false,
+                                                shape = RoundedCornerShape(20.dp),
+                                            ) {
+                                                Text("Loading more…")
+                                            }
+                                        } else if (playlist.hasMore) {
+                                            OutlinedButton(
+                                                onClick = onLoadMore,
+                                                shape = RoundedCornerShape(20.dp),
+                                            ) {
+                                                Text("Load more tracks")
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    CatalogHeroBackButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                    ) {
-                        CatalogHeroActionButton(
-                            icon = AnsimuzIcons.MoreHoriz,
-                            contentDescription = "Options for ${playlist.title}",
-                            onClick = { heroMenuOpen = true },
+                        CatalogHeroBackButton(
+                            onClick = onBack,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
                         )
-                        CatalogOptionsMenu(
-                            expanded = heroMenuOpen,
-                            liked = isPlaylistLiked(playlist),
-                            likeLabel = if (isPlaylistLiked(playlist)) "Unlike Playlist" else "Like Playlist",
-                            onToggleLike = { onTogglePlaylistLike(playlist) },
-                            onAbout = { showPlaylistAbout = true },
-                            onDismissRequest = { heroMenuOpen = false },
-                        )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                        ) {
+                            CatalogHeroActionButton(
+                                icon = AnsimuzIcons.MoreHoriz,
+                                contentDescription = "Options for ${playlist.title}",
+                                onClick = { heroMenuOpen = true },
+                            )
+                            CatalogOptionsMenu(
+                                expanded = heroMenuOpen,
+                                liked = isPlaylistLiked(playlist),
+                                likeLabel = if (isPlaylistLiked(playlist)) "Unlike Playlist" else "Like Playlist",
+                                onToggleLike = { onTogglePlaylistLike(playlist) },
+                                onAbout = { showPlaylistAbout = true },
+                                onDismissRequest = { heroMenuOpen = false },
+                            )
+                        }
                     }
                 }
             }
-        }
         }
     }
 }

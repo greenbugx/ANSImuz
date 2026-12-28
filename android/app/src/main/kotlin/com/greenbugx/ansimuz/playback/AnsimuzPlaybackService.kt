@@ -97,11 +97,12 @@ internal class BackendStreamResolver(
                 return@whenComplete
             }
             initialized.set(true)
-            val resolveFuture = backend.resolveYouTubeStream(
-                url = sourceUrl,
-                background = background,
-                forceRefresh = forceRefresh,
-            )
+            val resolveFuture =
+                backend.resolveYouTubeStream(
+                    url = sourceUrl,
+                    background = background,
+                    forceRefresh = forceRefresh,
+                )
             result.whenComplete { _, _ ->
                 if (result.isCancelled) {
                     resolveFuture.cancel(true)
@@ -185,7 +186,6 @@ internal object PlaybackServiceDiagnostics {
  */
 @OptIn(UnstableApi::class)
 class AnsimuzPlaybackService : MediaSessionService() {
-
     private val mainHandler = Handler(Looper.getMainLooper())
     private val queueManager = PlaybackQueueManager()
     private val persistenceExecutor: ScheduledExecutorService =
@@ -257,32 +257,35 @@ class AnsimuzPlaybackService : MediaSessionService() {
     private val sessionRemovedVideoIds = HashSet<String>()
     private val sessionRemovedSignatures = HashSet<String>()
 
-    private val positionCheckpointRunnable = object : Runnable {
-        override fun run() {
-            positionCheckpointScheduled = false
-            if (isDestroyed) return
-            val snap = playbackEngine?.snapshot() ?: return
-            val current = queueManager.currentEntry()
-            if (snap.isPlaying && current != null && snap.activeStream != null) {
-                val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: snap.positionMs
-                val movedEnough = current.queueId != lastSavedPositionQueueId ||
-                    abs(pos - lastSavedPositionMs) >= POSITION_SAVE_MIN_DELTA_MS
-                if (movedEnough) {
-                    schedulePersist(immediate = false)
+    private val positionCheckpointRunnable =
+        object : Runnable {
+            override fun run() {
+                positionCheckpointScheduled = false
+                if (isDestroyed) return
+                val snap = playbackEngine?.snapshot() ?: return
+                val current = queueManager.currentEntry()
+                if (snap.isPlaying && current != null && snap.activeStream != null) {
+                    val pos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: snap.positionMs
+                    val movedEnough =
+                        current.queueId != lastSavedPositionQueueId ||
+                            abs(pos - lastSavedPositionMs) >= POSITION_SAVE_MIN_DELTA_MS
+                    if (movedEnough) {
+                        schedulePersist(immediate = false)
+                    }
+                    // Position checkpoints only fire while isPlaying, so this tick is
+                    // real listening time (pause/buffering excluded by construction).
+                    accumulateListenProgress(current)
+                    reconcileQueuePrefetch(initialDelayMs = 0L)
+                    scheduleNextPositionCheckpoint()
                 }
-                // Position checkpoints only fire while isPlaying, so this tick is
-                // real listening time (pause/buffering excluded by construction).
-                accumulateListenProgress(current)
-                reconcileQueuePrefetch(initialDelayMs = 0L)
-                scheduleNextPositionCheckpoint()
             }
         }
-    }
 
-    private val snapshotListener = PlaybackListener { snapshot ->
-        if (isDestroyed) return@PlaybackListener
-        handlePlaybackSnapshot(snapshot)
-    }
+    private val snapshotListener =
+        PlaybackListener { snapshot ->
+            if (isDestroyed) return@PlaybackListener
+            handlePlaybackSnapshot(snapshot)
+        }
 
     override fun onCreate() {
         val serviceStartMs = SystemClock.elapsedRealtime()
@@ -291,28 +294,41 @@ class AnsimuzPlaybackService : MediaSessionService() {
         PlaybackServiceDiagnostics.activeServiceCount.incrementAndGet()
 
         val playerStartMs = SystemClock.elapsedRealtime()
-        val audioAttributes = AudioAttributes.Builder()
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .setUsage(C.USAGE_MEDIA)
-            .build()
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ BUFFER_MIN_MS,
-                /* maxBufferMs = */ BUFFER_MAX_MS,
-                /* bufferForPlaybackMs = */ BUFFER_FOR_PLAYBACK_MS,
-                /* bufferForPlaybackAfterRebufferMs = */ BUFFER_FOR_REBUFFER_MS,
-            )
-            .setBackBuffer(
-                /* backBufferDurationMs = */ BACK_BUFFER_MS,
-                /* retainBackBufferFromKeyframe = */ true,
-            )
-            .build()
-        val player = ExoPlayer.Builder(applicationContext)
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setLoadControl(loadControl)
-            .build()
+        val audioAttributes =
+            AudioAttributes
+                .Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .setUsage(C.USAGE_MEDIA)
+                .build()
+        val loadControl =
+            DefaultLoadControl
+                .Builder()
+                .setBufferDurationsMs(
+                    // minBufferMs =
+                    BUFFER_MIN_MS,
+                    // maxBufferMs =
+                    BUFFER_MAX_MS,
+                    // bufferForPlaybackMs =
+                    BUFFER_FOR_PLAYBACK_MS,
+                    // bufferForPlaybackAfterRebufferMs =
+                    BUFFER_FOR_REBUFFER_MS,
+                ).setBackBuffer(
+                    // backBufferDurationMs =
+                    BACK_BUFFER_MS,
+                    // retainBackBufferFromKeyframe =
+                    true,
+                ).build()
+        val player =
+            ExoPlayer
+                .Builder(applicationContext)
+                .setAudioAttributes(
+                    audioAttributes,
+                    // handleAudioFocus =
+                    true,
+                ).setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setLoadControl(loadControl)
+                .build()
         val playerInitMs = (SystemClock.elapsedRealtime() - playerStartMs).coerceAtLeast(0L)
 
         exoPlayer = player
@@ -322,10 +338,11 @@ class AnsimuzPlaybackService : MediaSessionService() {
         PlaybackServiceDiagnostics.lastPlayerInitMs = playerInitMs
 
         val factoryProvider = testDataSourceFactoryProvider ?: DefaultHttpDataSourceFactoryProvider
-        val engine = Media3PlaybackEngine(
-            player = player,
-            dataSourceFactoryProvider = factoryProvider,
-        )
+        val engine =
+            Media3PlaybackEngine(
+                player = player,
+                dataSourceFactoryProvider = factoryProvider,
+            )
         engine.addListener(snapshotListener)
         playbackEngine = engine
 
@@ -340,24 +357,27 @@ class AnsimuzPlaybackService : MediaSessionService() {
         val forwarding = QueueForwardingPlayer(player)
         sessionPlayer = forwarding
 
-        val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val sessionActivityPendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            sessionActivityIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-
-        val session = MediaSession.Builder(this, forwarding)
-            .setId(PlaybackSessionContract.SESSION_ID)
-            .setSessionActivity(sessionActivityPendingIntent)
-            .setCallback(AnsimuzSessionCallback())
-            .setSessionExtras(
-                PlaybackSessionContract.encodeSnapshotExtras(engine.snapshot(), queueManager.snapshot()),
+        val sessionActivityIntent =
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+        val sessionActivityPendingIntent =
+            PendingIntent.getActivity(
+                this,
+                0,
+                sessionActivityIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            .build()
+
+        val session =
+            MediaSession
+                .Builder(this, forwarding)
+                .setId(PlaybackSessionContract.SESSION_ID)
+                .setSessionActivity(sessionActivityPendingIntent)
+                .setCallback(AnsimuzSessionCallback())
+                .setSessionExtras(
+                    PlaybackSessionContract.encodeSnapshotExtras(engine.snapshot(), queueManager.snapshot()),
+                ).build()
         mediaSession = session
         PlaybackServiceDiagnostics.activeSessionCount.incrementAndGet()
         PlaybackServiceDiagnostics.lastServiceCreateMs =
@@ -383,11 +403,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         // Capture final queue/position snapshot before releasing ExoPlayer.
-        val finalSnapshot = if (restoreCompleted || queueManager.snapshot().queueVersion > 0L) {
-            buildPersistedSnapshot()
-        } else {
-            null
-        }
+        val finalSnapshot =
+            if (restoreCompleted || queueManager.snapshot().queueVersion > 0L) {
+                buildPersistedSnapshot()
+            } else {
+                null
+            }
         isDestroyed = true
         mainHandler.removeCallbacks(positionCheckpointRunnable)
         positionCheckpointScheduled = false
@@ -396,13 +417,14 @@ class AnsimuzPlaybackService : MediaSessionService() {
         cancelInFlightRecommendations()
         cancelInFlightResolution()
 
-        val finalSaveFuture = if (finalSnapshot != null) {
-            val store = queueStore
-            lastPersistenceExecutorRef = persistenceExecutor
-            runCatching { persistenceExecutor.submit<Boolean> { store.saveSync(finalSnapshot) } }.getOrNull()
-        } else {
-            null
-        }
+        val finalSaveFuture =
+            if (finalSnapshot != null) {
+                val store = queueStore
+                lastPersistenceExecutorRef = persistenceExecutor
+                runCatching { persistenceExecutor.submit<Boolean> { store.saveSync(finalSnapshot) } }.getOrNull()
+            } else {
+                null
+            }
         persistenceExecutor.shutdown()
         prefetchHeadExecutor.shutdownNow()
         if (PlaybackServiceDiagnostics.activeServiceCount.get() <= 1) {
@@ -479,7 +501,8 @@ class AnsimuzPlaybackService : MediaSessionService() {
         ) {
             val err = snapshot.lastError
             val current = queueManager.currentEntry()
-            val resumeAtMs = snapshot.positionMs.takeIf { it > 0L } ?: current?.let { pendingPositionFor(it.queueId) } ?: 0L
+            val resumeAtMs =
+                snapshot.positionMs.takeIf { it > 0L } ?: current?.let { pendingPositionFor(it.queueId) } ?: 0L
             if (current != null && shouldRefreshOnAuthRejection(current.queueId, err)) {
                 lastHandledErrorGeneration = snapshot.streamGeneration
                 activeExpiredRetryQueueId = current.queueId
@@ -493,11 +516,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 activeTransientRetryQueueId = current.queueId
                 activeTransientRetryAttempts += 1
                 PlaybackServiceDiagnostics.transientRetryCount.incrementAndGet()
-                val delayMs = when {
-                    err?.kind == PlaybackErrorKind.RATE_LIMITED && err.retryAfterSeconds != null ->
-                        (err.retryAfterSeconds * 1000L).coerceIn(500L, MAX_AUTO_RETRY_DELAY_MS)
-                    else -> TRANSIENT_RETRY_DELAY_MS
-                }
+                val delayMs =
+                    when {
+                        err?.kind == PlaybackErrorKind.RATE_LIMITED && err.retryAfterSeconds != null ->
+                            (err.retryAfterSeconds * 1000L).coerceIn(500L, MAX_AUTO_RETRY_DELAY_MS)
+                        else -> TRANSIENT_RETRY_DELAY_MS
+                    }
                 scheduleDelayedRetry(current, delayMs, resumeAtMs)
                 return
             }
@@ -527,17 +551,26 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
         // Persist on meaningful state transitions (pause, stop, error, ended).
         if (prevState != snapshot.state &&
-            snapshot.state in setOf(PlaybackState.PAUSED, PlaybackState.IDLE, PlaybackState.ERROR, PlaybackState.ENDED) &&
-            restoreCompleted &&
-            queueManager.currentEntry() != null
+            snapshot.state in
+            setOf(
+                PlaybackState.PAUSED,
+                PlaybackState.IDLE,
+                PlaybackState.ERROR,
+                PlaybackState.ENDED,
+            )
         ) {
-            schedulePersist(immediate = false)
+            if (restoreCompleted && queueManager.currentEntry() != null) {
+                schedulePersist(immediate = false)
+            }
         }
 
         publishSessionState()
     }
 
-    private fun shouldRefreshOnAuthRejection(queueId: String, error: PlaybackError?): Boolean {
+    private fun shouldRefreshOnAuthRejection(
+        queueId: String,
+        error: PlaybackError?,
+    ): Boolean {
         if (error == null) return false
         val isRefreshableStatus = error.httpStatusCode == 403 || error.httpStatusCode == 410
         if (!isRefreshableStatus) return false
@@ -545,18 +578,23 @@ class AnsimuzPlaybackService : MediaSessionService() {
         return attempts < MAX_EXPIRED_STREAM_RETRIES
     }
 
-    private fun shouldRetryTransientError(queueId: String, error: PlaybackError?): Boolean {
+    private fun shouldRetryTransientError(
+        queueId: String,
+        error: PlaybackError?,
+    ): Boolean {
         if (error == null || !error.isTransient) return false
-        val retryable = when (error.kind) {
-            PlaybackErrorKind.SERVER_ERROR,
-            PlaybackErrorKind.NETWORK_TIMEOUT,
-            PlaybackErrorKind.CONNECTION_RESET,
-            PlaybackErrorKind.NETWORK_ERROR,
-            PlaybackErrorKind.DNS_ERROR -> true
-            PlaybackErrorKind.RATE_LIMITED ->
-                error.retryAfterSeconds == null || error.retryAfterSeconds in 1L..MAX_AUTO_RETRY_AFTER_SECONDS
-            else -> false
-        }
+        val retryable =
+            when (error.kind) {
+                PlaybackErrorKind.SERVER_ERROR,
+                PlaybackErrorKind.NETWORK_TIMEOUT,
+                PlaybackErrorKind.CONNECTION_RESET,
+                PlaybackErrorKind.NETWORK_ERROR,
+                PlaybackErrorKind.DNS_ERROR,
+                -> true
+                PlaybackErrorKind.RATE_LIMITED ->
+                    error.retryAfterSeconds == null || error.retryAfterSeconds in 1L..MAX_AUTO_RETRY_AFTER_SECONDS
+                else -> false
+            }
         if (!retryable) return false
         val attempts = if (activeTransientRetryQueueId == queueId) activeTransientRetryAttempts else 0
         return attempts < MAX_TRANSIENT_RETRIES
@@ -569,12 +607,13 @@ class AnsimuzPlaybackService : MediaSessionService() {
     ) {
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         val expectedGen = resolveGeneration
-        val runnable = Runnable {
-            pendingRetryRunnable = null
-            if (isDestroyed || resolveGeneration != expectedGen) return@Runnable
-            if (queueManager.currentEntry()?.queueId != entry.queueId) return@Runnable
-            selectAndResolveEntry(entry, resetRetry = false, resumePositionMs = resumePositionMs)
-        }
+        val runnable =
+            Runnable {
+                pendingRetryRunnable = null
+                if (isDestroyed || resolveGeneration != expectedGen) return@Runnable
+                if (queueManager.currentEntry()?.queueId != entry.queueId) return@Runnable
+                selectAndResolveEntry(entry, resetRetry = false, resumePositionMs = resumePositionMs)
+            }
         pendingRetryRunnable = runnable
         queueManager.setResolving(entry.queueId)
         publishSessionState()
@@ -591,10 +630,11 @@ class AnsimuzPlaybackService : MediaSessionService() {
         val dispatchStartMs = SystemClock.elapsedRealtime()
         val resolver = streamResolver
         if (resolver == null) {
-            resolutionError = PlaybackError(
-                kind = PlaybackErrorKind.LIFECYCLE_ERROR,
-                message = "Music stream resolver is unavailable.",
-            )
+            resolutionError =
+                PlaybackError(
+                    kind = PlaybackErrorKind.LIFECYCLE_ERROR,
+                    message = "Music stream resolver is unavailable.",
+                )
             queueManager.setResolving(null)
             publishSessionState()
             return
@@ -630,11 +670,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
             (SystemClock.elapsedRealtime() - dispatchStartMs).coerceAtLeast(0L)
 
         val resolveStartMs = SystemClock.elapsedRealtime()
-        val future = if (forceRefresh) {
-            resolver.refresh(entry.sourceUrl)
-        } else {
-            resolver.resolve(entry.sourceUrl)
-        }
+        val future =
+            if (forceRefresh) {
+                resolver.refresh(entry.sourceUrl)
+            } else {
+                resolver.resolve(entry.sourceUrl)
+            }
         inFlightResolveFuture = future
 
         future.whenComplete { stream, throwable ->
@@ -653,20 +694,28 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 if (throwable != null) {
                     val mapped = mapResolverError(throwable)
                     resolutionError = mapped
-                    val priorTransientAttempts = if (activeTransientRetryQueueId == entry.queueId) {
-                        activeTransientRetryAttempts
-                    } else {
-                        0
-                    }
-                    if (shouldRetryTransientError(entry.queueId, mapped) && priorTransientAttempts < MAX_TRANSIENT_RETRIES) {
+                    val priorTransientAttempts =
+                        if (activeTransientRetryQueueId == entry.queueId) {
+                            activeTransientRetryAttempts
+                        } else {
+                            0
+                        }
+                    if (shouldRetryTransientError(entry.queueId, mapped) &&
+                        priorTransientAttempts < MAX_TRANSIENT_RETRIES
+                    ) {
                         activeTransientRetryQueueId = entry.queueId
                         activeTransientRetryAttempts = priorTransientAttempts + 1
                         PlaybackServiceDiagnostics.transientRetryCount.incrementAndGet()
-                        val delayMs = if (mapped.kind == PlaybackErrorKind.RATE_LIMITED) {
-                            (mapped.retryAfterSeconds?.times(1000L) ?: 2_000L).coerceIn(500L, MAX_AUTO_RETRY_DELAY_MS)
-                        } else {
-                            TRANSIENT_RETRY_DELAY_MS
-                        }
+                        val delayMs =
+                            if (mapped.kind == PlaybackErrorKind.RATE_LIMITED) {
+                                (
+                                    mapped.retryAfterSeconds?.times(
+                                        1000L,
+                                    ) ?: 2_000L
+                                ).coerceIn(500L, MAX_AUTO_RETRY_DELAY_MS)
+                            } else {
+                                TRANSIENT_RETRY_DELAY_MS
+                            }
                         publishSessionState()
                         scheduleDelayedRetry(entry, delayMs)
                         return@post
@@ -677,10 +726,11 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 }
                 if (stream == null) {
                     desiredPlayWhenReady = false
-                    resolutionError = PlaybackError(
-                        kind = PlaybackErrorKind.UNEXPECTED_ERROR,
-                        message = "Resolver returned no stream data.",
-                    )
+                    resolutionError =
+                        PlaybackError(
+                            kind = PlaybackErrorKind.UNEXPECTED_ERROR,
+                            message = "Resolver returned no stream data.",
+                        )
                     publishSessionState()
                     return@post
                 }
@@ -688,14 +738,15 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 lastKnownExpiresAtEpochSeconds = stream.expiresAtEpochSeconds
                 resolutionError = null
                 val startPosMs = if (pendingResumeQueueId == entry.queueId) pendingResumePositionMs else 0L
-                val metadata = QueueTrackMetadata(
-                    mediaId = entry.mediaId ?: stream.videoId,
-                    title = entry.title ?: stream.title,
-                    artist = entry.artist,
-                    album = entry.album,
-                    durationMs = entry.durationMs,
-                    artworkUri = entry.artworkUri,
-                )
+                val metadata =
+                    QueueTrackMetadata(
+                        mediaId = entry.mediaId ?: stream.videoId,
+                        title = entry.title ?: stream.title,
+                        artist = entry.artist,
+                        album = entry.album,
+                        durationMs = entry.durationMs,
+                        artworkUri = entry.artworkUri,
+                    )
                 playbackEngine?.play(stream, metadata, initialPositionMs = startPosMs, autoPlay = desiredPlayWhenReady)
                 publishSessionState()
             }
@@ -736,11 +787,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
     private fun recordPlayForEntry(entry: QueueEntry) {
         val recorder = historyRecorder ?: return
-        val videoId = entry.mediaId?.takeIf { it.isNotBlank() }
-            ?: entry.sourceUrl.takeIf { it.contains("v=") }?.let { raw ->
-                raw.substringAfter("v=", "").substringBefore('&').takeIf { it.isNotBlank() }
-            }
-            ?: return
+        val videoId =
+            entry.mediaId?.takeIf { it.isNotBlank() }
+                ?: entry.sourceUrl.takeIf { it.contains("v=") }?.let { raw ->
+                    raw.substringAfter("v=", "").substringBefore('&').takeIf { it.isNotBlank() }
+                }
+                ?: return
         recorder.recordPlay(
             videoId = videoId,
             title = entry.title.orEmpty(),
@@ -779,9 +831,11 @@ class AnsimuzPlaybackService : MediaSessionService() {
             return
         }
 
-        val upcomingUrls = queueManager.peekUpcoming(MAX_PREFETCH_QUEUE_AHEAD)
-            .map { it.sourceUrl }
-            .distinct()
+        val upcomingUrls =
+            queueManager
+                .peekUpcoming(MAX_PREFETCH_QUEUE_AHEAD)
+                .map { it.sourceUrl }
+                .distinct()
         if (upcomingUrls.isEmpty()) {
             cancelInFlightQueuePrefetch()
             completedPrefetchWindow = emptyList()
@@ -791,22 +845,26 @@ class AnsimuzPlaybackService : MediaSessionService() {
         val allFailed = upcomingUrls.all { it in failedPrefetchUrls }
         if (allFailed) return
 
-        val alreadyActiveForSameWindow = upcomingUrls == scheduledPrefetchUrls &&
-            (prefetchDelayedRunnable != null ||
-                inFlightPrefetchFuture != null ||
-                inFlightHeadPrefetch != null ||
-                upcomingUrls == completedPrefetchWindow)
+        val alreadyActiveForSameWindow =
+            upcomingUrls == scheduledPrefetchUrls &&
+                (
+                    prefetchDelayedRunnable != null ||
+                        inFlightPrefetchFuture != null ||
+                        inFlightHeadPrefetch != null ||
+                        upcomingUrls == completedPrefetchWindow
+                )
         if (alreadyActiveForSameWindow) return
 
         cancelInFlightQueuePrefetch()
         completedPrefetchWindow = emptyList()
         scheduledPrefetchUrls = upcomingUrls
         val token = prefetchJobToken
-        val startTask = Runnable {
-            prefetchDelayedRunnable = null
-            if (isDestroyed || token != prefetchJobToken) return@Runnable
-            dispatchUpcomingPrefetch(token = token, upcomingUrls = upcomingUrls, index = 0)
-        }
+        val startTask =
+            Runnable {
+                prefetchDelayedRunnable = null
+                if (isDestroyed || token != prefetchJobToken) return@Runnable
+                dispatchUpcomingPrefetch(token = token, upcomingUrls = upcomingUrls, index = 0)
+            }
         prefetchDelayedRunnable = startTask
         if (initialDelayMs <= 0L) {
             mainHandler.post(startTask)
@@ -854,10 +912,11 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     }
                 }
                 if (index + 1 < upcomingUrls.size) {
-                    val nextStep = Runnable {
-                        prefetchDelayedRunnable = null
-                        dispatchUpcomingPrefetch(token = token, upcomingUrls = upcomingUrls, index = index + 1)
-                    }
+                    val nextStep =
+                        Runnable {
+                            prefetchDelayedRunnable = null
+                            dispatchUpcomingPrefetch(token = token, upcomingUrls = upcomingUrls, index = index + 1)
+                        }
                     prefetchDelayedRunnable = nextStep
                     mainHandler.postDelayed(nextStep, PREFETCH_STAGGER_MS)
                 } else {
@@ -867,23 +926,27 @@ class AnsimuzPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun scheduleHeadBytesPrefetch(token: Long, stream: ResolvedAudioStream) {
+    private fun scheduleHeadBytesPrefetch(
+        token: Long,
+        stream: ResolvedAudioStream,
+    ) {
         if (isDestroyed || token != prefetchJobToken || prefetchHeadExecutor.isShutdown) return
         headPrefetchCancelled?.set(true)
         inFlightHeadPrefetch?.cancel(true)
         val cancelFlag = AtomicBoolean(false)
         headPrefetchCancelled = cancelFlag
-        inFlightHeadPrefetch = runCatching {
-            prefetchHeadExecutor.submit {
-                if (cancelFlag.get() || Thread.currentThread().isInterrupted) return@submit
-                StreamHeadPrefetcher.prefetchHead(
-                    stream = stream,
-                    headBytesTarget = PREFETCH_HEAD_BYTES,
-                    headCache = StreamHeadCache.shared,
-                    isCancelled = { cancelFlag.get() || isDestroyed },
-                )
-            }
-        }.getOrNull()
+        inFlightHeadPrefetch =
+            runCatching {
+                prefetchHeadExecutor.submit {
+                    if (cancelFlag.get() || Thread.currentThread().isInterrupted) return@submit
+                    StreamHeadPrefetcher.prefetchHead(
+                        stream = stream,
+                        headBytesTarget = PREFETCH_HEAD_BYTES,
+                        headCache = StreamHeadCache.shared,
+                        isCancelled = { cancelFlag.get() || isDestroyed },
+                    )
+                }
+            }.getOrNull()
     }
 
     private fun cancelInFlightResolution() {
@@ -899,20 +962,24 @@ class AnsimuzPlaybackService : MediaSessionService() {
     private fun mapResolverError(error: Throwable): PlaybackError {
         val cause = (error as? java.util.concurrent.CompletionException)?.cause ?: error
         if (cause is MusicBackendException) {
-            val kind = when (cause.errorType) {
-                MusicBackendErrorType.INVALID_URL -> PlaybackErrorKind.INVALID_STREAM
-                MusicBackendErrorType.RATE_LIMITED -> PlaybackErrorKind.RATE_LIMITED
-                MusicBackendErrorType.NETWORK_ERROR -> PlaybackErrorKind.NETWORK_ERROR
-                MusicBackendErrorType.GEO_BLOCKED,
-                MusicBackendErrorType.BOT_CHECK,
-                MusicBackendErrorType.AUTHENTICATION_ERROR -> PlaybackErrorKind.HTTP_AUTH_ERROR
-                MusicBackendErrorType.STREAM_UNAVAILABLE,
-                MusicBackendErrorType.TRACK_NOT_FOUND -> PlaybackErrorKind.UNSUPPORTED_FORMAT
-                MusicBackendErrorType.PROVIDER_ERROR,
-                MusicBackendErrorType.RESOLVER_OUTDATED,
-                MusicBackendErrorType.JS_RUNTIME_ERROR -> PlaybackErrorKind.PROVIDER_ERROR
-                else -> PlaybackErrorKind.UNEXPECTED_ERROR
-            }
+            val kind =
+                when (cause.errorType) {
+                    MusicBackendErrorType.INVALID_URL -> PlaybackErrorKind.INVALID_STREAM
+                    MusicBackendErrorType.RATE_LIMITED -> PlaybackErrorKind.RATE_LIMITED
+                    MusicBackendErrorType.NETWORK_ERROR -> PlaybackErrorKind.NETWORK_ERROR
+                    MusicBackendErrorType.GEO_BLOCKED,
+                    MusicBackendErrorType.BOT_CHECK,
+                    MusicBackendErrorType.AUTHENTICATION_ERROR,
+                    -> PlaybackErrorKind.HTTP_AUTH_ERROR
+                    MusicBackendErrorType.STREAM_UNAVAILABLE,
+                    MusicBackendErrorType.TRACK_NOT_FOUND,
+                    -> PlaybackErrorKind.UNSUPPORTED_FORMAT
+                    MusicBackendErrorType.PROVIDER_ERROR,
+                    MusicBackendErrorType.RESOLVER_OUTDATED,
+                    MusicBackendErrorType.JS_RUNTIME_ERROR,
+                    -> PlaybackErrorKind.PROVIDER_ERROR
+                    else -> PlaybackErrorKind.UNEXPECTED_ERROR
+                }
             return PlaybackError(
                 kind = kind,
                 message = "Failed to resolve stream (${cause.errorType}).",
@@ -971,50 +1038,55 @@ class AnsimuzPlaybackService : MediaSessionService() {
         val triggerKey = "${context.contextId}|${current.queueId}|$playableUpcoming|${context.batchesRequested}"
         if (triggerKey == lastTriggeredRecTriggerKey) return
 
-        val seedVideoId = extractVideoId(current)
-            ?: context.initialSeedVideoId
-            ?: snap.entries.firstNotNullOfOrNull { extractVideoId(it) }
-            ?: return
+        val seedVideoId =
+            extractVideoId(current)
+                ?: context.initialSeedVideoId
+                ?: snap.entries.firstNotNullOfOrNull { extractVideoId(it) }
+                ?: return
 
-        val excludeIds = HashSet<String>(snap.entries.size + sessionRemovedVideoIds.size).apply {
-            for (entry in snap.entries) {
-                extractVideoId(entry)?.let(::add)
+        val excludeIds =
+            HashSet<String>(snap.entries.size + sessionRemovedVideoIds.size).apply {
+                for (entry in snap.entries) {
+                    extractVideoId(entry)?.let(::add)
+                }
+                addAll(sessionRemovedVideoIds)
             }
-            addAll(sessionRemovedVideoIds)
-        }
-        val excludeSigs = HashSet<String>(snap.entries.size + sessionRemovedSignatures.size).apply {
-            for (entry in snap.entries) {
-                RecommendationRanker.signatureKey(entry.title, entry.artist)?.let(::add)
+        val excludeSigs =
+            HashSet<String>(snap.entries.size + sessionRemovedSignatures.size).apply {
+                for (entry in snap.entries) {
+                    RecommendationRanker.signatureKey(entry.title, entry.artist)?.let(::add)
+                }
+                addAll(sessionRemovedSignatures)
             }
-            addAll(sessionRemovedSignatures)
-        }
-        val alternateSeeds = buildAlternateSeeds(
-            entries = snap.entries,
-            current = current,
-            primarySeed = seedVideoId,
-            usedSeeds = context.usedSeedVideoIds,
-        )
+        val alternateSeeds =
+            buildAlternateSeeds(
+                entries = snap.entries,
+                current = current,
+                primarySeed = seedVideoId,
+                usedSeeds = context.usedSeedVideoIds,
+            )
 
         lastTriggeredRecTriggerKey = triggerKey
         inFlightRecommendationFuture?.cancel(true)
         inFlightRecommendationFuture = null
         inFlightRecommendationContextId = context.contextId
 
-        val request = QueueRecommendationRequest(
-            seedVideoId = seedVideoId,
-            seedTitle = current.title,
-            seedArtist = current.artist,
-            seedAlbum = current.album,
-            contextType = context.type,
-            contextId = context.contextId,
-            provider = context.provider,
-            region = context.region,
-            batchSize = DEFAULT_RECOMMENDATION_BATCH_SIZE,
-            excludeVideoIds = excludeIds,
-            excludeTrackSignatures = excludeSigs,
-            usedSeedVideoIds = context.usedSeedVideoIds,
-            alternateSeedVideoIds = alternateSeeds,
-        )
+        val request =
+            QueueRecommendationRequest(
+                seedVideoId = seedVideoId,
+                seedTitle = current.title,
+                seedArtist = current.artist,
+                seedAlbum = current.album,
+                contextType = context.type,
+                contextId = context.contextId,
+                provider = context.provider,
+                region = context.region,
+                batchSize = DEFAULT_RECOMMENDATION_BATCH_SIZE,
+                excludeVideoIds = excludeIds,
+                excludeTrackSignatures = excludeSigs,
+                usedSeedVideoIds = context.usedSeedVideoIds,
+                alternateSeedVideoIds = alternateSeeds,
+            )
 
         val future = provider.recommendTracksForQueue(request)
         inFlightRecommendationFuture = future
@@ -1046,11 +1118,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     return@post
                 }
 
-                val insertResult = queueManager.insertRecommendations(
-                    expectedContextId = requestedContextId,
-                    recommendations = result.tracks,
-                    usedSeedVideoId = result.usedSeedVideoId.ifBlank { seedVideoId },
-                )
+                val insertResult =
+                    queueManager.insertRecommendations(
+                        expectedContextId = requestedContextId,
+                        recommendations = result.tracks,
+                        usedSeedVideoId = result.usedSeedVideoId.ifBlank { seedVideoId },
+                    )
                 if (insertResult.applied && insertResult.addedCount > 0) {
                     schedulePersist(immediate = false)
                     publishSessionState()
@@ -1096,7 +1169,10 @@ class AnsimuzPlaybackService : MediaSessionService() {
     }
 
     private fun extractVideoId(entry: QueueEntry): String? {
-        entry.mediaId?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        entry.mediaId
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { return it }
         val rawUrl = entry.sourceUrl.trim()
         if (rawUrl.isEmpty()) return null
         return runCatching { Uri.parse(rawUrl).getQueryParameter("v") }
@@ -1184,13 +1260,15 @@ class AnsimuzPlaybackService : MediaSessionService() {
         val engine = playbackEngine
         val snap = engine?.snapshot()
         if (snap?.activeStream != null && snap.lastError == null) {
-            val duration = exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
-                ?: queueManager.currentEntry()?.durationMs?.takeIf { it > 0L }
-            val clamped = if (duration != null) {
-                positionMs.coerceIn(0L, duration)
-            } else {
-                positionMs.coerceAtLeast(0L)
-            }
+            val duration =
+                exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
+                    ?: queueManager.currentEntry()?.durationMs?.takeIf { it > 0L }
+            val clamped =
+                if (duration != null) {
+                    positionMs.coerceIn(0L, duration)
+                } else {
+                    positionMs.coerceAtLeast(0L)
+                }
             engine.seekTo(clamped)
             pendingResumeQueueId = null
             pendingResumePositionMs = 0L
@@ -1200,11 +1278,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
         }
         val current = queueManager.currentEntry() ?: return
         val maxDur = current.durationMs?.takeIf { it > 0L }
-        val clamped = if (maxDur != null) {
-            positionMs.coerceIn(0L, maxDur)
-        } else {
-            positionMs.coerceAtLeast(0L)
-        }
+        val clamped =
+            if (maxDur != null) {
+                positionMs.coerceIn(0L, maxDur)
+            } else {
+                positionMs.coerceAtLeast(0L)
+            }
         pendingResumeQueueId = current.queueId
         pendingResumePositionMs = clamped
         lastSavedPositionQueueId = current.queueId
@@ -1252,15 +1331,16 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     if (restored.snapshotSeq > nextSnapshotSeq) {
                         nextSnapshotSeq = restored.snapshotSeq
                     }
-                    val ok = queueManager.restoreState(
-                        restoredEntries = restored.entries,
-                        restoredCurrentQueueId = restored.currentQueueId,
-                        restoredRepeatMode = restored.repeatMode,
-                        restoredShuffleEnabled = restored.shuffleEnabled,
-                        restoredShuffleOrder = restored.shuffleOrder,
-                        restoredShuffleIndex = restored.shuffleIndex,
-                        restoredPlaybackContext = restored.playbackContext,
-                    )
+                    val ok =
+                        queueManager.restoreState(
+                            restoredEntries = restored.entries,
+                            restoredCurrentQueueId = restored.currentQueueId,
+                            restoredRepeatMode = restored.repeatMode,
+                            restoredShuffleEnabled = restored.shuffleEnabled,
+                            restoredShuffleOrder = restored.shuffleOrder,
+                            restoredShuffleIndex = restored.shuffleIndex,
+                            restoredPlaybackContext = restored.playbackContext,
+                        )
                     if (!ok) return@post
                     val currentId = queueManager.currentEntry()?.queueId
                     if (currentId != null && currentId == restored.currentQueueId && restored.positionMs > 0L) {
@@ -1320,13 +1400,14 @@ class AnsimuzPlaybackService : MediaSessionService() {
             }
         } else {
             lastPersistenceExecutorRef = persistenceExecutor
-            pendingPersistFuture = runCatching {
-                persistenceExecutor.schedule(
-                    { store.saveSync(snapshot) },
-                    PERSIST_DEBOUNCE_MS,
-                    TimeUnit.MILLISECONDS,
-                )
-            }.getOrNull()
+            pendingPersistFuture =
+                runCatching {
+                    persistenceExecutor.schedule(
+                        { store.saveSync(snapshot) },
+                        PERSIST_DEBOUNCE_MS,
+                        TimeUnit.MILLISECONDS,
+                    )
+                }.getOrNull()
         }
     }
 
@@ -1355,15 +1436,16 @@ class AnsimuzPlaybackService : MediaSessionService() {
         val session = mediaSession ?: return
         val playbackSnap = currentEffectivePlaybackSnapshot()
         val queueSnap = queueManager.snapshot()
-        val restoredPos = if (playbackSnap.activeStream == null &&
-            queueSnap.currentEntry != null &&
-            queueSnap.currentEntry?.queueId == pendingResumeQueueId &&
-            pendingResumePositionMs > 0L
-        ) {
-            pendingResumePositionMs
-        } else {
-            null
-        }
+        val restoredPos =
+            if (playbackSnap.activeStream == null &&
+                queueSnap.currentEntry != null &&
+                queueSnap.currentEntry?.queueId == pendingResumeQueueId &&
+                pendingResumePositionMs > 0L
+            ) {
+                pendingResumePositionMs
+            } else {
+                null
+            }
         // Always include the queue entries: a newly connected controller (or a
         // restored session) has no other way to learn the current queue.
         session.setSessionExtras(
@@ -1379,13 +1461,17 @@ class AnsimuzPlaybackService : MediaSessionService() {
     private fun isTrustedInternalController(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
-    ): Boolean = isTrustedUid(
-        controllerUid = controller.uid,
-        isNotificationController = session.isMediaNotificationController(controller),
-        myUid = Process.myUid(),
-    )
+    ): Boolean =
+        isTrustedUid(
+            controllerUid = controller.uid,
+            isNotificationController = session.isMediaNotificationController(controller),
+            myUid = Process.myUid(),
+        )
 
-    private fun errorResult(code: Int, message: String): ListenableFuture<SessionResult> =
+    private fun errorResult(
+        code: Int,
+        message: String,
+    ): ListenableFuture<SessionResult> =
         Futures.immediateFuture(
             SessionResult(
                 code,
@@ -1401,7 +1487,9 @@ class AnsimuzPlaybackService : MediaSessionService() {
      * [ExoPlayer] so Media3 notifications, lock-screen controls, and
      * `MediaController` observe queue-backed Next/Previous/Shuffle/Repeat.
      */
-    private inner class QueueForwardingPlayer(wrapped: Player) : ForwardingPlayer(wrapped) {
+    private inner class QueueForwardingPlayer(
+        wrapped: Player,
+    ) : ForwardingPlayer(wrapped) {
         private val listeners = CopyOnWriteArrayList<Player.Listener>()
 
         override fun addListener(listener: Player.Listener) {
@@ -1438,8 +1526,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
             return builder.build()
         }
 
-        override fun isCommandAvailable(command: Int): Boolean =
-            availableCommands.contains(command)
+        override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
 
         override fun hasNextMediaItem(): Boolean = queueManager.hasNext()
 
@@ -1451,7 +1538,10 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
         override fun seekTo(positionMs: Long) = handleSeekPosition(positionMs)
 
-        override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        override fun seekTo(
+            mediaItemIndex: Int,
+            positionMs: Long,
+        ) {
             val player = exoPlayer
             if (playbackEngine?.snapshot()?.activeStream == null || player == null || player.mediaItemCount == 0) {
                 handleSeekPosition(positionMs)
@@ -1470,11 +1560,9 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
         override fun getShuffleModeEnabled(): Boolean = queueManager.shuffleEnabled()
 
-        override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) =
-            handleSetShuffleEnabled(shuffleModeEnabled)
+        override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) = handleSetShuffleEnabled(shuffleModeEnabled)
 
-        override fun getRepeatMode(): Int =
-            PlaybackSessionContract.repeatModeToMedia3(queueManager.repeatMode())
+        override fun getRepeatMode(): Int = PlaybackSessionContract.repeatModeToMedia3(queueManager.repeatMode())
 
         override fun setRepeatMode(repeatMode: Int) =
             handleSetRepeatMode(PlaybackSessionContract.media3ToRepeatMode(repeatMode))
@@ -1503,7 +1591,6 @@ class AnsimuzPlaybackService : MediaSessionService() {
     }
 
     private inner class AnsimuzSessionCallback : MediaSession.Callback {
-
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -1514,7 +1601,8 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     sessionCommandsBuilder.add(cmd)
                 }
             }
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            return MediaSession.ConnectionResult
+                .AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(sessionCommandsBuilder.build())
                 .build()
         }
@@ -1528,13 +1616,15 @@ class AnsimuzPlaybackService : MediaSessionService() {
             if (!isTrustedInternalController(session, controller)) {
                 return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
             }
-            val engine = playbackEngine
-                ?: return errorResult(SessionError.ERROR_INVALID_STATE, "Playback engine unavailable.")
+            val engine =
+                playbackEngine
+                    ?: return errorResult(SessionError.ERROR_INVALID_STATE, "Playback engine unavailable.")
 
             return when (customCommand.customAction) {
                 PlaybackSessionContract.ACTION_PLAY_RESOLVED_STREAM -> {
-                    val stream = PlaybackSessionContract.decodeStreamArgs(args)
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed stream payload.")
+                    val stream =
+                        PlaybackSessionContract.decodeStreamArgs(args)
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed stream payload.")
                     cancelInFlightResolution()
                     resolutionError = null
                     lastKnownExpiresAtEpochSeconds = stream.expiresAtEpochSeconds
@@ -1559,12 +1649,14 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_REPLACE_QUEUE -> {
-                    val entries = PlaybackSessionContract.decodeQueueEntries(args, PlaybackSessionContract.ARG_QUEUE_ENTRIES)
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entries.")
+                    val entries =
+                        PlaybackSessionContract.decodeQueueEntries(args, PlaybackSessionContract.ARG_QUEUE_ENTRIES)
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entries.")
                     val startIndex = args.getInt(PlaybackSessionContract.ARG_START_INDEX, 0)
                     val autoPlay = args.getBoolean(PlaybackSessionContract.ARG_AUTO_PLAY, false)
-                    val newContext = PlaybackSessionContract.decodePlaybackContextArg(args)
-                        ?: QueuePlaybackContext.EMPTY
+                    val newContext =
+                        PlaybackSessionContract.decodePlaybackContextArg(args)
+                            ?: QueuePlaybackContext.EMPTY
                     cancelInFlightRecommendations()
                     cancelInFlightResolution()
                     resolutionError = null
@@ -1572,7 +1664,9 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     pendingResumePositionMs = 0L
                     desiredPlayWhenReady = autoPlay
                     if (args.getBoolean(PlaybackSessionContract.ARG_HAS_SHUFFLE, false)) {
-                        queueManager.setShuffleEnabled(args.getBoolean(PlaybackSessionContract.ARG_SHUFFLE_ENABLED, false))
+                        queueManager.setShuffleEnabled(
+                            args.getBoolean(PlaybackSessionContract.ARG_SHUFFLE_ENABLED, false),
+                        )
                     }
                     if (!queueManager.replaceQueue(entries, startIndex, newContext)) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Invalid queue entries or start index.")
@@ -1595,8 +1689,11 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_ADD_QUEUE_ENTRY -> {
-                    val entry = PlaybackSessionContract.decodeQueueEntry(args.getBundle(PlaybackSessionContract.ARG_QUEUE_ENTRY))
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entry.")
+                    val entry =
+                        PlaybackSessionContract.decodeQueueEntry(
+                            args.getBundle(PlaybackSessionContract.ARG_QUEUE_ENTRY),
+                        )
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entry.")
                     val contextHint = PlaybackSessionContract.decodePlaybackContextArg(args)
                     if (!queueManager.addEntry(entry, contextHint)) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Duplicate queue entry ID.")
@@ -1610,8 +1707,9 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_ADD_QUEUE_ENTRIES -> {
-                    val entries = PlaybackSessionContract.decodeQueueEntries(args, PlaybackSessionContract.ARG_QUEUE_ENTRIES)
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entries.")
+                    val entries =
+                        PlaybackSessionContract.decodeQueueEntries(args, PlaybackSessionContract.ARG_QUEUE_ENTRIES)
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entries.")
                     val contextHint = PlaybackSessionContract.decodePlaybackContextArg(args)
                     if (!queueManager.addEntries(entries, contextHint)) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Duplicate queue entry ID in batch.")
@@ -1626,11 +1724,17 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 }
                 PlaybackSessionContract.ACTION_INSERT_QUEUE_ENTRY -> {
                     val index = args.getInt(PlaybackSessionContract.ARG_INDEX, -1)
-                    val entry = PlaybackSessionContract.decodeQueueEntry(args.getBundle(PlaybackSessionContract.ARG_QUEUE_ENTRY))
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entry.")
+                    val entry =
+                        PlaybackSessionContract.decodeQueueEntry(
+                            args.getBundle(PlaybackSessionContract.ARG_QUEUE_ENTRY),
+                        )
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Malformed queue entry.")
                     val contextHint = PlaybackSessionContract.decodePlaybackContextArg(args)
                     if (!queueManager.insertEntry(index, entry, contextHint)) {
-                        return errorResult(SessionError.ERROR_BAD_VALUE, "Invalid insert index or duplicate queue entry ID.")
+                        return errorResult(
+                            SessionError.ERROR_BAD_VALUE,
+                            "Invalid insert index or duplicate queue entry ID.",
+                        )
                     }
                     if (!queueManager.playbackContext().isRecommendationEligible) {
                         cancelInFlightRecommendations()
@@ -1641,18 +1745,22 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_REMOVE_QUEUE_ENTRY -> {
-                    val queueId = args.getString(PlaybackSessionContract.ARG_QUEUE_ID)
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Missing queueId.")
+                    val queueId =
+                        args.getString(PlaybackSessionContract.ARG_QUEUE_ID)
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Missing queueId.")
                     val removedEntry = queueManager.snapshot().entries.firstOrNull { it.queueId == queueId }
                     val wasPlayingOrResolving =
-                        engine.snapshot().playWhenReady || queueManager.snapshot().isResolving || inFlightResolveFuture != null
+                        engine.snapshot().playWhenReady ||
+                            queueManager.snapshot().isResolving ||
+                            inFlightResolveFuture != null
                     val result = queueManager.removeEntry(queueId)
                     if (!result.removed) {
                         return errorResult(SessionError.ERROR_BAD_VALUE, "Queue entry not found.")
                     }
                     if (removedEntry != null) {
                         extractVideoId(removedEntry)?.let { sessionRemovedVideoIds.add(it) }
-                        RecommendationRanker.signatureKey(removedEntry.title, removedEntry.artist)
+                        RecommendationRanker
+                            .signatureKey(removedEntry.title, removedEntry.artist)
                             ?.let { sessionRemovedSignatures.add(it) }
                     }
                     if (removedEntry != null && removedEntry.origin == QueueEntryOrigin.RECOMMENDATION) {
@@ -1715,12 +1823,14 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_SKIP_TO_QUEUE_ENTRY -> {
-                    val queueId = args.getString(PlaybackSessionContract.ARG_QUEUE_ID)
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Missing queueId.")
+                    val queueId =
+                        args.getString(PlaybackSessionContract.ARG_QUEUE_ID)
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Missing queueId.")
                     val autoPlay = args.getBoolean(PlaybackSessionContract.ARG_AUTO_PLAY, true)
                     val previousEntry = queueManager.currentEntry()
-                    val target = queueManager.skipTo(queueId)
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Queue entry not found.")
+                    val target =
+                        queueManager.skipTo(queueId)
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Queue entry not found.")
                     if (previousEntry != null && previousEntry.queueId != target.queueId) {
                         recordFastSkipIfApplicable(previousEntry)
                     }
@@ -1743,8 +1853,9 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     val index = args.getInt(PlaybackSessionContract.ARG_INDEX, -1)
                     val autoPlay = args.getBoolean(PlaybackSessionContract.ARG_AUTO_PLAY, true)
                     val previousEntry = queueManager.currentEntry()
-                    val target = queueManager.skipToIndex(index)
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Invalid queue index.")
+                    val target =
+                        queueManager.skipToIndex(index)
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Invalid queue index.")
                     if (previousEntry != null && previousEntry.queueId != target.queueId) {
                         recordFastSkipIfApplicable(previousEntry)
                     }
@@ -1764,8 +1875,9 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     okResult()
                 }
                 PlaybackSessionContract.ACTION_PLAY_CURRENT_QUEUE_ENTRY -> {
-                    val current = queueManager.currentEntry()
-                        ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Queue is empty.")
+                    val current =
+                        queueManager.currentEntry()
+                            ?: return errorResult(SessionError.ERROR_BAD_VALUE, "Queue is empty.")
                     // Coalesce duplicate rapid user retries for the same entry already in flight.
                     if (queueManager.snapshot().isResolving &&
                         queueManager.snapshot().resolvingQueueId == current.queueId &&
@@ -1773,11 +1885,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
                     ) {
                         return okResult()
                     }
-                    val resumePos = if (playbackEngine?.snapshot()?.activeStream == null) {
-                        pendingPositionFor(current.queueId)
-                    } else {
-                        0L
-                    }
+                    val resumePos =
+                        if (playbackEngine?.snapshot()?.activeStream == null) {
+                            pendingPositionFor(current.queueId)
+                        } else {
+                            0L
+                        }
                     selectAndResolveEntry(current, resetRetry = true, resumePositionMs = resumePos)
                     maybeReplenishRecommendations()
                     okResult()
@@ -1804,12 +1917,13 @@ class AnsimuzPlaybackService : MediaSessionService() {
         private const val PREFETCH_STAGGER_MS = 400L
         private const val MAX_PREFETCH_QUEUE_AHEAD = 3
         private const val PREFETCH_HEAD_BYTES = StreamHeadCache.DEFAULT_PREFETCH_HEAD_BYTES
-        private val NON_PLAYING_STATES = setOf(
-            PlaybackState.IDLE,
-            PlaybackState.PAUSED,
-            PlaybackState.ERROR,
-            PlaybackState.ENDED,
-        )
+        private val NON_PLAYING_STATES =
+            setOf(
+                PlaybackState.IDLE,
+                PlaybackState.PAUSED,
+                PlaybackState.ERROR,
+                PlaybackState.ENDED,
+            )
         private const val MAX_EXPIRED_STREAM_RETRIES = 1
         private const val MAX_TRANSIENT_RETRIES = 1
         private const val TRANSIENT_RETRY_DELAY_MS = 800L

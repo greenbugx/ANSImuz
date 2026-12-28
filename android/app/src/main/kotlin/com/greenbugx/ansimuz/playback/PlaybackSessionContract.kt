@@ -52,21 +52,22 @@ internal object PlaybackSessionContract {
     val COMMAND_SKIP_TO_QUEUE_INDEX: SessionCommand = SessionCommand(ACTION_SKIP_TO_QUEUE_INDEX, Bundle.EMPTY)
     val COMMAND_PLAY_CURRENT_QUEUE_ENTRY: SessionCommand = SessionCommand(ACTION_PLAY_CURRENT_QUEUE_ENTRY, Bundle.EMPTY)
 
-    val TRUSTED_INTERNAL_COMMANDS: List<SessionCommand> = listOf(
-        COMMAND_PLAY_RESOLVED_STREAM,
-        COMMAND_STOP_AND_CLEAR,
-        COMMAND_SEEK_POSITION,
-        COMMAND_REPLACE_QUEUE,
-        COMMAND_ADD_QUEUE_ENTRY,
-        COMMAND_ADD_QUEUE_ENTRIES,
-        COMMAND_INSERT_QUEUE_ENTRY,
-        COMMAND_REMOVE_QUEUE_ENTRY,
-        COMMAND_MOVE_QUEUE_ENTRY,
-        COMMAND_CLEAR_QUEUE,
-        COMMAND_SKIP_TO_QUEUE_ENTRY,
-        COMMAND_SKIP_TO_QUEUE_INDEX,
-        COMMAND_PLAY_CURRENT_QUEUE_ENTRY,
-    )
+    val TRUSTED_INTERNAL_COMMANDS: List<SessionCommand> =
+        listOf(
+            COMMAND_PLAY_RESOLVED_STREAM,
+            COMMAND_STOP_AND_CLEAR,
+            COMMAND_SEEK_POSITION,
+            COMMAND_REPLACE_QUEUE,
+            COMMAND_ADD_QUEUE_ENTRY,
+            COMMAND_ADD_QUEUE_ENTRIES,
+            COMMAND_INSERT_QUEUE_ENTRY,
+            COMMAND_REMOVE_QUEUE_ENTRY,
+            COMMAND_MOVE_QUEUE_ENTRY,
+            COMMAND_CLEAR_QUEUE,
+            COMMAND_SKIP_TO_QUEUE_ENTRY,
+            COMMAND_SKIP_TO_QUEUE_INDEX,
+            COMMAND_PLAY_CURRENT_QUEUE_ENTRY,
+        )
 
     // Private stream command payload keys (same-UID only).
     private const val ARG_URL = "stream.url"
@@ -170,30 +171,33 @@ internal object PlaybackSessionContract {
 
     const val RESULT_ERROR_MESSAGE = "ansimuz.result.error_message"
 
-    fun encodeQueueEntry(entry: QueueEntry): Bundle = Bundle().apply {
-        putString(ENTRY_QUEUE_ID, entry.queueId)
-        putString(ENTRY_SOURCE_URL, entry.sourceUrl)
-        putString(ENTRY_MEDIA_ID, entry.mediaId)
-        putString(ENTRY_TITLE, entry.title)
-        putString(ENTRY_ARTIST, entry.artist)
-        putString(ENTRY_ALBUM, entry.album)
-        if (entry.durationMs != null) {
-            putBoolean(ENTRY_HAS_DURATION, true)
-            putLong(ENTRY_DURATION_MS, entry.durationMs)
+    fun encodeQueueEntry(entry: QueueEntry): Bundle =
+        Bundle().apply {
+            putString(ENTRY_QUEUE_ID, entry.queueId)
+            putString(ENTRY_SOURCE_URL, entry.sourceUrl)
+            putString(ENTRY_MEDIA_ID, entry.mediaId)
+            putString(ENTRY_TITLE, entry.title)
+            putString(ENTRY_ARTIST, entry.artist)
+            putString(ENTRY_ALBUM, entry.album)
+            if (entry.durationMs != null) {
+                putBoolean(ENTRY_HAS_DURATION, true)
+                putLong(ENTRY_DURATION_MS, entry.durationMs)
+            }
+            putString(ENTRY_ARTWORK_URI, entry.artworkUri)
+            if (entry.origin != QueueEntryOrigin.DEFAULT) {
+                putString(ENTRY_ORIGIN, entry.origin.name)
+            }
         }
-        putString(ENTRY_ARTWORK_URI, entry.artworkUri)
-        if (entry.origin != QueueEntryOrigin.DEFAULT) {
-            putString(ENTRY_ORIGIN, entry.origin.name)
-        }
-    }
 
     fun decodeQueueEntry(bundle: Bundle?): QueueEntry? {
         bundle ?: return null
         val queueId = bundle.getString(ENTRY_QUEUE_ID)?.takeIf { it.isNotBlank() } ?: return null
         val sourceUrl = bundle.getString(ENTRY_SOURCE_URL)?.takeIf { it.isNotBlank() } ?: return null
-        val origin = bundle.getString(ENTRY_ORIGIN)
-            ?.let { raw -> runCatching { QueueEntryOrigin.valueOf(raw) }.getOrNull() }
-            ?: QueueEntryOrigin.DEFAULT
+        val origin =
+            bundle
+                .getString(ENTRY_ORIGIN)
+                ?.let { raw -> runCatching { QueueEntryOrigin.valueOf(raw) }.getOrNull() }
+                ?: QueueEntryOrigin.DEFAULT
         return QueueEntry(
             queueId = queueId,
             sourceUrl = sourceUrl,
@@ -240,7 +244,10 @@ internal object PlaybackSessionContract {
     }
 
     @Suppress("DEPRECATION")
-    fun decodeQueueEntries(args: Bundle, key: String): List<QueueEntry>? {
+    fun decodeQueueEntries(
+        args: Bundle,
+        key: String,
+    ): List<QueueEntry>? {
         val raw = args.getParcelableArrayList<Bundle>(key) ?: return null
         val result = ArrayList<QueueEntry>(raw.size)
         for (bundle in raw) {
@@ -249,44 +256,45 @@ internal object PlaybackSessionContract {
         return result
     }
 
-    fun encodeStreamArgs(stream: ResolvedAudioStream): Bundle = Bundle().apply {
-        putString(ARG_URL, stream.url)
-        val keys = ArrayList<String>(stream.headers.size)
-        val values = ArrayList<String>(stream.headers.size)
-        for ((k, v) in stream.headers) {
-            keys.add(k)
-            values.add(v)
+    fun encodeStreamArgs(stream: ResolvedAudioStream): Bundle =
+        Bundle().apply {
+            putString(ARG_URL, stream.url)
+            val keys = ArrayList<String>(stream.headers.size)
+            val values = ArrayList<String>(stream.headers.size)
+            for ((k, v) in stream.headers) {
+                keys.add(k)
+                values.add(v)
+            }
+            putStringArrayList(ARG_HEADER_KEYS, keys)
+            putStringArrayList(ARG_HEADER_VALUES, values)
+            if (stream.expiresAtEpochSeconds != null) {
+                putBoolean(ARG_HAS_EXPIRES_AT, true)
+                putLong(ARG_EXPIRES_AT, stream.expiresAtEpochSeconds)
+            }
+            putString(ARG_EXT, stream.ext)
+            putString(ARG_ACODEC, stream.audioCodec)
+            if (stream.audioBitrateKbps != null) {
+                putBoolean(ARG_HAS_ABR, true)
+                putDouble(ARG_ABR, stream.audioBitrateKbps)
+            }
+            if (stream.durationSeconds != null) {
+                putBoolean(ARG_HAS_DURATION_S, true)
+                putDouble(ARG_DURATION_S, stream.durationSeconds)
+            }
+            putString(ARG_VIDEO_ID, stream.videoId)
+            putString(ARG_TITLE, stream.title)
+            putString(ARG_YTDLP_VERSION, stream.ytdlpVersion)
+            putString(ARG_JS_RUNTIME, stream.jsRuntime)
+            putLong(ARG_ELAPSED_MS, stream.elapsedMs)
+            if (stream.contentLengthBytes != null) {
+                putBoolean(ARG_HAS_CONTENT_LENGTH, true)
+                putLong(ARG_CONTENT_LENGTH, stream.contentLengthBytes)
+            }
+            if (stream.rangeChunkSizeBytes != null) {
+                putBoolean(ARG_HAS_RANGE_CHUNK_BYTES, true)
+                putLong(ARG_RANGE_CHUNK_BYTES, stream.rangeChunkSizeBytes)
+            }
         }
-        putStringArrayList(ARG_HEADER_KEYS, keys)
-        putStringArrayList(ARG_HEADER_VALUES, values)
-        if (stream.expiresAtEpochSeconds != null) {
-            putBoolean(ARG_HAS_EXPIRES_AT, true)
-            putLong(ARG_EXPIRES_AT, stream.expiresAtEpochSeconds)
-        }
-        putString(ARG_EXT, stream.ext)
-        putString(ARG_ACODEC, stream.audioCodec)
-        if (stream.audioBitrateKbps != null) {
-            putBoolean(ARG_HAS_ABR, true)
-            putDouble(ARG_ABR, stream.audioBitrateKbps)
-        }
-        if (stream.durationSeconds != null) {
-            putBoolean(ARG_HAS_DURATION_S, true)
-            putDouble(ARG_DURATION_S, stream.durationSeconds)
-        }
-        putString(ARG_VIDEO_ID, stream.videoId)
-        putString(ARG_TITLE, stream.title)
-        putString(ARG_YTDLP_VERSION, stream.ytdlpVersion)
-        putString(ARG_JS_RUNTIME, stream.jsRuntime)
-        putLong(ARG_ELAPSED_MS, stream.elapsedMs)
-        if (stream.contentLengthBytes != null) {
-            putBoolean(ARG_HAS_CONTENT_LENGTH, true)
-            putLong(ARG_CONTENT_LENGTH, stream.contentLengthBytes)
-        }
-        if (stream.rangeChunkSizeBytes != null) {
-            putBoolean(ARG_HAS_RANGE_CHUNK_BYTES, true)
-            putLong(ARG_RANGE_CHUNK_BYTES, stream.rangeChunkSizeBytes)
-        }
-    }
 
     fun decodeStreamArgs(args: Bundle): ResolvedAudioStream? {
         val url = args.getString(ARG_URL) ?: return null
@@ -302,7 +310,16 @@ internal object PlaybackSessionContract {
         return ResolvedAudioStream(
             url = url,
             headers = headers,
-            expiresAtEpochSeconds = if (args.getBoolean(ARG_HAS_EXPIRES_AT, false)) args.getLong(ARG_EXPIRES_AT) else null,
+            expiresAtEpochSeconds =
+                if (args.getBoolean(
+                        ARG_HAS_EXPIRES_AT,
+                        false,
+                    )
+                ) {
+                    args.getLong(ARG_EXPIRES_AT)
+                } else {
+                    null
+                },
             ext = args.getString(ARG_EXT),
             audioCodec = args.getString(ARG_ACODEC),
             audioBitrateKbps = if (args.getBoolean(ARG_HAS_ABR, false)) args.getDouble(ARG_ABR) else null,
@@ -312,8 +329,26 @@ internal object PlaybackSessionContract {
             ytdlpVersion = args.getString(ARG_YTDLP_VERSION),
             jsRuntime = args.getString(ARG_JS_RUNTIME),
             elapsedMs = args.getLong(ARG_ELAPSED_MS, 0L),
-            contentLengthBytes = if (args.getBoolean(ARG_HAS_CONTENT_LENGTH, false)) args.getLong(ARG_CONTENT_LENGTH) else null,
-            rangeChunkSizeBytes = if (args.getBoolean(ARG_HAS_RANGE_CHUNK_BYTES, false)) args.getLong(ARG_RANGE_CHUNK_BYTES) else null,
+            contentLengthBytes =
+                if (args.getBoolean(
+                        ARG_HAS_CONTENT_LENGTH,
+                        false,
+                    )
+                ) {
+                    args.getLong(ARG_CONTENT_LENGTH)
+                } else {
+                    null
+                },
+            rangeChunkSizeBytes =
+                if (args.getBoolean(
+                        ARG_HAS_RANGE_CHUNK_BYTES,
+                        false,
+                    )
+                ) {
+                    args.getLong(ARG_RANGE_CHUNK_BYTES)
+                } else {
+                    null
+                },
         )
     }
 
@@ -322,84 +357,85 @@ internal object PlaybackSessionContract {
         queueSnapshot: QueueSnapshot,
         restoredPositionMs: Long? = null,
         includeQueueEntries: Boolean = true,
-    ): Bundle = Bundle().apply {
-        putLong(EXTRA_GENERATION, snapshot.streamGeneration)
-        val active = snapshot.activeStream
-        if (active != null) {
-            putBoolean(EXTRA_ACTIVE_PRESENT, true)
-            putString(EXTRA_ACTIVE_VIDEO_ID, active.videoId)
-            putString(EXTRA_ACTIVE_TITLE, active.title)
-            putString(EXTRA_ACTIVE_EXT, active.ext)
-            putString(EXTRA_ACTIVE_ACODEC, active.audioCodec)
-            if (active.audioBitrateKbps != null) {
-                putBoolean(EXTRA_ACTIVE_HAS_ABR, true)
-                putDouble(EXTRA_ACTIVE_ABR, active.audioBitrateKbps)
+    ): Bundle =
+        Bundle().apply {
+            putLong(EXTRA_GENERATION, snapshot.streamGeneration)
+            val active = snapshot.activeStream
+            if (active != null) {
+                putBoolean(EXTRA_ACTIVE_PRESENT, true)
+                putString(EXTRA_ACTIVE_VIDEO_ID, active.videoId)
+                putString(EXTRA_ACTIVE_TITLE, active.title)
+                putString(EXTRA_ACTIVE_EXT, active.ext)
+                putString(EXTRA_ACTIVE_ACODEC, active.audioCodec)
+                if (active.audioBitrateKbps != null) {
+                    putBoolean(EXTRA_ACTIVE_HAS_ABR, true)
+                    putDouble(EXTRA_ACTIVE_ABR, active.audioBitrateKbps)
+                }
+                if (active.durationSeconds != null) {
+                    putBoolean(EXTRA_ACTIVE_HAS_DURATION_S, true)
+                    putDouble(EXTRA_ACTIVE_DURATION_S, active.durationSeconds)
+                }
+                if (active.expiresAtEpochSeconds != null) {
+                    putBoolean(EXTRA_ACTIVE_HAS_EXPIRES_AT, true)
+                    putLong(EXTRA_ACTIVE_EXPIRES_AT, active.expiresAtEpochSeconds)
+                }
+                putString(EXTRA_ACTIVE_MIME_HINT, active.mimeTypeHint)
+                putInt(EXTRA_ACTIVE_HEADER_COUNT, active.headerCount)
+            } else {
+                putBoolean(EXTRA_ACTIVE_PRESENT, false)
             }
-            if (active.durationSeconds != null) {
-                putBoolean(EXTRA_ACTIVE_HAS_DURATION_S, true)
-                putDouble(EXTRA_ACTIVE_DURATION_S, active.durationSeconds)
-            }
-            if (active.expiresAtEpochSeconds != null) {
-                putBoolean(EXTRA_ACTIVE_HAS_EXPIRES_AT, true)
-                putLong(EXTRA_ACTIVE_EXPIRES_AT, active.expiresAtEpochSeconds)
-            }
-            putString(EXTRA_ACTIVE_MIME_HINT, active.mimeTypeHint)
-            putInt(EXTRA_ACTIVE_HEADER_COUNT, active.headerCount)
-        } else {
-            putBoolean(EXTRA_ACTIVE_PRESENT, false)
-        }
 
-        val err = snapshot.lastError
-        if (err != null) {
-            putBoolean(EXTRA_ERROR_PRESENT, true)
-            putString(EXTRA_ERROR_KIND, err.kind.name)
-            putString(EXTRA_ERROR_MESSAGE, err.message)
-            if (err.media3ErrorCode != null) {
-                putBoolean(EXTRA_ERROR_HAS_MEDIA3_CODE, true)
-                putInt(EXTRA_ERROR_MEDIA3_CODE, err.media3ErrorCode)
+            val err = snapshot.lastError
+            if (err != null) {
+                putBoolean(EXTRA_ERROR_PRESENT, true)
+                putString(EXTRA_ERROR_KIND, err.kind.name)
+                putString(EXTRA_ERROR_MESSAGE, err.message)
+                if (err.media3ErrorCode != null) {
+                    putBoolean(EXTRA_ERROR_HAS_MEDIA3_CODE, true)
+                    putInt(EXTRA_ERROR_MEDIA3_CODE, err.media3ErrorCode)
+                }
+                putString(EXTRA_ERROR_MEDIA3_CODE_NAME, err.media3ErrorCodeName)
+                if (err.httpStatusCode != null) {
+                    putBoolean(EXTRA_ERROR_HAS_HTTP_STATUS, true)
+                    putInt(EXTRA_ERROR_HTTP_STATUS, err.httpStatusCode)
+                }
+                putString(EXTRA_ERROR_CAUSE_SUMMARY, err.causeSummary)
+            } else {
+                putBoolean(EXTRA_ERROR_PRESENT, false)
             }
-            putString(EXTRA_ERROR_MEDIA3_CODE_NAME, err.media3ErrorCodeName)
-            if (err.httpStatusCode != null) {
-                putBoolean(EXTRA_ERROR_HAS_HTTP_STATUS, true)
-                putInt(EXTRA_ERROR_HTTP_STATUS, err.httpStatusCode)
-            }
-            putString(EXTRA_ERROR_CAUSE_SUMMARY, err.causeSummary)
-        } else {
-            putBoolean(EXTRA_ERROR_PRESENT, false)
-        }
 
-        if (includeQueueEntries) {
-            putParcelableArrayList(EXTRA_QUEUE_ENTRIES, encodeQueueEntries(queueSnapshot.entries))
-        }
-        putInt(EXTRA_QUEUE_CURRENT_INDEX, queueSnapshot.currentIndex)
-        putBoolean(EXTRA_QUEUE_SHUFFLE, queueSnapshot.shuffleEnabled)
-        putString(EXTRA_QUEUE_REPEAT, queueSnapshot.repeatMode.name)
-        putBoolean(EXTRA_QUEUE_HAS_NEXT, queueSnapshot.hasNext)
-        putBoolean(EXTRA_QUEUE_HAS_PREV, queueSnapshot.hasPrevious)
-        putBoolean(EXTRA_QUEUE_IS_RESOLVING, queueSnapshot.isResolving)
-        putString(EXTRA_QUEUE_RESOLVING_ID, queueSnapshot.resolvingQueueId)
-        putLong(EXTRA_QUEUE_VERSION, queueSnapshot.queueVersion)
-        val ctx = queueSnapshot.playbackContext
-        if (ctx != QueuePlaybackContext.EMPTY) {
-            putString(EXTRA_QUEUE_CONTEXT_TYPE, ctx.type.name)
-            putString(EXTRA_QUEUE_CONTEXT_ID, ctx.contextId)
-            ctx.initialSeedVideoId?.let { putString(EXTRA_QUEUE_CONTEXT_SEED, it) }
-            if (ctx.usedSeedVideoIds.isNotEmpty()) {
-                putStringArrayList(EXTRA_QUEUE_CONTEXT_USED_SEEDS, ArrayList(ctx.usedSeedVideoIds))
+            if (includeQueueEntries) {
+                putParcelableArrayList(EXTRA_QUEUE_ENTRIES, encodeQueueEntries(queueSnapshot.entries))
             }
-            putInt(EXTRA_QUEUE_CONTEXT_BATCHES, ctx.batchesRequested)
-            putInt(EXTRA_QUEUE_CONTEXT_ADDED, ctx.recommendationsAdded)
-            putString(EXTRA_QUEUE_CONTEXT_PROVIDER, ctx.provider)
-            putString(EXTRA_QUEUE_CONTEXT_REGION, ctx.region)
-            ctx.sourceId?.let { putString(EXTRA_QUEUE_CONTEXT_SOURCE_ID, it) }
+            putInt(EXTRA_QUEUE_CURRENT_INDEX, queueSnapshot.currentIndex)
+            putBoolean(EXTRA_QUEUE_SHUFFLE, queueSnapshot.shuffleEnabled)
+            putString(EXTRA_QUEUE_REPEAT, queueSnapshot.repeatMode.name)
+            putBoolean(EXTRA_QUEUE_HAS_NEXT, queueSnapshot.hasNext)
+            putBoolean(EXTRA_QUEUE_HAS_PREV, queueSnapshot.hasPrevious)
+            putBoolean(EXTRA_QUEUE_IS_RESOLVING, queueSnapshot.isResolving)
+            putString(EXTRA_QUEUE_RESOLVING_ID, queueSnapshot.resolvingQueueId)
+            putLong(EXTRA_QUEUE_VERSION, queueSnapshot.queueVersion)
+            val ctx = queueSnapshot.playbackContext
+            if (ctx != QueuePlaybackContext.EMPTY) {
+                putString(EXTRA_QUEUE_CONTEXT_TYPE, ctx.type.name)
+                putString(EXTRA_QUEUE_CONTEXT_ID, ctx.contextId)
+                ctx.initialSeedVideoId?.let { putString(EXTRA_QUEUE_CONTEXT_SEED, it) }
+                if (ctx.usedSeedVideoIds.isNotEmpty()) {
+                    putStringArrayList(EXTRA_QUEUE_CONTEXT_USED_SEEDS, ArrayList(ctx.usedSeedVideoIds))
+                }
+                putInt(EXTRA_QUEUE_CONTEXT_BATCHES, ctx.batchesRequested)
+                putInt(EXTRA_QUEUE_CONTEXT_ADDED, ctx.recommendationsAdded)
+                putString(EXTRA_QUEUE_CONTEXT_PROVIDER, ctx.provider)
+                putString(EXTRA_QUEUE_CONTEXT_REGION, ctx.region)
+                ctx.sourceId?.let { putString(EXTRA_QUEUE_CONTEXT_SOURCE_ID, it) }
+            }
+            if (restoredPositionMs != null && restoredPositionMs > 0L) {
+                putBoolean(EXTRA_HAS_RESTORED_POSITION, true)
+                putLong(EXTRA_RESTORED_POSITION_MS, restoredPositionMs)
+            } else {
+                putBoolean(EXTRA_HAS_RESTORED_POSITION, false)
+            }
         }
-        if (restoredPositionMs != null && restoredPositionMs > 0L) {
-            putBoolean(EXTRA_HAS_RESTORED_POSITION, true)
-            putLong(EXTRA_RESTORED_POSITION_MS, restoredPositionMs)
-        } else {
-            putBoolean(EXTRA_HAS_RESTORED_POSITION, false)
-        }
-    }
 
     fun decodeRestoredPositionMs(extras: Bundle): Long? =
         if (extras.getBoolean(EXTRA_HAS_RESTORED_POSITION, false)) {
@@ -417,9 +453,36 @@ internal object PlaybackSessionContract {
             title = extras.getString(EXTRA_ACTIVE_TITLE),
             ext = extras.getString(EXTRA_ACTIVE_EXT),
             audioCodec = extras.getString(EXTRA_ACTIVE_ACODEC),
-            audioBitrateKbps = if (extras.getBoolean(EXTRA_ACTIVE_HAS_ABR, false)) extras.getDouble(EXTRA_ACTIVE_ABR) else null,
-            durationSeconds = if (extras.getBoolean(EXTRA_ACTIVE_HAS_DURATION_S, false)) extras.getDouble(EXTRA_ACTIVE_DURATION_S) else null,
-            expiresAtEpochSeconds = if (extras.getBoolean(EXTRA_ACTIVE_HAS_EXPIRES_AT, false)) extras.getLong(EXTRA_ACTIVE_EXPIRES_AT) else null,
+            audioBitrateKbps =
+                if (extras.getBoolean(
+                        EXTRA_ACTIVE_HAS_ABR,
+                        false,
+                    )
+                ) {
+                    extras.getDouble(EXTRA_ACTIVE_ABR)
+                } else {
+                    null
+                },
+            durationSeconds =
+                if (extras.getBoolean(
+                        EXTRA_ACTIVE_HAS_DURATION_S,
+                        false,
+                    )
+                ) {
+                    extras.getDouble(EXTRA_ACTIVE_DURATION_S)
+                } else {
+                    null
+                },
+            expiresAtEpochSeconds =
+                if (extras.getBoolean(
+                        EXTRA_ACTIVE_HAS_EXPIRES_AT,
+                        false,
+                    )
+                ) {
+                    extras.getLong(EXTRA_ACTIVE_EXPIRES_AT)
+                } else {
+                    null
+                },
             mimeTypeHint = extras.getString(EXTRA_ACTIVE_MIME_HINT),
             headerCount = extras.getInt(EXTRA_ACTIVE_HEADER_COUNT, 0),
         )
@@ -427,42 +490,70 @@ internal object PlaybackSessionContract {
 
     fun decodeError(extras: Bundle): PlaybackError? {
         if (!extras.getBoolean(EXTRA_ERROR_PRESENT, false)) return null
-        val kind = extras.getString(EXTRA_ERROR_KIND)
-            ?.let { raw -> runCatching { PlaybackErrorKind.valueOf(raw) }.getOrNull() }
-            ?: PlaybackErrorKind.UNEXPECTED_ERROR
+        val kind =
+            extras
+                .getString(EXTRA_ERROR_KIND)
+                ?.let { raw -> runCatching { PlaybackErrorKind.valueOf(raw) }.getOrNull() }
+                ?: PlaybackErrorKind.UNEXPECTED_ERROR
         return PlaybackError(
             kind = kind,
             message = extras.getString(EXTRA_ERROR_MESSAGE) ?: "Playback error.",
-            media3ErrorCode = if (extras.getBoolean(EXTRA_ERROR_HAS_MEDIA3_CODE, false)) extras.getInt(EXTRA_ERROR_MEDIA3_CODE) else null,
+            media3ErrorCode =
+                if (extras.getBoolean(
+                        EXTRA_ERROR_HAS_MEDIA3_CODE,
+                        false,
+                    )
+                ) {
+                    extras.getInt(EXTRA_ERROR_MEDIA3_CODE)
+                } else {
+                    null
+                },
             media3ErrorCodeName = extras.getString(EXTRA_ERROR_MEDIA3_CODE_NAME),
-            httpStatusCode = if (extras.getBoolean(EXTRA_ERROR_HAS_HTTP_STATUS, false)) extras.getInt(EXTRA_ERROR_HTTP_STATUS) else null,
+            httpStatusCode =
+                if (extras.getBoolean(
+                        EXTRA_ERROR_HAS_HTTP_STATUS,
+                        false,
+                    )
+                ) {
+                    extras.getInt(EXTRA_ERROR_HTTP_STATUS)
+                } else {
+                    null
+                },
             causeSummary = extras.getString(EXTRA_ERROR_CAUSE_SUMMARY),
         )
     }
 
-    fun decodeQueueSnapshot(extras: Bundle, fallbackEntries: List<QueueEntry> = emptyList()): QueueSnapshot {
+    fun decodeQueueSnapshot(
+        extras: Bundle,
+        fallbackEntries: List<QueueEntry> = emptyList(),
+    ): QueueSnapshot {
         val entries = decodeQueueEntries(extras, EXTRA_QUEUE_ENTRIES) ?: fallbackEntries
-        val repeatMode = extras.getString(EXTRA_QUEUE_REPEAT)
-            ?.let { raw -> runCatching { RepeatMode.valueOf(raw) }.getOrNull() }
-            ?: RepeatMode.OFF
-        val ctxType = extras.getString(EXTRA_QUEUE_CONTEXT_TYPE)
-            ?.let { raw -> runCatching { PlaybackContextType.valueOf(raw) }.getOrNull() }
-        val playbackContext = if (ctxType == null) {
-            QueuePlaybackContext.EMPTY
-        } else {
-            val ctxId = extras.getString(EXTRA_QUEUE_CONTEXT_ID)?.takeIf { it.isNotBlank() } ?: "unspecified"
-            QueuePlaybackContext(
-                type = ctxType,
-                contextId = ctxId,
-                initialSeedVideoId = extras.getString(EXTRA_QUEUE_CONTEXT_SEED),
-                usedSeedVideoIds = extras.getStringArrayList(EXTRA_QUEUE_CONTEXT_USED_SEEDS)?.toList().orEmpty(),
-                batchesRequested = extras.getInt(EXTRA_QUEUE_CONTEXT_BATCHES, 0),
-                recommendationsAdded = extras.getInt(EXTRA_QUEUE_CONTEXT_ADDED, 0),
-                provider = extras.getString(EXTRA_QUEUE_CONTEXT_PROVIDER) ?: QueuePlaybackContext.DEFAULT_PROVIDER,
-                region = extras.getString(EXTRA_QUEUE_CONTEXT_REGION) ?: QueuePlaybackContext.DEFAULT_REGION,
-                sourceId = extras.getString(EXTRA_QUEUE_CONTEXT_SOURCE_ID),
-            )
-        }
+        val repeatMode =
+            extras
+                .getString(EXTRA_QUEUE_REPEAT)
+                ?.let { raw -> runCatching { RepeatMode.valueOf(raw) }.getOrNull() }
+                ?: RepeatMode.OFF
+        val ctxType =
+            extras
+                .getString(EXTRA_QUEUE_CONTEXT_TYPE)
+                ?.let { raw -> runCatching { PlaybackContextType.valueOf(raw) }.getOrNull() }
+        val playbackContext =
+            if (ctxType == null) {
+                QueuePlaybackContext.EMPTY
+            } else {
+                val ctxId = extras.getString(EXTRA_QUEUE_CONTEXT_ID)?.takeIf { it.isNotBlank() } ?: "unspecified"
+                QueuePlaybackContext(
+                    type = ctxType,
+                    contextId = ctxId,
+                    initialSeedVideoId = extras.getString(EXTRA_QUEUE_CONTEXT_SEED),
+                    usedSeedVideoIds = extras.getStringArrayList(EXTRA_QUEUE_CONTEXT_USED_SEEDS)?.toList().orEmpty(),
+                    batchesRequested = extras.getInt(EXTRA_QUEUE_CONTEXT_BATCHES, 0),
+                    recommendationsAdded = extras.getInt(EXTRA_QUEUE_CONTEXT_ADDED, 0),
+                    provider = extras.getString(EXTRA_QUEUE_CONTEXT_PROVIDER) ?: QueuePlaybackContext.DEFAULT_PROVIDER,
+                    region = extras.getString(EXTRA_QUEUE_CONTEXT_REGION) ?: QueuePlaybackContext.DEFAULT_REGION,
+                    sourceId = extras.getString(EXTRA_QUEUE_CONTEXT_SOURCE_ID),
+                )
+            }
         return QueueSnapshot(
             entries = entries,
             currentIndex = extras.getInt(EXTRA_QUEUE_CURRENT_INDEX, -1),
@@ -477,15 +568,17 @@ internal object PlaybackSessionContract {
         )
     }
 
-    fun repeatModeToMedia3(mode: RepeatMode): Int = when (mode) {
-        RepeatMode.OFF -> Player.REPEAT_MODE_OFF
-        RepeatMode.ONE -> Player.REPEAT_MODE_ONE
-        RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-    }
+    fun repeatModeToMedia3(mode: RepeatMode): Int =
+        when (mode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+        }
 
-    fun media3ToRepeatMode(mode: Int): RepeatMode = when (mode) {
-        Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-        Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-        else -> RepeatMode.OFF
-    }
+    fun media3ToRepeatMode(mode: Int): RepeatMode =
+        when (mode) {
+            Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+            Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+            else -> RepeatMode.OFF
+        }
 }

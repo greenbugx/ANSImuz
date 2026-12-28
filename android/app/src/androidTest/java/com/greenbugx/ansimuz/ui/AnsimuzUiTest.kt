@@ -40,7 +40,6 @@ import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.playback.PlaybackState
 import com.greenbugx.ansimuz.playback.QueueEntry
 import com.greenbugx.ansimuz.playback.QueueSnapshot
-import com.greenbugx.ansimuz.playback.RepeatMode
 import com.greenbugx.ansimuz.ui.components.MorphingBottomDock
 import com.greenbugx.ansimuz.ui.navigation.AnsimuzDestination
 import com.greenbugx.ansimuz.ui.navigation.AnsimuzNavigator
@@ -74,11 +73,13 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class AnsimuzUiTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun playableResult(id: String = "v1", title: String = "Sample Song") = MusicSearchResult(
+    private fun playableResult(
+        id: String = "v1",
+        title: String = "Sample Song",
+    ) = MusicSearchResult(
         providerId = id,
         provider = MusicProvider.YOUTUBE_MUSIC,
         title = title,
@@ -88,14 +89,15 @@ class AnsimuzUiTest {
         playability = TrackPlayability.PLAYABLE,
     )
 
-    private fun spotifyResult() = MusicSearchResult(
-        providerId = "sp1",
-        provider = MusicProvider.SPOTIFY,
-        title = "Spotify Track",
-        artists = listOf("Sp Artist"),
-        sourceUrl = "https://open.spotify.com/track/sp1",
-        playability = TrackPlayability.METADATA_ONLY,
-    )
+    private fun spotifyResult() =
+        MusicSearchResult(
+            providerId = "sp1",
+            provider = MusicProvider.SPOTIFY,
+            title = "Spotify Track",
+            artists = listOf("Sp Artist"),
+            sourceUrl = "https://open.spotify.com/track/sp1",
+            playability = TrackPlayability.METADATA_ONLY,
+        )
 
     @Test
     fun homeScreenRendersTracksAndDispatchesPlay() {
@@ -121,8 +123,10 @@ class AnsimuzUiTest {
         assertEquals("h1", playedId)
         // Top picks deliberately carry no action button.
         assertTrue(
-            composeRule.onAllNodesWithContentDescription("More options for Home Track")
-                .fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithContentDescription("More options for Home Track")
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
         assertEquals(null, queuedId)
         composeRule.onNodeWithText("Romance").assertIsDisplayed().performClick()
@@ -142,11 +146,12 @@ class AnsimuzUiTest {
         composeRule.setContent {
             AnsimuzTheme {
                 SearchScreen(
-                    state = SearchUiState(
-                        query = "hit",
-                        hasSearched = true,
-                        results = listOf(yt, sp),
-                    ),
+                    state =
+                        SearchUiState(
+                            query = "hit",
+                            hasSearched = true,
+                            results = listOf(yt, sp),
+                        ),
                     onQueryChange = {},
                     onSubmit = { retried = true },
                     onProviderChange = {},
@@ -159,7 +164,8 @@ class AnsimuzUiTest {
         composeRule.onNodeWithText("Playable Hit").assertIsDisplayed().performClick()
         assertEquals("Playable Hit", playedTitle)
         // The row action is an inert "More options" button; it must not queue.
-        composeRule.onNodeWithContentDescription("Options for Playable Hit")
+        composeRule
+            .onNodeWithContentDescription("Options for Playable Hit")
             .assertIsDisplayed()
             .performClick()
         assertEquals(null, queuedTitle)
@@ -177,27 +183,29 @@ class AnsimuzUiTest {
 
     @Test
     fun searchScreenShowsHistoryWhenEmptyQueryIsolatesDeleteClicksAndHidesDuringSearch() {
-        val h1 = SearchHistoryEntry(
-            historyKey = "song:ytmusic:v1",
-            mediaType = SearchMediaType.SONG,
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            providerId = "v1",
-            title = "Circles",
-            artists = listOf("Post Malone"),
-            sourceUrl = "https://www.youtube.com/watch?v=v1",
-            selectedAtEpochMs = 2_000L,
-        )
-        val h2 = SearchHistoryEntry(
-            historyKey = "song:ytmusic:v2",
-            mediaType = SearchMediaType.SONG,
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            providerId = "v2",
-            title = "No Art Song",
-            artists = emptyList(),
-            artworkUrl = null,
-            sourceUrl = "https://www.youtube.com/watch?v=v2",
-            selectedAtEpochMs = 1_000L,
-        )
+        val h1 =
+            SearchHistoryEntry(
+                historyKey = "song:ytmusic:v1",
+                mediaType = SearchMediaType.SONG,
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "v1",
+                title = "Circles",
+                artists = listOf("Post Malone"),
+                sourceUrl = "https://www.youtube.com/watch?v=v1",
+                selectedAtEpochMs = 2_000L,
+            )
+        val h2 =
+            SearchHistoryEntry(
+                historyKey = "song:ytmusic:v2",
+                mediaType = SearchMediaType.SONG,
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "v2",
+                title = "No Art Song",
+                artists = emptyList(),
+                artworkUrl = null,
+                sourceUrl = "https://www.youtube.com/watch?v=v2",
+                selectedAtEpochMs = 1_000L,
+            )
         var screenState by mutableStateOf(SearchUiState(query = "", history = listOf(h1, h2)))
         var playedHistoryKey: String? = null
         var removedHistoryKey: String? = null
@@ -214,9 +222,10 @@ class AnsimuzUiTest {
                     onPlayHistoryItem = { playedHistoryKey = it.historyKey },
                     onRemoveHistoryItem = {
                         removedHistoryKey = it.historyKey
-                        screenState = screenState.copy(
-                            history = screenState.history.filterNot { item -> item.historyKey == it.historyKey },
-                        )
+                        screenState =
+                            screenState.copy(
+                                history = screenState.history.filterNot { item -> item.historyKey == it.historyKey },
+                            )
                     },
                     bottomPadding = PaddingValues(0.dp),
                 )
@@ -230,7 +239,8 @@ class AnsimuzUiTest {
         composeRule.onNodeWithText("No Art Song").assertIsDisplayed()
 
         // Tapping delete ("×") removes only that entry and must NEVER trigger playback.
-        composeRule.onNodeWithContentDescription("Remove Circles from search history")
+        composeRule
+            .onNodeWithContentDescription("Remove Circles from search history")
             .assertIsDisplayed()
             .performClick()
         assertEquals("song:ytmusic:v1", removedHistoryKey)
@@ -246,11 +256,12 @@ class AnsimuzUiTest {
 
         // When active search results appear, Search history hides cleanly.
         composeRule.runOnIdle {
-            screenState = screenState.copy(
-                query = "sun",
-                hasSearched = true,
-                results = listOf(playableResult("s1", "Sunflower")),
-            )
+            screenState =
+                screenState.copy(
+                    query = "sun",
+                    hasSearched = true,
+                    results = listOf(playableResult("s1", "Sunflower")),
+                )
         }
         composeRule.onNodeWithText("Sunflower").assertIsDisplayed()
         composeRule.onAllNodesWithText("Search history").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
@@ -267,89 +278,97 @@ class AnsimuzUiTest {
     fun artistAlbumAndPlaylistScreensRenderDataUnavailableTracksAndLoadMore() {
         var openedAlbumId: String? = null
         var loadMoreCalled = false
-        val tPlayable = MusicCatalogTrack(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            providerId = "v1",
-            title = "Track One",
-            artists = listOf(CatalogArtistRef("Artist One", "UC1")),
-            durationMs = 120_000L,
-            sourceUrl = "https://www.youtube.com/watch?v=v1",
-            position = 0,
-            trackNumber = 1,
-            playability = TrackPlayability.PLAYABLE,
-        )
-        val tUnavailable = MusicCatalogTrack(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            providerId = null,
-            title = "Blocked Track",
-            position = 1,
-            trackNumber = 2,
-            playability = TrackPlayability.METADATA_ONLY,
-            unavailableReason = "Unavailable",
-        )
-        val artist = MusicArtist(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            artistId = "UC1",
-            name = "Artist One",
-            monthlyListeners = "1M",
-            topTracks = listOf(tPlayable),
-            albums = listOf(MusicAlbumSummary(MusicProvider.YOUTUBE_MUSIC, "ALB1", "First Album", year = "2024")),
-        )
-        val album = MusicAlbum(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            albumId = "ALB1",
-            title = "First Album",
-            type = "Album",
-            year = "2024",
-            artists = listOf(CatalogArtistRef("Artist One", "UC1")),
-            trackCount = 2,
-            tracks = listOf(tPlayable, tUnavailable),
-        )
-        val playlist = MusicPlaylist(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            playlistId = "PL1",
-            title = "My Mix",
-            owner = "Curator",
-            trackCount = 20,
-            hasMore = true,
-            nextOffset = 2,
-            tracks = listOf(tPlayable, tUnavailable),
-        )
+        val tPlayable =
+            MusicCatalogTrack(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "v1",
+                title = "Track One",
+                artists = listOf(CatalogArtistRef("Artist One", "UC1")),
+                durationMs = 120_000L,
+                sourceUrl = "https://www.youtube.com/watch?v=v1",
+                position = 0,
+                trackNumber = 1,
+                playability = TrackPlayability.PLAYABLE,
+            )
+        val tUnavailable =
+            MusicCatalogTrack(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = null,
+                title = "Blocked Track",
+                position = 1,
+                trackNumber = 2,
+                playability = TrackPlayability.METADATA_ONLY,
+                unavailableReason = "Unavailable",
+            )
+        val artist =
+            MusicArtist(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                artistId = "UC1",
+                name = "Artist One",
+                monthlyListeners = "1M",
+                topTracks = listOf(tPlayable),
+                albums = listOf(MusicAlbumSummary(MusicProvider.YOUTUBE_MUSIC, "ALB1", "First Album", year = "2024")),
+            )
+        val album =
+            MusicAlbum(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                albumId = "ALB1",
+                title = "First Album",
+                type = "Album",
+                year = "2024",
+                artists = listOf(CatalogArtistRef("Artist One", "UC1")),
+                trackCount = 2,
+                tracks = listOf(tPlayable, tUnavailable),
+            )
+        val playlist =
+            MusicPlaylist(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                playlistId = "PL1",
+                title = "My Mix",
+                owner = "Curator",
+                trackCount = 20,
+                hasMore = true,
+                nextOffset = 2,
+                tracks = listOf(tPlayable, tUnavailable),
+            )
 
         var screenIndex by mutableIntStateOf(0)
         composeRule.setContent {
             AnsimuzTheme {
                 when (screenIndex) {
-                    0 -> ArtistScreen(
-                        state = ArtistUiState(artistId = "UC1", artist = artist),
-                        onBack = {},
-                        onRetry = {},
-                        onPlayTrack = {},
-                        onQueueTrack = {},
-                        onOpenAlbum = { openedAlbumId = it },
-                        onLoadAllReleases = {},
-                        bottomPadding = PaddingValues(0.dp),
-                    )
-                    1 -> AlbumScreen(
-                        state = AlbumUiState(albumId = "ALB1", album = album),
-                        onBack = {},
-                        onRetry = {},
-                        onOpenArtist = {},
-                        onPlayAlbum = { _, _, _ -> },
-                        onAddAlbumToQueue = {},
-                        onQueueTrack = {},
-                        bottomPadding = PaddingValues(0.dp),
-                    )
-                    else -> PlaylistScreen(
-                        state = PlaylistUiState(playlistId = "PL1", playlist = playlist),
-                        onBack = {},
-                        onRetry = {},
-                        onLoadMore = { loadMoreCalled = true },
-                        onPlayPlaylist = { _, _, _ -> },
-                        onAddPlaylistToQueue = {},
-                        onQueueTrack = {},
-                        bottomPadding = PaddingValues(0.dp),
-                    )
+                    0 ->
+                        ArtistScreen(
+                            state = ArtistUiState(artistId = "UC1", artist = artist),
+                            onBack = {},
+                            onRetry = {},
+                            onPlayTrack = {},
+                            onQueueTrack = {},
+                            onOpenAlbum = { openedAlbumId = it },
+                            onLoadAllReleases = {},
+                            bottomPadding = PaddingValues(0.dp),
+                        )
+                    1 ->
+                        AlbumScreen(
+                            state = AlbumUiState(albumId = "ALB1", album = album),
+                            onBack = {},
+                            onRetry = {},
+                            onOpenArtist = {},
+                            onPlayAlbum = { _, _, _ -> },
+                            onAddAlbumToQueue = {},
+                            onQueueTrack = {},
+                            bottomPadding = PaddingValues(0.dp),
+                        )
+                    else ->
+                        PlaylistScreen(
+                            state = PlaylistUiState(playlistId = "PL1", playlist = playlist),
+                            onBack = {},
+                            onRetry = {},
+                            onLoadMore = { loadMoreCalled = true },
+                            onPlayPlaylist = { _, _, _ -> },
+                            onAddPlaylistToQueue = {},
+                            onQueueTrack = {},
+                            bottomPadding = PaddingValues(0.dp),
+                        )
                 }
             }
         }
@@ -371,14 +390,15 @@ class AnsimuzUiTest {
 
     @Test
     fun morphingBottomDockHidesNavbarWhenIdleWithActiveTrackAndShowsOnScroll() {
-        val activeEntry = QueueEntry(
-            queueId = "q1",
-            sourceUrl = "https://www.youtube.com/watch?v=v1",
-            mediaId = "v1",
-            title = "Active Song",
-            artist = "Active Artist",
-            durationMs = 200_000L,
-        )
+        val activeEntry =
+            QueueEntry(
+                queueId = "q1",
+                sourceUrl = "https://www.youtube.com/watch?v=v1",
+                mediaId = "v1",
+                title = "Active Song",
+                artist = "Active Artist",
+                durationMs = 200_000L,
+            )
         var openedPlayer = false
         var toggled = false
 
@@ -402,7 +422,14 @@ class AnsimuzUiTest {
         }
         composeRule.onNodeWithTag("mini_player").assertIsDisplayed()
         composeRule.onNodeWithText("Active Song").assertIsDisplayed()
-        assertTrue(composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("bottom_navbar")).fetchSemanticsNodes().isEmpty())
+        assertTrue(
+            composeRule
+                .onAllNodes(
+                    androidx.compose.ui.test
+                        .hasTestTag("bottom_navbar"),
+                ).fetchSemanticsNodes()
+                .isEmpty(),
+        )
         composeRule.onNodeWithContentDescription("Pause").performClick()
         assertTrue(toggled)
         composeRule.onNodeWithTag("mini_player").performClick()
@@ -418,8 +445,24 @@ class AnsimuzUiTest {
 
     @Test
     fun fullPlayerAndQueueScreenDispatchControls() {
-        val e1 = QueueEntry("q1", "https://www.youtube.com/watch?v=v1", "v1", "Song One", "Artist One", durationMs = 120_000L)
-        val e2 = QueueEntry("q2", "https://www.youtube.com/watch?v=v2", "v2", "Song Two", "Artist Two", durationMs = 150_000L)
+        val e1 =
+            QueueEntry(
+                "q1",
+                "https://www.youtube.com/watch?v=v1",
+                "v1",
+                "Song One",
+                "Artist One",
+                durationMs = 120_000L,
+            )
+        val e2 =
+            QueueEntry(
+                "q2",
+                "https://www.youtube.com/watch?v=v2",
+                "v2",
+                "Song Two",
+                "Artist Two",
+                durationMs = 150_000L,
+            )
         val queue = QueueSnapshot(entries = listOf(e1, e2), currentIndex = 0, hasNext = true)
         var shuffleToggled = false
         var repeatCycled = false
@@ -427,44 +470,65 @@ class AnsimuzUiTest {
         var cleared = false
 
         var showQueue by mutableStateOf(false)
-        val fakeLyricsRepo = object : LyricsRepository {
-            private val _state = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
-            override val state: StateFlow<LyricsUiState> = _state
-            override val settings: LyricsSettingsStore
-                get() = error("Unused in UI test")
+        val fakeLyricsRepo =
+            object : LyricsRepository {
+                private val _state = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
+                override val state: StateFlow<LyricsUiState> = _state
+                override val settings: LyricsSettingsStore
+                    get() = error("Unused in UI test")
 
-            override fun loadLyrics(track: LyricsTrack, forceRefresh: Boolean) {
-                val key = LyricsTextNormalizer.buildCanonicalTrackKey(track)
-                _state.value = LyricsUiState.Found(
-                    trackKey = key,
-                    lyrics = LyricsResult(
-                        source = "LRCLIB",
-                        providerId = LyricsProviderId.LRCLIB,
-                        attribution = "Lyrics provided by LRCLIB",
-                        syncType = SyncType.LINE,
-                        lines = listOf(
-                            LyricLine(text = "Sample synced lyric line", startMs = 20_000L, endMs = 45_000L),
-                        ),
-                        title = track.title,
-                        artist = track.primaryArtist(),
-                    ),
-                )
+                override fun loadLyrics(
+                    track: LyricsTrack,
+                    forceRefresh: Boolean,
+                ) {
+                    val key = LyricsTextNormalizer.buildCanonicalTrackKey(track)
+                    _state.value =
+                        LyricsUiState.Found(
+                            trackKey = key,
+                            lyrics =
+                                LyricsResult(
+                                    source = "LRCLIB",
+                                    providerId = LyricsProviderId.LRCLIB,
+                                    attribution = "Lyrics provided by LRCLIB",
+                                    syncType = SyncType.LINE,
+                                    lines =
+                                        listOf(
+                                            LyricLine(
+                                                text = "Sample synced lyric line",
+                                                startMs = 20_000L,
+                                                endMs = 45_000L,
+                                            ),
+                                        ),
+                                    title = track.title,
+                                    artist = track.primaryArtist(),
+                                ),
+                        )
+                }
+
+                override suspend fun getLyrics(
+                    track: LyricsTrack,
+                    forceRefresh: Boolean,
+                ): LyricsResult? = null
+
+                override fun clearState() {
+                    _state.value = LyricsUiState.Idle
+                }
+
+                override suspend fun clearCache() {}
+
+                override fun close() {}
             }
-
-            override suspend fun getLyrics(track: LyricsTrack, forceRefresh: Boolean): LyricsResult? = null
-            override fun clearState() {
-                _state.value = LyricsUiState.Idle
-            }
-
-            override suspend fun clearCache() {}
-            override fun close() {}
-        }
 
         composeRule.setContent {
             AnsimuzTheme {
                 if (!showQueue) {
                     FullPlayerScreen(
-                        playback = PlaybackSnapshot(state = PlaybackState.PLAYING, isPlaying = true, durationMs = 120_000L),
+                        playback =
+                            PlaybackSnapshot(
+                                state = PlaybackState.PLAYING,
+                                isPlaying = true,
+                                durationMs = 120_000L,
+                            ),
                         queue = queue,
                         livePositionMs = 30_000L,
                         onDismiss = {},

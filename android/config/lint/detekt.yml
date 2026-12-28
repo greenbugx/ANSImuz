@@ -1,0 +1,107 @@
+# ANSImuz Kotlin static-analysis rules.
+# This configuration intentionally avoids aggressive thresholds because the existing
+# application contains large Compose screens and established service/repository code.
+
+config:
+  validation: true
+  warningsAsErrors: false
+
+complexity:
+  CyclomaticComplexMethod:
+    active: true
+    allowedComplexity: 20
+    ignoreSingleWhenExpression: true
+    ignoreSimpleWhenEntries: true
+    ignoreNestingFunctions: true
+    ignoreLocalFunctions: true
+
+  LargeClass:
+    active: true
+    allowedLines: 1200
+
+  LongMethod:
+    active: true
+    allowedLines: 120
+
+  LongParameterList:
+    active: true
+    allowedFunctionParameters: 10
+    allowedConstructorParameters: 10
+    ignoreDefaultParameters: true
+    ignoreDataClasses: true
+
+  NestedBlockDepth:
+    active: true
+    allowedDepth: 5
+
+  TooManyFunctions:
+    active: true
+    allowedFunctionsPerFile: 28
+    allowedFunctionsPerClass: 24
+    allowedFunctionsPerInterface: 20
+    allowedFunctionsPerObject: 24
+    allowedFunctionsPerEnum: 20
+    ignoreOverridden: true
+    ignoreAnnotatedFunctions:
+      - 'Preview'
+
+naming:
+  FunctionNaming:
+    active: true
+    # Detekt 2.x no longer supports ignoreAnnotated for this rule. Permit both
+    # standard camelCase functions and Compose-style PascalCase composables.
+    functionPattern: '^([a-z][a-zA-Z0-9]*|[A-Z][a-zA-Z0-9]*|`.*`)$'
+
+  TopLevelPropertyNaming:
+    active: true
+    # Accept both conventional CONSTANT_CASE and Compose-style PascalCase constants.
+    constantPattern: '^([A-Z][A-Za-z0-9]*|[A-Z][A-Z0-9_]*)$'
+
+style:
+  ReturnCount:
+    active: true
+    max: 4
+    excludedFunctions:
+      - 'equals'
+    excludeGuardClauses: true
+    excludeReturnFromLambda: true
+
+  ForbiddenComment:
+    active: true
+    # TODO is allowed for planned work. FIXME and STOPSHIP should be resolved before release.
+    comments:
+      - value: 'FIXME:'
+        reason: 'Resolve this known issue before merging or releasing.'
+      - value: 'STOPSHIP:'
+        reason: 'This code must not ship until the blocker is resolved.'
+    allowedPatterns: ''
+
+  MagicNumber:
+    active: true
+    # UI dimensions, animation timings, visual offsets and test fixtures often require
+    # literal values. Keep this rule focused on non-UI application logic.
+    excludes:
+      - '**/test/**'
+      - '**/androidTest/**'
+      - '**/commonTest/**'
+      - '**/jvmTest/**'
+      - '**/androidUnitTest/**'
+      - '**/androidInstrumentedTest/**'
+      - '**/androidHostTest/**'
+      - '**/jsTest/**'
+      - '**/webTest/**'
+      - '**/iosTest/**'
+      - '**/ui/**'
+      - '**/*.kts'
+    ignoreNumbers:
+      - '-1'
+      - '0'
+      - '1'
+      - '2'
+    ignoreHashCodeFunction: true
+    ignorePropertyDeclaration: true
+    ignoreLocalVariableDeclaration: true
+    ignoreConstantDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+    ignoreAnnotation: false
+    ignoreNamedArgument: true

@@ -33,7 +33,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CompletableFuture
@@ -61,7 +60,6 @@ import kotlin.random.Random
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class PlaybackQueueAndServiceTest {
-
     private val app: AnsimuzApplication
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
 
@@ -124,11 +122,12 @@ class PlaybackQueueAndServiceTest {
     ): PlaybackSnapshot {
         val matched = AtomicReference<PlaybackSnapshot?>(null)
         val latch = CountDownLatch(1)
-        val listener = PlaybackListener { snap ->
-            if (predicate(snap) && matched.compareAndSet(null, snap)) {
-                latch.countDown()
+        val listener =
+            PlaybackListener { snap ->
+                if (predicate(snap) && matched.compareAndSet(null, snap)) {
+                    latch.countDown()
+                }
             }
-        }
         controller.addListener(listener)
         try {
             val current = mainSnapshot(controller)
@@ -153,11 +152,12 @@ class PlaybackQueueAndServiceTest {
     ): QueueSnapshot {
         val matched = AtomicReference<QueueSnapshot?>(null)
         val latch = CountDownLatch(1)
-        val listener = QueueListener { snap ->
-            if (predicate(snap) && matched.compareAndSet(null, snap)) {
-                latch.countDown()
+        val listener =
+            QueueListener { snap ->
+                if (predicate(snap) && matched.compareAndSet(null, snap)) {
+                    latch.countDown()
+                }
             }
-        }
         controller.addQueueListener(listener)
         try {
             val current = controller.queueSnapshot()
@@ -186,14 +186,15 @@ class PlaybackQueueAndServiceTest {
         title: String? = "Track $id",
         artist: String? = "Artist $id",
         durationMs: Long? = 1_000L,
-    ): QueueEntry = QueueEntry(
-        queueId = id,
-        sourceUrl = sourceUrl,
-        mediaId = mediaId,
-        title = title,
-        artist = artist,
-        durationMs = durationMs,
-    )
+    ): QueueEntry =
+        QueueEntry(
+            queueId = id,
+            sourceUrl = sourceUrl,
+            mediaId = mediaId,
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+        )
 
     private fun resolvedFor(
         id: String,
@@ -201,22 +202,26 @@ class PlaybackQueueAndServiceTest {
         expiresAt: Long? = null,
         durationS: Double = 1.0,
         headers: Map<String, String> = mapOf("X-Track" to id),
-    ): ResolvedAudioStream = ResolvedAudioStream(
-        url = signedUrl,
-        headers = headers,
-        expiresAtEpochSeconds = expiresAt,
-        ext = "wav",
-        audioCodec = "pcm_s16le",
-        audioBitrateKbps = 256.0,
-        durationSeconds = durationS,
-        videoId = id,
-        title = "Resolved $id",
-        ytdlpVersion = "2026.11.23",
-        jsRuntime = "bundled-quickjs",
-        elapsedMs = 5L,
-    )
+    ): ResolvedAudioStream =
+        ResolvedAudioStream(
+            url = signedUrl,
+            headers = headers,
+            expiresAtEpochSeconds = expiresAt,
+            ext = "wav",
+            audioCodec = "pcm_s16le",
+            audioBitrateKbps = 256.0,
+            durationSeconds = durationS,
+            videoId = id,
+            title = "Resolved $id",
+            ytdlpVersion = "2026.11.23",
+            jsRuntime = "bundled-quickjs",
+            elapsedMs = 5L,
+        )
 
-    private fun generateSilentWav(durationMs: Int = 1_000, sampleRate: Int = 16_000): ByteArray {
+    private fun generateSilentWav(
+        durationMs: Int = 1_000,
+        sampleRate: Int = 16_000,
+    ): ByteArray {
         val channels = 1
         val bitsPerSample = 16
         val byteRate = sampleRate * channels * (bitsPerSample / 8)
@@ -239,7 +244,9 @@ class PlaybackQueueAndServiceTest {
         return buf.array()
     }
 
-    private class ByteArrayDataSource(private val data: ByteArray) : BaseDataSource(false) {
+    private class ByteArrayDataSource(
+        private val data: ByteArray,
+    ) : BaseDataSource(false) {
         private var uri: Uri? = null
         private var pos = 0
         private var remaining = 0
@@ -249,17 +256,22 @@ class PlaybackQueueAndServiceTest {
             uri = dataSpec.uri
             transferInitializing(dataSpec)
             pos = dataSpec.position.toInt().coerceIn(0, data.size)
-            remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                dataSpec.length.toInt().coerceAtMost(data.size - pos)
-            } else {
-                data.size - pos
-            }
+            remaining =
+                if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    dataSpec.length.toInt().coerceAtMost(data.size - pos)
+                } else {
+                    data.size - pos
+                }
             opened = true
             transferStarted(dataSpec)
             return remaining.toLong()
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
             if (length == 0) return 0
             if (remaining == 0) return C.RESULT_END_OF_INPUT
             val n = minOf(length, remaining)
@@ -281,8 +293,11 @@ class PlaybackQueueAndServiceTest {
         }
     }
 
-    private class FailingDataSource(private val statusCode: Int) : BaseDataSource(true) {
+    private class FailingDataSource(
+        private val statusCode: Int,
+    ) : BaseDataSource(true) {
         private var uri: Uri? = null
+
         override fun open(dataSpec: DataSpec): Long {
             uri = dataSpec.uri
             throw HttpDataSource.InvalidResponseCodeException(
@@ -295,8 +310,14 @@ class PlaybackQueueAndServiceTest {
             )
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int = C.RESULT_END_OF_INPUT
+
         override fun getUri(): Uri? = uri
+
         override fun close() {
             uri = null
         }
@@ -315,18 +336,27 @@ class PlaybackQueueAndServiceTest {
             return future
         }
 
-        fun complete(sourceUrl: String, stream: ResolvedAudioStream, callIndex: Int = 0) {
+        fun complete(
+            sourceUrl: String,
+            stream: ResolvedAudioStream,
+            callIndex: Int = 0,
+        ) {
             pendingByUrl[sourceUrl]!![callIndex].complete(stream)
         }
 
-        fun fail(sourceUrl: String, error: Throwable, callIndex: Int = 0) {
+        fun fail(
+            sourceUrl: String,
+            error: Throwable,
+            callIndex: Int = 0,
+        ) {
             pendingByUrl[sourceUrl]!![callIndex].completeExceptionally(error)
         }
     }
 
-    private fun peakRssKb(): Long {
-        return try {
-            File("/proc/self/status").readLines()
+    private fun peakRssKb(): Long =
+        try {
+            File("/proc/self/status")
+                .readLines()
                 .firstOrNull { it.startsWith("VmHWM:") }
                 ?.replace(Regex("[^0-9]"), "")
                 ?.toLongOrNull()
@@ -334,20 +364,21 @@ class PlaybackQueueAndServiceTest {
         } catch (_: Exception) {
             -1L
         }
-    }
 
     @Test
     fun queueModelsRedactSourceUrlAndAllowDuplicateMediaWithDistinctIds() {
-        val a = QueueEntry.create(
-            sourceUrl = "https://www.youtube.com/watch?v=sameVid",
-            mediaId = "sameVid",
-            title = "Same Song",
-        )
-        val b = QueueEntry.create(
-            sourceUrl = "https://www.youtube.com/watch?v=sameVid",
-            mediaId = "sameVid",
-            title = "Same Song",
-        )
+        val a =
+            QueueEntry.create(
+                sourceUrl = "https://www.youtube.com/watch?v=sameVid",
+                mediaId = "sameVid",
+                title = "Same Song",
+            )
+        val b =
+            QueueEntry.create(
+                sourceUrl = "https://www.youtube.com/watch?v=sameVid",
+                mediaId = "sameVid",
+                title = "Same Song",
+            )
         assertNotEquals(a.queueId, b.queueId)
         assertEquals(a.mediaId, b.mediaId)
         assertFalse(a.toString().contains("sameVid") && a.toString().contains("watch?v="))
@@ -500,10 +531,13 @@ class PlaybackQueueAndServiceTest {
         val wav = generateSilentWav(durationMs = 1_500)
         val resolver = ControllableStreamResolver()
         AnsimuzPlaybackService.testStreamResolver = resolver
-        AnsimuzPlaybackService.testDataSourceFactoryProvider = object : HttpDataSourceFactoryProvider {
-            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
-                DataSource.Factory { ByteArrayDataSource(wav) }
-        }
+        AnsimuzPlaybackService.testDataSourceFactoryProvider =
+            object : HttpDataSourceFactoryProvider {
+                override fun create(
+                    userAgent: String?,
+                    requestHeaders: Map<String, String>,
+                ): DataSource.Factory = DataSource.Factory { ByteArrayDataSource(wav) }
+            }
 
         val controller = AnsimuzPlaybackController(app)
         try {
@@ -552,9 +586,10 @@ class PlaybackQueueAndServiceTest {
                     "Rejected https://stream.example.com/SECRET_URL_LEAK",
                 ),
             )
-            val errSnap = awaitPlayback(controller, description = "sanitized resolution error") {
-                it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.INVALID_STREAM
-            }
+            val errSnap =
+                awaitPlayback(controller, description = "sanitized resolution error") {
+                    it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.INVALID_STREAM
+                }
             assertFalse(errSnap.lastError!!.message.contains("SECRET_URL_LEAK"))
             assertFalse(controller.queueSnapshot().isResolving)
             assertFalse(controller.queueSnapshot().toString().contains("SECRET_URL_LEAK"))
@@ -605,16 +640,20 @@ class PlaybackQueueAndServiceTest {
             }
         }
         AnsimuzPlaybackService.testStreamResolver = resolver
-        AnsimuzPlaybackService.testDataSourceFactoryProvider = object : HttpDataSourceFactoryProvider {
-            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
-                DataSource.Factory {
-                    if (attemptCounter.get() == 1 || resolver.calls.lastOrNull()?.contains("recover") != true) {
-                        FailingDataSource(403)
-                    } else {
-                        ByteArrayDataSource(wav)
+        AnsimuzPlaybackService.testDataSourceFactoryProvider =
+            object : HttpDataSourceFactoryProvider {
+                override fun create(
+                    userAgent: String?,
+                    requestHeaders: Map<String, String>,
+                ): DataSource.Factory =
+                    DataSource.Factory {
+                        if (attemptCounter.get() == 1 || resolver.calls.lastOrNull()?.contains("recover") != true) {
+                            FailingDataSource(403)
+                        } else {
+                            ByteArrayDataSource(wav)
+                        }
                     }
-                }
-        }
+            }
 
         val controller = AnsimuzPlaybackController(app)
         try {
@@ -667,10 +706,13 @@ class PlaybackQueueAndServiceTest {
             CompletableFuture.completedFuture(resolvedFor(id, durationS = 0.8))
         }
         AnsimuzPlaybackService.testStreamResolver = resolver
-        AnsimuzPlaybackService.testDataSourceFactoryProvider = object : HttpDataSourceFactoryProvider {
-            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
-                DataSource.Factory { ByteArrayDataSource(wav) }
-        }
+        AnsimuzPlaybackService.testDataSourceFactoryProvider =
+            object : HttpDataSourceFactoryProvider {
+                override fun create(
+                    userAgent: String?,
+                    requestHeaders: Map<String, String>,
+                ): DataSource.Factory = DataSource.Factory { ByteArrayDataSource(wav) }
+            }
 
         val controller = AnsimuzPlaybackController(app)
         // Verify disconnected queue commands fail explicitly without hanging.
@@ -704,13 +746,32 @@ class PlaybackQueueAndServiceTest {
             }
 
             // Verify trust policy rejects external UIDs and the system notification controller.
-            assertTrue(AnsimuzPlaybackService.isTrustedUid(controllerUid = 10001, isNotificationController = false, myUid = 10001))
-            assertFalse(AnsimuzPlaybackService.isTrustedUid(controllerUid = 10002, isNotificationController = false, myUid = 10001))
-            assertFalse(AnsimuzPlaybackService.isTrustedUid(controllerUid = 10001, isNotificationController = true, myUid = 10001))
+            assertTrue(
+                AnsimuzPlaybackService.isTrustedUid(
+                    controllerUid = 10001,
+                    isNotificationController = false,
+                    myUid = 10001,
+                ),
+            )
+            assertFalse(
+                AnsimuzPlaybackService.isTrustedUid(
+                    controllerUid = 10002,
+                    isNotificationController = false,
+                    myUid = 10001,
+                ),
+            )
+            assertFalse(
+                AnsimuzPlaybackService.isTrustedUid(
+                    controllerUid = 10001,
+                    isNotificationController = true,
+                    myUid = 10001,
+                ),
+            )
 
             // Repeat OFF: auto-advances t1 -> t2, then stops at ENDED on t2.
             awaitPlayback(controller, timeoutMs = 8_000L, description = "auto-advance to t2") {
-                it.activeStream?.videoId == "t2" && (it.state == PlaybackState.PLAYING || it.state == PlaybackState.ENDED)
+                it.activeStream?.videoId == "t2" &&
+                    (it.state == PlaybackState.PLAYING || it.state == PlaybackState.ENDED)
             }
             awaitPlayback(controller, timeoutMs = 8_000L, description = "t2 ENDED under Repeat OFF") {
                 it.activeStream?.videoId == "t2" && it.state == PlaybackState.ENDED
@@ -731,7 +792,11 @@ class PlaybackQueueAndServiceTest {
             val callsBeforeRepeatOne = resolver.calls.size
             Thread.sleep(1_400L)
             assertEquals("t1", controller.queueSnapshot().currentEntry?.queueId)
-            assertEquals("Repeat ONE should replay active stream without extra resolve", callsBeforeRepeatOne, resolver.calls.size)
+            assertEquals(
+                "Repeat ONE should replay active stream without extra resolve",
+                callsBeforeRepeatOne,
+                resolver.calls.size,
+            )
 
             // Shuffle toggle propagates cleanly.
             controller.setShuffleEnabled(true).get(5L, TimeUnit.SECONDS)
@@ -745,7 +810,8 @@ class PlaybackQueueAndServiceTest {
             awaitQueue(controller, description = "200-entry queue received") { it.entries.size == 200 }
             Log.i(
                 BENCH_TAG,
-                "largeQueue200 replaceMs=${replaceMs}ms dispatchMs=${PlaybackServiceDiagnostics.lastQueueDispatchMs}ms " +
+                "largeQueue200 replaceMs=${replaceMs}ms " +
+                    "dispatchMs=${PlaybackServiceDiagnostics.lastQueueDispatchMs}ms " +
                     "vmHwmKb=${peakRssKb()}",
             )
 
@@ -787,9 +853,10 @@ class PlaybackQueueAndServiceTest {
 
             val tSelect = System.nanoTime()
             controller1.replaceQueue(listOf(first), startIndex = 0, autoPlay = true).get(10L, TimeUnit.SECONDS)
-            val ready1 = awaitPlayback(controller1, timeoutMs = 60_000L, description = "live track 1 PLAYING") {
-                it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
-            }
+            val ready1 =
+                awaitPlayback(controller1, timeoutMs = 60_000L, description = "live track 1 PLAYING") {
+                    it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
+                }
             val selectToPlay1Ms = (System.nanoTime() - tSelect) / 1_000_000L
             assertEquals("Track 1 failed: ${ready1.lastError}", PlaybackState.PLAYING, ready1.state)
 
@@ -800,16 +867,19 @@ class PlaybackQueueAndServiceTest {
             controller1.next().get(10L, TimeUnit.SECONDS)
             val track1VideoId = ready1.activeStream?.videoId
             val track1Gen = ready1.streamGeneration
-            val playing2 = awaitPlayback(controller1, timeoutMs = 60_000L, description = "live track 2 PLAYING") {
-                val q = controller1.queueSnapshot()
-                (it.state == PlaybackState.PLAYING &&
-                    q.currentIndex == 1 &&
-                    !q.isResolving &&
-                    it.streamGeneration > track1Gen &&
-                    it.activeStream?.videoId != null &&
-                    it.activeStream.videoId != track1VideoId) ||
-                    it.state == PlaybackState.ERROR
-            }
+            val playing2 =
+                awaitPlayback(controller1, timeoutMs = 60_000L, description = "live track 2 PLAYING") {
+                    val q = controller1.queueSnapshot()
+                    (
+                        it.state == PlaybackState.PLAYING &&
+                            q.currentIndex == 1 &&
+                            !q.isResolving &&
+                            it.streamGeneration > track1Gen &&
+                            it.activeStream?.videoId != null &&
+                            it.activeStream.videoId != track1VideoId
+                    ) ||
+                        it.state == PlaybackState.ERROR
+                }
             val nextToPlay2Ms = (System.nanoTime() - tNext) / 1_000_000L
             assertEquals("Track 2 failed: ${playing2.lastError}", PlaybackState.PLAYING, playing2.state)
             assertEquals(1, controller1.queueSnapshot().currentIndex)
@@ -835,9 +905,10 @@ class PlaybackQueueAndServiceTest {
             Thread.sleep(1_500L)
             controller2 = AnsimuzPlaybackController(app)
             controller2.connect().get(10L, TimeUnit.SECONDS)
-            val reconnectedPlay = awaitPlayback(controller2, timeoutMs = 8_000L, description = "reconnected PLAYING") {
-                it.state == PlaybackState.PLAYING
-            }
+            val reconnectedPlay =
+                awaitPlayback(controller2, timeoutMs = 8_000L, description = "reconnected PLAYING") {
+                    it.state == PlaybackState.PLAYING
+                }
             assertEquals(2, controller2.queueSnapshot().entries.size)
             assertTrue(reconnectedPlay.positionMs >= posBefore)
 
@@ -869,24 +940,28 @@ class PlaybackQueueAndServiceTest {
         val wav = generateSilentWav(durationMs = 5_000)
         val resolveCalls = CopyOnWriteArrayList<String>()
         val prefetchCalls = CopyOnWriteArrayList<String>()
-        val resolver = object : StreamResolver {
-            override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
-                resolveCalls.add(sourceUrl)
-                val id = sourceUrl.substringAfter("v=")
-                return CompletableFuture.completedFuture(resolvedFor(id, durationS = 5.0))
-            }
+        val resolver =
+            object : StreamResolver {
+                override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
+                    resolveCalls.add(sourceUrl)
+                    val id = sourceUrl.substringAfter("v=")
+                    return CompletableFuture.completedFuture(resolvedFor(id, durationS = 5.0))
+                }
 
-            override fun prefetch(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
-                prefetchCalls.add(sourceUrl)
-                val id = sourceUrl.substringAfter("v=")
-                return CompletableFuture.completedFuture(resolvedFor(id, durationS = 5.0))
+                override fun prefetch(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
+                    prefetchCalls.add(sourceUrl)
+                    val id = sourceUrl.substringAfter("v=")
+                    return CompletableFuture.completedFuture(resolvedFor(id, durationS = 5.0))
+                }
             }
-        }
         AnsimuzPlaybackService.testStreamResolver = resolver
-        AnsimuzPlaybackService.testDataSourceFactoryProvider = object : HttpDataSourceFactoryProvider {
-            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
-                DataSource.Factory { ByteArrayDataSource(wav) }
-        }
+        AnsimuzPlaybackService.testDataSourceFactoryProvider =
+            object : HttpDataSourceFactoryProvider {
+                override fun create(
+                    userAgent: String?,
+                    requestHeaders: Map<String, String>,
+                ): DataSource.Factory = DataSource.Factory { ByteArrayDataSource(wav) }
+            }
 
         val controller = AnsimuzPlaybackController(app)
         try {
@@ -897,7 +972,8 @@ class PlaybackQueueAndServiceTest {
             val s3 = entry("s3")
             val s4 = entry("s4")
             val s5 = entry("s5")
-            controller.replaceQueue(listOf(s1, s2, s3, s4, s5), startIndex = 0, autoPlay = true)
+            controller
+                .replaceQueue(listOf(s1, s2, s3, s4, s5), startIndex = 0, autoPlay = true)
                 .get(10L, TimeUnit.SECONDS)
 
             awaitPlayback(controller, description = "s1 PLAYING") {
@@ -912,7 +988,10 @@ class PlaybackQueueAndServiceTest {
                 listOf(s2.sourceUrl, s3.sourceUrl, s4.sourceUrl),
                 prefetchCalls.toList(),
             )
-            assertFalse("Track beyond lookahead window must not be prefetched yet", prefetchCalls.contains(s5.sourceUrl))
+            assertFalse(
+                "Track beyond lookahead window must not be prefetched yet",
+                prefetchCalls.contains(s5.sourceUrl),
+            )
 
             // Removing s2 brings s5 into the top-3 upcoming window.
             controller.removeQueueEntry("s2").get(10L, TimeUnit.SECONDS)

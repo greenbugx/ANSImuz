@@ -14,28 +14,32 @@ import kotlinx.coroutines.withContext
  * personal Home rows never make a network request and work right after the app
  * restarts.
  */
-class ListeningHistoryRepository(context: Context) {
-
+class ListeningHistoryRepository(
+    context: Context,
+) {
     private val dao = ListeningHistoryDatabase.getInstance(context).listeningHistoryDao()
 
     suspend fun loadHomeRows(nowEpochMs: Long = System.currentTimeMillis()): HomeHistoryRows =
         withContext(Dispatchers.IO) {
             HomeHistoryRows(
-                speedDial = dao.speedDial(
-                    sinceEpochMs = nowEpochMs - SPEED_DIAL_WINDOW_MS,
-                    limit = SPEED_DIAL_LIMIT,
-                ),
+                speedDial =
+                    dao.speedDial(
+                        sinceEpochMs = nowEpochMs - SPEED_DIAL_WINDOW_MS,
+                        limit = SPEED_DIAL_LIMIT,
+                    ),
                 recentlyPlayed = dao.recentlyPlayed(limit = ROW_LIMIT),
-                onRepeat = dao.onRepeat(
-                    sinceEpochMs = nowEpochMs - REPEAT_WINDOW_MS,
-                    minPlays = REPEAT_MIN_PLAYS,
-                    limit = ROW_LIMIT,
-                ),
-                forgottenFavourites = dao.forgottenFavourites(
-                    beforeEpochMs = nowEpochMs - FORGOTTEN_WINDOW_MS,
-                    minPlays = FORGOTTEN_MIN_PLAYS,
-                    limit = ROW_LIMIT,
-                ),
+                onRepeat =
+                    dao.onRepeat(
+                        sinceEpochMs = nowEpochMs - REPEAT_WINDOW_MS,
+                        minPlays = REPEAT_MIN_PLAYS,
+                        limit = ROW_LIMIT,
+                    ),
+                forgottenFavourites =
+                    dao.forgottenFavourites(
+                        beforeEpochMs = nowEpochMs - FORGOTTEN_WINDOW_MS,
+                        minPlays = FORGOTTEN_MIN_PLAYS,
+                        limit = ROW_LIMIT,
+                    ),
             )
         }
 
@@ -44,28 +48,31 @@ class ListeningHistoryRepository(context: Context) {
      * change so Home history shelves update live as plays are recorded.
      */
     fun observeHomeRows(clock: () -> Long = { System.currentTimeMillis() }): Flow<HomeHistoryRows> =
-        dao.observeRecentlyPlayed(limit = ROW_LIMIT)
+        dao
+            .observeRecentlyPlayed(limit = ROW_LIMIT)
             .map { recentlyPlayed ->
                 val nowEpochMs = clock()
                 HomeHistoryRows(
-                    speedDial = dao.speedDial(
-                        sinceEpochMs = nowEpochMs - SPEED_DIAL_WINDOW_MS,
-                        limit = SPEED_DIAL_LIMIT,
-                    ),
+                    speedDial =
+                        dao.speedDial(
+                            sinceEpochMs = nowEpochMs - SPEED_DIAL_WINDOW_MS,
+                            limit = SPEED_DIAL_LIMIT,
+                        ),
                     recentlyPlayed = recentlyPlayed,
-                    onRepeat = dao.onRepeat(
-                        sinceEpochMs = nowEpochMs - REPEAT_WINDOW_MS,
-                        minPlays = REPEAT_MIN_PLAYS,
-                        limit = ROW_LIMIT,
-                    ),
-                    forgottenFavourites = dao.forgottenFavourites(
-                        beforeEpochMs = nowEpochMs - FORGOTTEN_WINDOW_MS,
-                        minPlays = FORGOTTEN_MIN_PLAYS,
-                        limit = ROW_LIMIT,
-                    ),
+                    onRepeat =
+                        dao.onRepeat(
+                            sinceEpochMs = nowEpochMs - REPEAT_WINDOW_MS,
+                            minPlays = REPEAT_MIN_PLAYS,
+                            limit = ROW_LIMIT,
+                        ),
+                    forgottenFavourites =
+                        dao.forgottenFavourites(
+                            beforeEpochMs = nowEpochMs - FORGOTTEN_WINDOW_MS,
+                            minPlays = FORGOTTEN_MIN_PLAYS,
+                            limit = ROW_LIMIT,
+                        ),
                 )
-            }
-            .flowOn(Dispatchers.IO)
+            }.flowOn(Dispatchers.IO)
 
     companion object {
         /** A Home history or radio row is hidden below this many items. */
@@ -90,6 +97,9 @@ data class HomeHistoryRows(
     val forgottenFavourites: List<TrackPlayRow> = emptyList(),
 ) {
     val isEmpty: Boolean
-        get() = speedDial.isEmpty() && recentlyPlayed.isEmpty() &&
-            onRepeat.isEmpty() && forgottenFavourites.isEmpty()
+        get() =
+            speedDial.isEmpty() &&
+                recentlyPlayed.isEmpty() &&
+                onRepeat.isEmpty() &&
+                forgottenFavourites.isEmpty()
 }

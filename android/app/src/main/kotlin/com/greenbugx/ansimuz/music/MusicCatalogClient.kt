@@ -119,10 +119,11 @@ class MusicCatalogClient internal constructor(
             return CompletableFuture.completedFuture(
                 MusicCatalogResponse(
                     MusicProvider.YOUTUBE_MUSIC,
-                    error = MusicCatalogError(
-                        MusicCatalogErrorType.INVALID_ARGUMENT,
-                        "limit must be between 1 and $MAX_ALBUMS_LIMIT.",
-                    ),
+                    error =
+                        MusicCatalogError(
+                            MusicCatalogErrorType.INVALID_ARGUMENT,
+                            "limit must be between 1 and $MAX_ALBUMS_LIMIT.",
+                        ),
                 ),
             )
         }
@@ -186,10 +187,11 @@ class MusicCatalogClient internal constructor(
             return CompletableFuture.completedFuture(
                 MusicCatalogResponse(
                     MusicProvider.YOUTUBE_MUSIC,
-                    error = MusicCatalogError(
-                        MusicCatalogErrorType.INVALID_ARGUMENT,
-                        "limit must be between 1 and $MAX_PLAYLIST_PAGE_LIMIT.",
-                    ),
+                    error =
+                        MusicCatalogError(
+                            MusicCatalogErrorType.INVALID_ARGUMENT,
+                            "limit must be between 1 and $MAX_PLAYLIST_PAGE_LIMIT.",
+                        ),
                 ),
             )
         }
@@ -197,10 +199,11 @@ class MusicCatalogClient internal constructor(
             return CompletableFuture.completedFuture(
                 MusicCatalogResponse(
                     MusicProvider.YOUTUBE_MUSIC,
-                    error = MusicCatalogError(
-                        MusicCatalogErrorType.INVALID_ARGUMENT,
-                        "offset must be between 0 and 50000.",
-                    ),
+                    error =
+                        MusicCatalogError(
+                            MusicCatalogErrorType.INVALID_ARGUMENT,
+                            "offset must be between 0 and 50000.",
+                        ),
                 ),
             )
         }
@@ -239,20 +242,23 @@ class MusicCatalogClient internal constructor(
         contextType: PlaybackContextType = PlaybackContextType.STANDALONE_SONG,
         sourceId: String? = null,
     ): CompletableFuture<Unit> {
-        val raw = track.toQueueEntry() ?: return failedCatalogFuture(
-            MusicCatalogErrorType.TRACK_UNAVAILABLE,
-            track.unavailableReason ?: "Selected catalog track is unavailable for playback.",
-        )
-        val entry = if (contextType.isProtectedCollection) {
-            raw.copy(origin = QueueEntryOrigin.COLLECTION)
-        } else {
-            raw
-        }
-        val playbackContext = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = track.providerId ?: entry.mediaId,
-            sourceId = sourceId,
-        )
+        val raw =
+            track.toQueueEntry() ?: return failedCatalogFuture(
+                MusicCatalogErrorType.TRACK_UNAVAILABLE,
+                track.unavailableReason ?: "Selected catalog track is unavailable for playback.",
+            )
+        val entry =
+            if (contextType.isProtectedCollection) {
+                raw.copy(origin = QueueEntryOrigin.COLLECTION)
+            } else {
+                raw
+            }
+        val playbackContext =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = track.providerId ?: entry.mediaId,
+                sourceId = sourceId,
+            )
         return controller.replaceQueue(
             entries = listOf(entry),
             startIndex = 0,
@@ -264,12 +270,13 @@ class MusicCatalogClient internal constructor(
     fun addAlbumToQueue(
         album: MusicAlbum,
         controller: AnsimuzPlaybackController,
-    ): CompletableFuture<CatalogQueueResult> = addTracksToQueue(
-        tracks = album.tracks,
-        controller = controller,
-        contextType = PlaybackContextType.ALBUM,
-        sourceId = album.albumId,
-    )
+    ): CompletableFuture<CatalogQueueResult> =
+        addTracksToQueue(
+            tracks = album.tracks,
+            controller = controller,
+            contextType = PlaybackContextType.ALBUM,
+            sourceId = album.albumId,
+        )
 
     fun replaceQueueWithAlbum(
         album: MusicAlbum,
@@ -291,12 +298,13 @@ class MusicCatalogClient internal constructor(
     fun addPlaylistToQueue(
         playlist: MusicPlaylist,
         controller: AnsimuzPlaybackController,
-    ): CompletableFuture<CatalogQueueResult> = addTracksToQueue(
-        tracks = playlist.tracks,
-        controller = controller,
-        contextType = PlaybackContextType.PLAYLIST,
-        sourceId = playlist.playlistId,
-    )
+    ): CompletableFuture<CatalogQueueResult> =
+        addTracksToQueue(
+            tracks = playlist.tracks,
+            controller = controller,
+            contextType = PlaybackContextType.PLAYLIST,
+            sourceId = playlist.playlistId,
+        )
 
     fun replaceQueueWithPlaylist(
         playlist: MusicPlaylist,
@@ -345,20 +353,22 @@ class MusicCatalogClient internal constructor(
         contextType: PlaybackContextType = PlaybackContextType.MANUAL_QUEUE,
         sourceId: String? = null,
     ): CompletableFuture<CatalogQueueResult> {
-        val origin = if (contextType.isProtectedCollection) {
-            QueueEntryOrigin.COLLECTION
-        } else {
-            QueueEntryOrigin.MANUAL
-        }
+        val origin =
+            if (contextType.isProtectedCollection) {
+                QueueEntryOrigin.COLLECTION
+            } else {
+                QueueEntryOrigin.MANUAL
+            }
         val (entries, skipped) = convertTracks(tracks, origin)
         if (entries.isEmpty()) {
             return CompletableFuture.completedFuture(CatalogQueueResult(addedCount = 0, skippedTracks = skipped))
         }
-        val hint = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = entries.firstOrNull()?.mediaId,
-            sourceId = sourceId,
-        )
+        val hint =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = entries.firstOrNull()?.mediaId,
+                sourceId = sourceId,
+            )
         return controller.addQueueEntries(entries, contextHint = hint).thenApply {
             CatalogQueueResult(addedCount = entries.size, skippedTracks = skipped)
         }
@@ -383,11 +393,12 @@ class MusicCatalogClient internal constructor(
             )
         }
 
-        val origin = if (contextType.isProtectedCollection) {
-            QueueEntryOrigin.COLLECTION
-        } else {
-            QueueEntryOrigin.DEFAULT
-        }
+        val origin =
+            if (contextType.isProtectedCollection) {
+                QueueEntryOrigin.COLLECTION
+            } else {
+                QueueEntryOrigin.DEFAULT
+            }
         val entries = ArrayList<QueueEntry>(tracks.size)
         val skipped = ArrayList<SkippedCatalogTrack>()
         var mappedStartIndex = -1
@@ -424,33 +435,37 @@ class MusicCatalogClient internal constructor(
                 "Selected starting track is unavailable for playback.",
             )
         }
-        val effectiveType = if (entries.size == 1 && !contextType.isProtectedCollection) {
-            PlaybackContextType.STANDALONE_SONG
-        } else {
-            contextType
-        }
-        val playbackContext = QueuePlaybackContext.create(
-            type = effectiveType,
-            initialSeedVideoId = entries[mappedStartIndex].mediaId,
-            sourceId = sourceId,
-        )
-        return controller.replaceQueue(
-            entries,
-            startIndex = mappedStartIndex,
-            autoPlay = autoPlay,
-            shuffleEnabled = shuffleEnabled,
-            playbackContext = playbackContext,
-        ).thenApply {
-            CatalogQueueResult(addedCount = entries.size, skippedTracks = skipped)
-        }
+        val effectiveType =
+            if (entries.size == 1 && !contextType.isProtectedCollection) {
+                PlaybackContextType.STANDALONE_SONG
+            } else {
+                contextType
+            }
+        val playbackContext =
+            QueuePlaybackContext.create(
+                type = effectiveType,
+                initialSeedVideoId = entries[mappedStartIndex].mediaId,
+                sourceId = sourceId,
+            )
+        return controller
+            .replaceQueue(
+                entries,
+                startIndex = mappedStartIndex,
+                autoPlay = autoPlay,
+                shuffleEnabled = shuffleEnabled,
+                playbackContext = playbackContext,
+            ).thenApply {
+                CatalogQueueResult(addedCount = entries.size, skippedTracks = skipped)
+            }
     }
 
     private fun <T> failedCatalogFuture(
         type: MusicCatalogErrorType,
         message: String,
-    ): CompletableFuture<T> = CompletableFuture<T>().apply {
-        completeExceptionally(MusicCatalogException(MusicCatalogError(type, message)))
-    }
+    ): CompletableFuture<T> =
+        CompletableFuture<T>().apply {
+            completeExceptionally(MusicCatalogException(MusicCatalogError(type, message)))
+        }
 
     private fun <T> executeRequest(
         genCounter: AtomicLong,
@@ -466,25 +481,27 @@ class MusicCatalogClient internal constructor(
         val backendFuture = invoke()
         activeRef.set(backendFuture)
 
-        val timeoutTask = timeoutScheduler.schedule(
-            {
-                if (settled.compareAndSet(false, true)) {
-                    backendFuture.cancel(true)
-                    activeRef.compareAndSet(backendFuture, null)
-                    resultFuture.complete(
-                        MusicCatalogResponse(
-                            provider = MusicProvider.YOUTUBE_MUSIC,
-                            error = MusicCatalogError(
-                                MusicCatalogErrorType.TIMEOUT,
-                                "Catalog request timed out after ${timeoutMs}ms.",
+        val timeoutTask =
+            timeoutScheduler.schedule(
+                {
+                    if (settled.compareAndSet(false, true)) {
+                        backendFuture.cancel(true)
+                        activeRef.compareAndSet(backendFuture, null)
+                        resultFuture.complete(
+                            MusicCatalogResponse(
+                                provider = MusicProvider.YOUTUBE_MUSIC,
+                                error =
+                                    MusicCatalogError(
+                                        MusicCatalogErrorType.TIMEOUT,
+                                        "Catalog request timed out after ${timeoutMs}ms.",
+                                    ),
                             ),
-                        ),
-                    )
-                }
-            },
-            timeoutMs,
-            TimeUnit.MILLISECONDS,
-        )
+                        )
+                    }
+                },
+                timeoutMs,
+                TimeUnit.MILLISECONDS,
+            )
 
         backendFuture.whenComplete { rawJson, throwable ->
             timeoutTask.cancel(false)
@@ -495,23 +512,25 @@ class MusicCatalogClient internal constructor(
                 resultFuture.complete(
                     MusicCatalogResponse(
                         provider = MusicProvider.YOUTUBE_MUSIC,
-                        error = MusicCatalogError(
-                            MusicCatalogErrorType.CANCELLED,
-                            "Catalog request was cancelled or superseded.",
-                        ),
+                        error =
+                            MusicCatalogError(
+                                MusicCatalogErrorType.CANCELLED,
+                                "Catalog request was cancelled or superseded.",
+                            ),
                     ),
                 )
                 return@whenComplete
             }
 
-            val response = if (throwable != null) {
-                MusicCatalogResponse(
-                    provider = MusicProvider.YOUTUBE_MUSIC,
-                    error = mapThrowable(throwable),
-                )
-            } else {
-                parseEnvelope(rawJson, parse)
-            }
+            val response =
+                if (throwable != null) {
+                    MusicCatalogResponse(
+                        provider = MusicProvider.YOUTUBE_MUSIC,
+                        error = mapThrowable(throwable),
+                    )
+                } else {
+                    parseEnvelope(rawJson, parse)
+                }
             resultFuture.complete(response)
         }
         return resultFuture
@@ -521,27 +540,30 @@ class MusicCatalogClient internal constructor(
         rawJson: String,
         parse: (JSONObject) -> MusicCatalogResponse<T>,
     ): MusicCatalogResponse<T> {
-        val json = try {
-            JSONObject(rawJson)
-        } catch (_: Exception) {
-            return MusicCatalogResponse(
-                provider = MusicProvider.YOUTUBE_MUSIC,
-                error = MusicCatalogError(
-                    MusicCatalogErrorType.MALFORMED_RESPONSE,
-                    "Music backend returned invalid JSON.",
-                ),
-            )
-        }
+        val json =
+            try {
+                JSONObject(rawJson)
+            } catch (_: Exception) {
+                return MusicCatalogResponse(
+                    provider = MusicProvider.YOUTUBE_MUSIC,
+                    error =
+                        MusicCatalogError(
+                            MusicCatalogErrorType.MALFORMED_RESPONSE,
+                            "Music backend returned invalid JSON.",
+                        ),
+                )
+            }
         if (!json.optBoolean("ok", false)) {
             val providerErrorType = json.optString("errorType").takeIf { it.isNotBlank() }
             val message = sanitizeMessage(json.optString("error"))
             return MusicCatalogResponse(
                 provider = MusicProvider.YOUTUBE_MUSIC,
-                error = MusicCatalogError(
-                    errorType = mapProviderErrorType(providerErrorType),
-                    message = message,
-                    providerErrorName = providerErrorType,
-                ),
+                error =
+                    MusicCatalogError(
+                        errorType = mapProviderErrorType(providerErrorType),
+                        message = message,
+                        providerErrorName = providerErrorType,
+                    ),
             )
         }
         return try {
@@ -549,35 +571,37 @@ class MusicCatalogClient internal constructor(
         } catch (_: Exception) {
             MusicCatalogResponse(
                 provider = MusicProvider.YOUTUBE_MUSIC,
-                error = MusicCatalogError(
-                    MusicCatalogErrorType.MALFORMED_RESPONSE,
-                    "Catalog response was missing expected fields.",
-                ),
+                error =
+                    MusicCatalogError(
+                        MusicCatalogErrorType.MALFORMED_RESPONSE,
+                        "Catalog response was missing expected fields.",
+                    ),
             )
         }
     }
 
     private fun parseArtist(json: JSONObject): MusicCatalogResponse<MusicArtist> {
         val obj = json.getJSONObject("artist")
-        val artist = MusicArtist(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            artistId = obj.requireNonBlank("artistId"),
-            name = obj.requireNonBlank("name"),
-            description = obj.optNullable("description"),
-            subscribers = obj.optNullable("subscribers"),
-            monthlyListeners = obj.optNullable("monthlyListeners"),
-            views = obj.optNullable("views"),
-            artworkUrl = obj.optHttpsUrl("artworkUrl"),
-            sourceUrl = obj.optHttpsUrl("sourceUrl"),
-            topTracks = parseTracks(obj.optJSONArray("topTracks")),
-            songsPlaylistId = obj.optNullable("songsPlaylistId"),
-            albums = parseAlbumSummaries(obj.optJSONArray("albums")),
-            albumsBrowseId = obj.optNullable("albumsBrowseId"),
-            albumsParams = obj.optNullable("albumsParams"),
-            singles = parseAlbumSummaries(obj.optJSONArray("singles")),
-            singlesBrowseId = obj.optNullable("singlesBrowseId"),
-            singlesParams = obj.optNullable("singlesParams"),
-        )
+        val artist =
+            MusicArtist(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                artistId = obj.requireNonBlank("artistId"),
+                name = obj.requireNonBlank("name"),
+                description = obj.optNullable("description"),
+                subscribers = obj.optNullable("subscribers"),
+                monthlyListeners = obj.optNullable("monthlyListeners"),
+                views = obj.optNullable("views"),
+                artworkUrl = obj.optHttpsUrl("artworkUrl"),
+                sourceUrl = obj.optHttpsUrl("sourceUrl"),
+                topTracks = parseTracks(obj.optJSONArray("topTracks")),
+                songsPlaylistId = obj.optNullable("songsPlaylistId"),
+                albums = parseAlbumSummaries(obj.optJSONArray("albums")),
+                albumsBrowseId = obj.optNullable("albumsBrowseId"),
+                albumsParams = obj.optNullable("albumsParams"),
+                singles = parseAlbumSummaries(obj.optJSONArray("singles")),
+                singlesBrowseId = obj.optNullable("singlesBrowseId"),
+                singlesParams = obj.optNullable("singlesParams"),
+            )
         return MusicCatalogResponse(
             provider = MusicProvider.YOUTUBE_MUSIC,
             data = artist,
@@ -587,20 +611,22 @@ class MusicCatalogClient internal constructor(
     }
 
     private fun parseArtistReleases(json: JSONObject): MusicCatalogResponse<MusicArtistReleases> {
-        val section = if (json.optString("section") == "singles") {
-            ArtistReleaseSection.SINGLES
-        } else {
-            ArtistReleaseSection.ALBUMS
-        }
+        val section =
+            if (json.optString("section") == "singles") {
+                ArtistReleaseSection.SINGLES
+            } else {
+                ArtistReleaseSection.ALBUMS
+            }
         val items = parseAlbumSummaries(json.optJSONArray("items"))
         return MusicCatalogResponse(
             provider = MusicProvider.YOUTUBE_MUSIC,
-            data = MusicArtistReleases(
-                artistId = json.requireNonBlank("artistId"),
-                section = section,
-                items = items,
-                itemCount = items.size,
-            ),
+            data =
+                MusicArtistReleases(
+                    artistId = json.requireNonBlank("artistId"),
+                    section = section,
+                    items = items,
+                    itemCount = items.size,
+                ),
             elapsedMs = json.optLong("elapsedMs", 0L).coerceAtLeast(0L),
             normalizationMs = json.optLong("normalizationMs", 0L).coerceAtLeast(0L),
         )
@@ -610,21 +636,22 @@ class MusicCatalogClient internal constructor(
         val obj = json.getJSONObject("album")
         val albumArtists = parseArtistRefs(obj.optJSONArray("artists"))
         val tracks = parseTracks(obj.optJSONArray("tracks"), fallbackArtists = albumArtists)
-        val album = MusicAlbum(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            albumId = obj.requireNonBlank("albumId"),
-            title = obj.requireNonBlank("title"),
-            type = obj.optNullable("type"),
-            description = obj.optNullable("description"),
-            year = obj.optNullable("year"),
-            artists = albumArtists,
-            artworkUrl = obj.optHttpsUrl("artworkUrl"),
-            audioPlaylistId = obj.optNullable("audioPlaylistId"),
-            trackCount = obj.optInt("trackCount", tracks.size).coerceAtLeast(0),
-            durationMs = obj.optPositiveLong("durationMs"),
-            sourceUrl = obj.optHttpsUrl("sourceUrl"),
-            tracks = tracks,
-        )
+        val album =
+            MusicAlbum(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                albumId = obj.requireNonBlank("albumId"),
+                title = obj.requireNonBlank("title"),
+                type = obj.optNullable("type"),
+                description = obj.optNullable("description"),
+                year = obj.optNullable("year"),
+                artists = albumArtists,
+                artworkUrl = obj.optHttpsUrl("artworkUrl"),
+                audioPlaylistId = obj.optNullable("audioPlaylistId"),
+                trackCount = obj.optInt("trackCount", tracks.size).coerceAtLeast(0),
+                durationMs = obj.optPositiveLong("durationMs"),
+                sourceUrl = obj.optHttpsUrl("sourceUrl"),
+                tracks = tracks,
+            )
         return MusicCatalogResponse(
             provider = MusicProvider.YOUTUBE_MUSIC,
             data = album,
@@ -636,27 +663,29 @@ class MusicCatalogClient internal constructor(
     private fun parsePlaylist(json: JSONObject): MusicCatalogResponse<MusicPlaylist> {
         val obj = json.getJSONObject("playlist")
         val tracks = parseTracks(obj.optJSONArray("tracks"))
-        val playlist = MusicPlaylist(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            playlistId = obj.requireNonBlank("playlistId"),
-            title = obj.requireNonBlank("title"),
-            owner = obj.optNullable("owner"),
-            description = obj.optNullable("description"),
-            privacy = obj.optNullable("privacy"),
-            artworkUrl = obj.optHttpsUrl("artworkUrl"),
-            trackCount = obj.optInt("trackCount", tracks.size).coerceAtLeast(0),
-            durationMs = obj.optPositiveLong("durationMs"),
-            sourceUrl = obj.optHttpsUrl("sourceUrl"),
-            offset = obj.optInt("offset", 0).coerceAtLeast(0),
-            pageLimit = obj.optInt("pageLimit", DEFAULT_PLAYLIST_PAGE_LIMIT).coerceAtLeast(1),
-            hasMore = obj.optBoolean("hasMore", false),
-            nextOffset = if (obj.has("nextOffset") && !obj.isNull("nextOffset")) {
-                obj.optInt("nextOffset").takeIf { it >= 0 }
-            } else {
-                null
-            },
-            tracks = tracks,
-        )
+        val playlist =
+            MusicPlaylist(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                playlistId = obj.requireNonBlank("playlistId"),
+                title = obj.requireNonBlank("title"),
+                owner = obj.optNullable("owner"),
+                description = obj.optNullable("description"),
+                privacy = obj.optNullable("privacy"),
+                artworkUrl = obj.optHttpsUrl("artworkUrl"),
+                trackCount = obj.optInt("trackCount", tracks.size).coerceAtLeast(0),
+                durationMs = obj.optPositiveLong("durationMs"),
+                sourceUrl = obj.optHttpsUrl("sourceUrl"),
+                offset = obj.optInt("offset", 0).coerceAtLeast(0),
+                pageLimit = obj.optInt("pageLimit", DEFAULT_PLAYLIST_PAGE_LIMIT).coerceAtLeast(1),
+                hasMore = obj.optBoolean("hasMore", false),
+                nextOffset =
+                    if (obj.has("nextOffset") && !obj.isNull("nextOffset")) {
+                        obj.optInt("nextOffset").takeIf { it >= 0 }
+                    } else {
+                        null
+                    },
+                tracks = tracks,
+            )
         return MusicCatalogResponse(
             provider = MusicProvider.YOUTUBE_MUSIC,
             data = playlist,
@@ -710,19 +739,25 @@ class MusicCatalogClient internal constructor(
                 val title = item.optNullable("title") ?: continue
                 val sourceUrl = item.optHttpsUrl("sourceUrl")
                 val rawPlayable = item.optString("playability") == "PLAYABLE"
-                val playability = if (rawPlayable && sourceUrl != null) {
-                    TrackPlayability.PLAYABLE
-                } else {
-                    TrackPlayability.METADATA_ONLY
-                }
+                val playability =
+                    if (rawPlayable && sourceUrl != null) {
+                        TrackPlayability.PLAYABLE
+                    } else {
+                        TrackPlayability.METADATA_ONLY
+                    }
                 val rawArtists = parseArtistRefs(item.optJSONArray("artists"))
-                val extractedPlayCount = item.optNullable("playCount")
-                    ?.let { SongAboutParser.normalizePlayCount(it) }
-                    ?: rawArtists.firstOrNull {
-                        it.artistId.isNullOrBlank() && SongAboutParser.isPlayOrViewCountText(it.name)
-                    }?.name?.let { SongAboutParser.normalizePlayCount(it) }
-                val parsedArtists = rawArtists
-                    .filterNot { it.artistId.isNullOrBlank() && SongAboutParser.isPlayOrViewCountText(it.name) }
+                val extractedPlayCount =
+                    item
+                        .optNullable("playCount")
+                        ?.let { SongAboutParser.normalizePlayCount(it) }
+                        ?: rawArtists
+                            .firstOrNull {
+                                it.artistId.isNullOrBlank() && SongAboutParser.isPlayOrViewCountText(it.name)
+                            }?.name
+                            ?.let { SongAboutParser.normalizePlayCount(it) }
+                val parsedArtists =
+                    rawArtists
+                        .filterNot { it.artistId.isNullOrBlank() && SongAboutParser.isPlayOrViewCountText(it.name) }
                 add(
                     MusicCatalogTrack(
                         provider = MusicProvider.YOUTUBE_MUSIC,
@@ -746,8 +781,14 @@ class MusicCatalogClient internal constructor(
         }
     }
 
-    private fun validateId(id: String, fieldName: String): MusicCatalogError? {
-        if (id.isEmpty() || id.length > MAX_ID_LENGTH || id.any { it.code <= 0x20 || it.code == 0x7F || it in "/\\?#" }) {
+    private fun validateId(
+        id: String,
+        fieldName: String,
+    ): MusicCatalogError? {
+        if (id.isEmpty() ||
+            id.length > MAX_ID_LENGTH ||
+            id.any { it.code <= 0x20 || it.code == 0x7F || it in "/\\?#" }
+        ) {
             return MusicCatalogError(
                 MusicCatalogErrorType.INVALID_ID,
                 "Invalid $fieldName.",
@@ -759,12 +800,13 @@ class MusicCatalogClient internal constructor(
     private fun mapThrowable(error: Throwable): MusicCatalogError {
         val cause = (error as? java.util.concurrent.CompletionException)?.cause ?: error
         if (cause is MusicBackendException) {
-            val type = when (cause.errorType) {
-                MusicBackendErrorType.NETWORK_ERROR -> MusicCatalogErrorType.NETWORK_ERROR
-                MusicBackendErrorType.RATE_LIMITED -> MusicCatalogErrorType.RATE_LIMITED
-                MusicBackendErrorType.INVALID_URL -> MusicCatalogErrorType.INVALID_ID
-                else -> MusicCatalogErrorType.PROVIDER_INIT_FAILED
-            }
+            val type =
+                when (cause.errorType) {
+                    MusicBackendErrorType.NETWORK_ERROR -> MusicCatalogErrorType.NETWORK_ERROR
+                    MusicBackendErrorType.RATE_LIMITED -> MusicCatalogErrorType.RATE_LIMITED
+                    MusicBackendErrorType.INVALID_URL -> MusicCatalogErrorType.INVALID_ID
+                    else -> MusicCatalogErrorType.PROVIDER_INIT_FAILED
+                }
             return MusicCatalogError(type, sanitizeMessage(cause.message ?: "Catalog error."), cause.providerErrorName)
         }
         return MusicCatalogError(
@@ -774,16 +816,17 @@ class MusicCatalogClient internal constructor(
         )
     }
 
-    private fun mapProviderErrorType(providerErrorType: String?): MusicCatalogErrorType = when (providerErrorType) {
-        "InvalidCatalogIdError" -> MusicCatalogErrorType.INVALID_ID
-        "ValueError" -> MusicCatalogErrorType.INVALID_ARGUMENT
-        "CatalogUnavailableError", "TrackNotFoundError" -> MusicCatalogErrorType.UNAVAILABLE
-        "NetworkError" -> MusicCatalogErrorType.NETWORK_ERROR
-        "RateLimitError" -> MusicCatalogErrorType.RATE_LIMITED
-        "ProviderError" -> MusicCatalogErrorType.MALFORMED_RESPONSE
-        "ModuleNotFoundError", "ImportError" -> MusicCatalogErrorType.UNSUPPORTED_OPERATION
-        else -> MusicCatalogErrorType.UNEXPECTED_ERROR
-    }
+    private fun mapProviderErrorType(providerErrorType: String?): MusicCatalogErrorType =
+        when (providerErrorType) {
+            "InvalidCatalogIdError" -> MusicCatalogErrorType.INVALID_ID
+            "ValueError" -> MusicCatalogErrorType.INVALID_ARGUMENT
+            "CatalogUnavailableError", "TrackNotFoundError" -> MusicCatalogErrorType.UNAVAILABLE
+            "NetworkError" -> MusicCatalogErrorType.NETWORK_ERROR
+            "RateLimitError" -> MusicCatalogErrorType.RATE_LIMITED
+            "ProviderError" -> MusicCatalogErrorType.MALFORMED_RESPONSE
+            "ModuleNotFoundError", "ImportError" -> MusicCatalogErrorType.UNSUPPORTED_OPERATION
+            else -> MusicCatalogErrorType.UNEXPECTED_ERROR
+        }
 
     private fun sanitizeMessage(raw: String): String {
         val cleaned = raw.replace(URL_REGEX, "<url>").replace(Regex("\\s+"), " ").trim()
@@ -795,8 +838,7 @@ class MusicCatalogClient internal constructor(
         return optString(key).trim().takeIf { it.isNotEmpty() }
     }
 
-    private fun JSONObject.optHttpsUrl(key: String): String? =
-        optNullable(key)?.takeIf { it.startsWith("https://") }
+    private fun JSONObject.optHttpsUrl(key: String): String? = optNullable(key)?.takeIf { it.startsWith("https://") }
 
     private fun JSONObject.requireNonBlank(key: String): String =
         optNullable(key) ?: error("Missing required field '$key'.")

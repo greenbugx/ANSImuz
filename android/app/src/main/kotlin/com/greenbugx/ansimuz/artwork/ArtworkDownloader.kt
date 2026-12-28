@@ -18,7 +18,6 @@ fun interface ArtworkDownloader {
  * YouTube `maxresdefault` -> `hqdefault` fallback on non-200 responses.
  */
 class HttpArtworkDownloader : ArtworkDownloader {
-
     override fun download(url: String): ByteArray {
         if (!isValidArtworkUrl(url)) {
             throw ArtworkException("Artwork URL must be HTTPS")
@@ -52,10 +51,11 @@ class HttpArtworkDownloader : ArtworkDownloader {
                 throw ArtworkException("Artwork image is too large")
             }
 
-            val initialCapacity = contentLength
-                .takeIf { it in 1L..MAX_ARTWORK_IMAGE_BYTES.toLong() }
-                ?.toInt()
-                ?: 0
+            val initialCapacity =
+                contentLength
+                    .takeIf { it in 1L..MAX_ARTWORK_IMAGE_BYTES.toLong() }
+                    ?.toInt()
+                    ?: 0
             val output = ByteArrayOutputStream(initialCapacity)
             val buffer = ByteArray(8 * 1024)
             var total = 0
@@ -87,10 +87,12 @@ class HttpArtworkDownloader : ArtworkDownloader {
     }
 
     private fun openConnection(url: String): HttpURLConnection {
-        val uri = runCatching { URI(url) }.getOrNull()
-            ?: throw ArtworkException("Artwork URL is invalid")
-        val connection = (uri.toURL().openConnection() as? HttpURLConnection)
-            ?: throw ArtworkException("Artwork URL is not HTTP")
+        val uri =
+            runCatching { URI(url) }.getOrNull()
+                ?: throw ArtworkException("Artwork URL is invalid")
+        val connection =
+            (uri.toURL().openConnection() as? HttpURLConnection)
+                ?: throw ArtworkException("Artwork URL is not HTTP")
         connection.connectTimeout = ARTWORK_DOWNLOAD_TIMEOUT_MS
         connection.readTimeout = ARTWORK_DOWNLOAD_TIMEOUT_MS
         connection.instanceFollowRedirects = true

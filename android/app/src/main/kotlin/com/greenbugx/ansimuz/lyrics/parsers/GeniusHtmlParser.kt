@@ -9,7 +9,6 @@ import com.greenbugx.ansimuz.lyrics.LyricWord
  * faithfully from Python `genius.py`.
  */
 internal object GeniusHtmlParser {
-
     private val UNICODE_SPACES = Regex("""[\u00a0\u2000-\u200b\u202f\u205f\u3000\ufeff]""")
     private val YOU_MIGHT_ALSO_LIKE = Regex("""\d*You might also like""", RegexOption.IGNORE_CASE)
     private val TRAILING_EMBED = Regex("""\d*Embed\s*$""", RegexOption.IGNORE_CASE)
@@ -51,19 +50,24 @@ internal object GeniusHtmlParser {
                 }
             } else {
                 val secHeader = isSectionHeader(line)
-                val isBg = !secHeader && (
-                    (line.startsWith('(') && line.endsWith(')')) ||
-                        (line.startsWith('（') && line.endsWith('）'))
+                val isBg =
+                    !secHeader &&
+                        (
+                            (line.startsWith('(') && line.endsWith(')')) ||
+                                (line.startsWith('（') && line.endsWith('）'))
+                        )
+                val words =
+                    line
+                        .split(Regex("\\s+"))
+                        .filter { it.isNotEmpty() }
+                        .map { LyricWord(text = it) }
+                result +=
+                    LyricLine(
+                        text = line,
+                        words = words,
+                        isBackground = isBg,
+                        singer = 0,
                     )
-                val words = line.split(Regex("\\s+"))
-                    .filter { it.isNotEmpty() }
-                    .map { LyricWord(text = it) }
-                result += LyricLine(
-                    text = line,
-                    words = words,
-                    isBackground = isBg,
-                    singer = 0,
-                )
                 lastWasGap = false
             }
         }
@@ -114,7 +118,12 @@ internal object GeniusHtmlParser {
             val selfClosing = !isClosing && rawTag.endsWith('/')
 
             if (isClosing) {
-                val tagName = rawTag.drop(1).trim().takeWhile { !it.isWhitespace() }.lowercase()
+                val tagName =
+                    rawTag
+                        .drop(1)
+                        .trim()
+                        .takeWhile { !it.isWhitespace() }
+                        .lowercase()
                 if (tagName.isEmpty()) continue
                 if (containerDepths.isNotEmpty() && excludeDepth == null && tagName in BLOCK_NEWLINE_TAGS) {
                     out.append('\n')
@@ -138,18 +147,21 @@ internal object GeniusHtmlParser {
                 val cls = attrs["class"].orEmpty()
                 val clsTokens = cls.split(Regex("\\s+"))
 
-                val isContainer = tagName == "div" && (
-                    attrs["data-lyrics-container"] == "true" ||
-                        "lyrics" in clsTokens
-                    )
+                val isContainer =
+                    tagName == "div" &&
+                        (
+                            attrs["data-lyrics-container"] == "true" ||
+                                "lyrics" in clsTokens
+                        )
                 if (isContainer) {
                     containerDepths += depth
                 }
 
                 if (containerDepths.isNotEmpty()) {
-                    val isExcluded = tagName in EXCLUDED_TAGS ||
-                        attrs["data-exclude-from-selection"] == "true" ||
-                        clsTokens.any { "LyricsHeader" in it || "SongBio" in it || "InreadAd" in it }
+                    val isExcluded =
+                        tagName in EXCLUDED_TAGS ||
+                            attrs["data-exclude-from-selection"] == "true" ||
+                            clsTokens.any { "LyricsHeader" in it || "SongBio" in it || "InreadAd" in it }
                     if (isExcluded && excludeDepth == null && !selfClosing) {
                         excludeDepth = depth
                     } else if (excludeDepth == null && (tagName == "br" || tagName == "p")) {
@@ -170,7 +182,10 @@ internal object GeniusHtmlParser {
         return out.toString()
     }
 
-    private fun findTagEnd(html: String, start: Int): Int {
+    private fun findTagEnd(
+        html: String,
+        start: Int,
+    ): Int {
         var quote: Char? = null
         for (idx in start until html.length) {
             val ch = html[idx]
@@ -191,9 +206,10 @@ internal object GeniusHtmlParser {
         val map = HashMap<String, String>()
         for (match in ATTR_REGEX.findAll(raw)) {
             val key = match.groupValues[1].lowercase()
-            val value = match.groupValues[2].ifEmpty {
-                match.groupValues[3].ifEmpty { match.groupValues[4] }
-            }
+            val value =
+                match.groupValues[2].ifEmpty {
+                    match.groupValues[3].ifEmpty { match.groupValues[4] }
+                }
             map[key] = value
         }
         return map

@@ -5,10 +5,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MonochromeDiscoveryTest {
-
     @Test
     fun catalogSearchParserReadsReleasesOnlyAndIgnoresTracksOrTopResults() {
-        val raw = """
+        val raw =
+            """
             {"artists":[],"playlists":[],
              "releases":[
                {"id":"x:release1","releaseId":"x:release1","title":"Sad Songs",
@@ -26,7 +26,7 @@ class MonochromeDiscoveryTest {
              ],
              "topResults":[{"id":"x:top1","title":"Top Result"}]
             }
-        """.trimIndent()
+            """.trimIndent()
         val albums = MonochromeDiscovery.parseCatalogSearch(raw)
         assertEquals(listOf("x:release1", "x:release2"), albums.map { it.monochromeId })
         assertEquals("Sad Songs", albums[0].title)
@@ -55,7 +55,8 @@ class MonochromeDiscoveryTest {
 
     @Test
     fun catalogSearchTrackSeedsKeepOnlyPlayableMonochromeTrackIds() {
-        val raw = """
+        val raw =
+            """
             {"tracks":[
               {"id":"x:track1","trackId":"x:track1","title":"One","playable":true},
               {"id":"x:track2","title":"Two","playable":false},
@@ -63,7 +64,7 @@ class MonochromeDiscoveryTest {
               {"id":"x:track1","title":"Duplicate","playable":true},
               {"trackId":"x:track3","title":"Four"}
             ]}
-        """.trimIndent()
+            """.trimIndent()
         assertEquals(
             listOf("x:track1", "x:track3"),
             MonochromeDiscovery.parseCatalogTrackSeeds(raw),
@@ -73,7 +74,8 @@ class MonochromeDiscoveryTest {
 
     @Test
     fun releaseParserReadsReleaseMetadataAndVerifiedTrackList() {
-        val raw = """
+        val raw =
+            """
             {"id":"x:release1","releaseId":"x:release1","title":"Sad Songs",
              "artistNames":["Sad Piano Music Collective"],
              "artists":[{"artistId":"x:artist1","name":"Sad Piano Music Collective"}],
@@ -87,7 +89,7 @@ class MonochromeDiscoveryTest {
                {"id":"x:track2","title":"Unavailable","artistNames":["Artist B"],"playable":false},
                {"id":"x:track1","title":"Duplicate","playable":true}
              ]}
-        """.trimIndent()
+            """.trimIndent()
         val release = MonochromeDiscovery.parseRelease(raw)
         assertEquals("x:release1", release?.monochromeId)
         assertEquals("Sad Songs", release?.title)
@@ -111,7 +113,8 @@ class MonochromeDiscoveryTest {
 
     @Test
     fun catalogTracksParserReadsValidatedPlayableTracksForSeedLookup() {
-        val raw = """
+        val raw =
+            """
             {"releases":[],
              "tracks":[
                {"id":"x:track1","trackId":"x:track1","title":"Kabze",
@@ -123,7 +126,7 @@ class MonochromeDiscoveryTest {
                {"id":"not-a-seed","title":"Rejected","playable":true},
                {"id":"x:track1","title":"Duplicate","playable":true}
              ]}
-        """.trimIndent()
+            """.trimIndent()
         val tracks = MonochromeDiscovery.parseCatalogTracks(raw)
         assertEquals(1, tracks.size)
         val track = tracks.first()

@@ -15,13 +15,18 @@ import com.greenbugx.ansimuz.music.MusicProvider
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.ResolverStatus
 
-enum class ThemePreference(val label: String) {
+enum class ThemePreference(
+    val label: String,
+) {
     SYSTEM("System"),
     LIGHT("Light"),
     DARK("Dark"),
 }
 
-enum class HomeMood(val label: String, val query: String) {
+enum class HomeMood(
+    val label: String,
+    val query: String,
+) {
     ALL("All", "top music"),
     SAD("Sad", "sad songs"),
     ROMANCE("Romance", "romantic songs"),

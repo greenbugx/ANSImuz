@@ -1,6 +1,8 @@
 package com.greenbugx.ansimuz.home
 
 import android.content.Context
+import com.greenbugx.ansimuz.core.network.BackendHttp
+import com.greenbugx.ansimuz.core.network.BackendHttpMetrics
 import com.greenbugx.ansimuz.history.AlbumCacheEntity
 import com.greenbugx.ansimuz.history.AlbumMappingEntity
 import com.greenbugx.ansimuz.history.FeedSnapshotEntity
@@ -11,8 +13,6 @@ import com.greenbugx.ansimuz.history.RoomHomeFeedStore
 import com.greenbugx.ansimuz.history.SeedRow
 import com.greenbugx.ansimuz.history.TrackMappingEntity
 import com.greenbugx.ansimuz.history.TrackPlayRow
-import com.greenbugx.ansimuz.core.network.BackendHttp
-import com.greenbugx.ansimuz.core.network.BackendHttpMetrics
 import com.greenbugx.ansimuz.music.catalog.CatalogUnavailableException
 import com.greenbugx.ansimuz.music.catalog.InnerTubeCatalog
 import com.greenbugx.ansimuz.music.catalog.YouTubeMusicCatalogDataSource
@@ -86,7 +86,6 @@ class HomeFeedRepository internal constructor(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val random: Random = Random.Default,
 ) {
-
     private data class Dependencies(
         val store: HomeFeedStore,
         val monochrome: MonochromeDiscoveryDataSource,
@@ -122,18 +121,19 @@ class HomeFeedRepository internal constructor(
      */
     fun load(forceRefresh: Boolean = false): CompletableFuture<HomeOnlineFeed> {
         val future = CompletableFuture<HomeOnlineFeed>()
-        val job = scope.launch {
-            try {
-                val feed = loadInternal(forceRefresh)
-                current = feed
-                if (!future.isCancelled) future.complete(feed)
-            } catch (cancelled: CancellationException) {
-                future.cancel(true)
-                throw cancelled
-            } catch (error: Throwable) {
-                if (!future.isCancelled) future.completeExceptionally(error)
+        val job =
+            scope.launch {
+                try {
+                    val feed = loadInternal(forceRefresh)
+                    current = feed
+                    if (!future.isCancelled) future.complete(feed)
+                } catch (cancelled: CancellationException) {
+                    future.cancel(true)
+                    throw cancelled
+                } catch (error: Throwable) {
+                    if (!future.isCancelled) future.completeExceptionally(error)
+                }
             }
-        }
         future.whenComplete { _, _ ->
             if (future.isCancelled) job.cancel()
         }
@@ -143,89 +143,98 @@ class HomeFeedRepository internal constructor(
     /** The last rendered generation, if any. Used for instant re-renders. */
     fun lastFeed(): HomeOnlineFeed? = current
 
-    private suspend fun loadInternal(forceRefresh: Boolean): HomeOnlineFeed = withContext(Dispatchers.IO) {
-        val now = clock()
-        val snapshot = attempt { store.snapshot() }.getOrNull()
+    private suspend fun loadInternal(forceRefresh: Boolean): HomeOnlineFeed =
+        withContext(Dispatchers.IO) {
+            val now = clock()
+            val snapshot = attempt { store.snapshot() }.getOrNull()
 
-        val seeds = attempt { store.seedCandidates(MAX_SEEDS) }
-            .getOrDefault(emptyList())
-            .filter { MonochromeDiscovery.isValidSeed(it.monochromeId) }
-            .distinctBy { it.monochromeId }
-            .take(MAX_SEEDS)
-        val recentRows = attempt { store.recentlyPlayed(HISTORY_LIMIT) }
-            .getOrDefault(emptyList())
-        val recentSong = recentRows.firstOrNull { isVideoId(it.videoId) && it.title.isNotBlank() }
-        val recentArtist = recentRows.asSequence()
-            .map { it.artist.trim() }
-            .firstOrNull { it.isNotEmpty() }
-        val fingerprint = seedFingerprint(seeds, recentSong, recentArtist)
+            val seeds =
+                attempt { store.seedCandidates(MAX_SEEDS) }
+                    .getOrDefault(emptyList())
+                    .filter { MonochromeDiscovery.isValidSeed(it.monochromeId) }
+                    .distinctBy { it.monochromeId }
+                    .take(MAX_SEEDS)
+            val recentRows =
+                attempt { store.recentlyPlayed(HISTORY_LIMIT) }
+                    .getOrDefault(emptyList())
+            val recentSong = recentRows.firstOrNull { isVideoId(it.videoId) && it.title.isNotBlank() }
+            val recentArtist =
+                recentRows
+                    .asSequence()
+                    .map { it.artist.trim() }
+                    .firstOrNull { it.isNotEmpty() }
+            val fingerprint = seedFingerprint(seeds, recentSong, recentArtist)
 
-        // A persisted, unexpired snapshot is authoritative only for the same
-        // history fingerprint. A new recent song/artist invalidates the
-        // personal rows so the next load rebuilds them; unchanged history keeps
-        // rendering the persisted snapshot with zero network requests.
-        if (!forceRefresh && snapshot != null &&
-            snapshot.expiresAtEpochMs > now &&
-            snapshot.seedFingerprint == fingerprint
-        ) {
-            decode(snapshot.payloadJson, fromCache = true)?.let { cached ->
-                metrics.cacheHits.incrementAndGet()
-                return@withContext relabel(cached, CACHE_FRESH, fromCache = true)
-            }
-        }
-        metrics.cacheMisses.incrementAndGet()
-
-        // An explicit refresh (existing Retry/refresh controls pass
-        // forceRefresh = true) always gets one bounded attempt, even while an
-        // earlier failure is still inside its automatic cooldown window.
-        if (!forceRefresh && isCoolingDown(fingerprint, now)) {
-            val cachedStale = snapshot?.let { stale ->
-                decode(stale.payloadJson, fromCache = true)?.let {
-                    staleCache(it, CACHE_COOLDOWN_STALE)
+            // A persisted, unexpired snapshot is authoritative only for the same
+            // history fingerprint. A new recent song/artist invalidates the
+            // personal rows so the next load rebuilds them; unchanged history keeps
+            // rendering the persisted snapshot with zero network requests.
+            if (!forceRefresh &&
+                snapshot != null &&
+                snapshot.expiresAtEpochMs > now &&
+                snapshot.seedFingerprint == fingerprint
+            ) {
+                decode(snapshot.payloadJson, fromCache = true)?.let { cached ->
+                    metrics.cacheHits.incrementAndGet()
+                    return@withContext relabel(cached, CACHE_FRESH, fromCache = true)
                 }
             }
-            if (cachedStale != null) return@withContext cachedStale
-            return@withContext failureFeed()
-        }
+            metrics.cacheMisses.incrementAndGet()
 
-        coalesce("feed:$fingerprint") {
-            // Another job may have persisted a fresh generation before we
-            // entered the shared block; non-forced callers can reuse it.
-            if (!forceRefresh) {
-                val latestNow = clock()
-                val latest = attempt { store.snapshot() }.getOrNull()
-                if (latest != null &&
-                    latest.expiresAtEpochMs > latestNow &&
-                    latest.seedFingerprint == fingerprint
-                ) {
-                    decode(latest.payloadJson, fromCache = true)?.let {
-                        metrics.cacheHits.incrementAndGet()
-                        return@coalesce relabel(it, CACHE_FRESH, fromCache = true)
+            // An explicit refresh (existing Retry/refresh controls pass
+            // forceRefresh = true) always gets one bounded attempt, even while an
+            // earlier failure is still inside its automatic cooldown window.
+            if (!forceRefresh && isCoolingDown(fingerprint, now)) {
+                val cachedStale =
+                    snapshot?.let { stale ->
+                        decode(stale.payloadJson, fromCache = true)?.let {
+                            staleCache(it, CACHE_COOLDOWN_STALE)
+                        }
+                    }
+                if (cachedStale != null) return@withContext cachedStale
+                return@withContext failureFeed()
+            }
+
+            coalesce("feed:$fingerprint") {
+                // Another job may have persisted a fresh generation before we
+                // entered the shared block; non-forced callers can reuse it.
+                if (!forceRefresh) {
+                    val latestNow = clock()
+                    val latest = attempt { store.snapshot() }.getOrNull()
+                    if (latest != null &&
+                        latest.expiresAtEpochMs > latestNow &&
+                        latest.seedFingerprint == fingerprint
+                    ) {
+                        decode(latest.payloadJson, fromCache = true)?.let {
+                            metrics.cacheHits.incrementAndGet()
+                            return@coalesce relabel(it, CACHE_FRESH, fromCache = true)
+                        }
                     }
                 }
+                val nowForResolve = clock()
+                val resolvedAlbumSeed =
+                    if (seeds.isEmpty() && recentSong != null) {
+                        resolveMonochromeSeed(recentSong, nowForResolve)
+                    } else {
+                        null
+                    }
+                val effectiveSeeds = if (resolvedAlbumSeed != null) listOf(resolvedAlbumSeed) else seeds
+                val effectiveFingerprint =
+                    if (resolvedAlbumSeed != null) {
+                        seedFingerprint(effectiveSeeds, recentSong, recentArtist)
+                    } else {
+                        fingerprint
+                    }
+                buildAndPersist(
+                    now = clock(),
+                    fingerprint = effectiveFingerprint,
+                    seeds = effectiveSeeds,
+                    recentSong = recentSong,
+                    recentArtist = recentArtist,
+                    fallbackSnapshot = snapshot,
+                )
             }
-            val nowForResolve = clock()
-            val resolvedAlbumSeed = if (seeds.isEmpty() && recentSong != null) {
-                resolveMonochromeSeed(recentSong, nowForResolve)
-            } else {
-                null
-            }
-            val effectiveSeeds = if (resolvedAlbumSeed != null) listOf(resolvedAlbumSeed) else seeds
-            val effectiveFingerprint = if (resolvedAlbumSeed != null) {
-                seedFingerprint(effectiveSeeds, recentSong, recentArtist)
-            } else {
-                fingerprint
-            }
-            buildAndPersist(
-                now = clock(),
-                fingerprint = effectiveFingerprint,
-                seeds = effectiveSeeds,
-                recentSong = recentSong,
-                recentArtist = recentArtist,
-                fallbackSnapshot = snapshot,
-            )
         }
-    }
 
     private suspend fun buildAndPersist(
         now: Long,
@@ -245,47 +254,53 @@ class HomeFeedRepository internal constructor(
         var failed = 0
         var monochromeAllFailed = false
 
-        val songSeed = seeds.firstOrNull { seed ->
-            recentSong != null && seed.videoId == recentSong.videoId
-        } ?: seeds.firstOrNull().takeIf { recentSong == null }
+        val songSeed =
+            seeds.firstOrNull { seed ->
+                recentSong != null && seed.videoId == recentSong.videoId
+            } ?: seeds.firstOrNull().takeIf { recentSong == null }
         val albumSeed = seeds.firstOrNull()
 
         coroutineScope {
-            val homeJob = async {
-                attempt { catalog.homeJson(YOUTUBE_HOME_LIMIT) }
-            }
-            val radioJob = songSeed?.let { seed ->
+            val homeJob =
                 async {
-                    attempt {
-                        monochrome.radio(
-                            listOf(seed.monochromeId),
-                            MonochromeDiscovery.DEFAULT_RADIO_LIMIT,
-                        )
+                    attempt { catalog.homeJson(YOUTUBE_HOME_LIMIT) }
+                }
+            val radioJob =
+                songSeed?.let { seed ->
+                    async {
+                        attempt {
+                            monochrome.radio(
+                                listOf(seed.monochromeId),
+                                MonochromeDiscovery.DEFAULT_RADIO_LIMIT,
+                            )
+                        }
                     }
                 }
-            }
-            val albumsJob = albumSeed?.let { seed ->
-                async {
-                    attempt {
-                        monochrome.albums(
-                            listOf(seed.monochromeId),
-                            MonochromeDiscovery.DEFAULT_ALBUMS_LIMIT,
-                        )
+            val albumsJob =
+                albumSeed?.let { seed ->
+                    async {
+                        attempt {
+                            monochrome.albums(
+                                listOf(seed.monochromeId),
+                                MonochromeDiscovery.DEFAULT_ALBUMS_LIMIT,
+                            )
+                        }
                     }
                 }
-            }
-            val watchJob = if (songSeed == null && recentSong != null) {
-                async {
-                    attempt { catalog.radioItemsJson(recentSong.videoId, WATCH_QUEUE_LIMIT) }
+            val watchJob =
+                if (songSeed == null && recentSong != null) {
+                    async {
+                        attempt { catalog.radioItemsJson(recentSong.videoId, WATCH_QUEUE_LIMIT) }
+                    }
+                } else {
+                    null
                 }
-            } else {
-                null
-            }
-            val artistJob = recentArtist?.let { artist ->
-                async {
-                    attempt { catalog.searchJson(artist, ARTIST_SONGS_LIMIT) }
+            val artistJob =
+                recentArtist?.let { artist ->
+                    async {
+                        attempt { catalog.searchJson(artist, ARTIST_SONGS_LIMIT) }
+                    }
                 }
-            }
 
             val homeResult = homeJob.await()
             val radioResult = radioJob?.await()
@@ -297,13 +312,17 @@ class HomeFeedRepository internal constructor(
             // Keep the newest play's history row usable by falling back once to
             // the bounded YouTube watch queue.
             val recentVideoId = recentSong?.videoId
-            val mappedRadioMissing = songSeed != null && recentVideoId != null && watchJob == null &&
-                (radioResult?.isFailure == true || radioResult?.getOrNull().isNullOrEmpty())
-            val watchResult = if (mappedRadioMissing) {
-                attempt { catalog.radioItemsJson(checkNotNull(recentVideoId), WATCH_QUEUE_LIMIT) }
-            } else {
-                initialWatchResult
-            }
+            val mappedRadioMissing =
+                songSeed != null &&
+                    recentVideoId != null &&
+                    watchJob == null &&
+                    (radioResult?.isFailure == true || radioResult?.getOrNull().isNullOrEmpty())
+            val watchResult =
+                if (mappedRadioMissing) {
+                    attempt { catalog.radioItemsJson(checkNotNull(recentVideoId), WATCH_QUEUE_LIMIT) }
+                } else {
+                    initialWatchResult
+                }
 
             val countedResults = mutableListOf<Result<*>>(homeResult)
             radioResult?.let { countedResults.add(it) }
@@ -322,21 +341,26 @@ class HomeFeedRepository internal constructor(
             // one bounded catalog-derived fallback so the owner-facing
             // "Recommended albums" section is not silently dropped.
             val primaryAlbums = albumsResult?.getOrNull()
-            val needsAlbumFallback = albumSeed == null ||
-                (albumsResult?.isSuccess == true && primaryAlbums.isNullOrEmpty())
-            val resolvedAlbums = if (needsAlbumFallback) {
-                discoverFallbackAlbums(MonochromeDiscovery.DEFAULT_ALBUMS_LIMIT)
-            } else {
-                primaryAlbums
-            }
-            monochromeAllFailed = radioJob != null && albumsJob != null &&
-                radioResult?.isFailure == true && albumsResult?.isFailure == true
+            val needsAlbumFallback =
+                albumSeed == null ||
+                    (albumsResult?.isSuccess == true && primaryAlbums.isNullOrEmpty())
+            val resolvedAlbums =
+                if (needsAlbumFallback) {
+                    discoverFallbackAlbums(MonochromeDiscovery.DEFAULT_ALBUMS_LIMIT)
+                } else {
+                    primaryAlbums
+                }
+            monochromeAllFailed = radioJob != null &&
+                albumsJob != null &&
+                radioResult?.isFailure == true &&
+                albumsResult?.isFailure == true
 
-            val radioTracks = if (songSeed != null && radioResult?.isSuccess == true) {
-                radioResult.getOrNull()
-            } else {
-                null
-            }
+            val radioTracks =
+                if (songSeed != null && radioResult?.isSuccess == true) {
+                    radioResult.getOrNull()
+                } else {
+                    null
+                }
             if (songSeed != null && !radioTracks.isNullOrEmpty()) {
                 buildRadioSection(
                     seed = songSeed,
@@ -413,18 +437,21 @@ class HomeFeedRepository internal constructor(
         if (attempted > 0) clearFailure(fingerprint)
 
         val personalJson = envelopeSections(dedupeSections(personalSections))
-        val exploreSections = deduped.filter {
-            it.layout == LAYOUT_ALBUM_ROW || it.layout == LAYOUT_PLAYLIST_ROW
-        }
+        val exploreSections =
+            deduped.filter {
+                it.layout == LAYOUT_ALBUM_ROW || it.layout == LAYOUT_PLAYLIST_ROW
+            }
         val exploreJson = envelopeSections(exploreSections)
         val homeJson = envelopeSections(deduped)
 
-        val payload = JSONObject().apply {
-            put("version", PAYLOAD_VERSION)
-            put("home", homeJson)
-            put("explore", exploreJson)
-            put("personal", personalJson)
-        }.toString()
+        val payload =
+            JSONObject()
+                .apply {
+                    put("version", PAYLOAD_VERSION)
+                    put("home", homeJson)
+                    put("explore", exploreJson)
+                    put("personal", personalJson)
+                }.toString()
         attempt {
             store.upsertSnapshot(
                 FeedSnapshotEntity(
@@ -448,11 +475,12 @@ class HomeFeedRepository internal constructor(
         val layout: String,
         val items: JSONArray,
     ) {
-        fun toJson(): JSONObject = JSONObject().apply {
-            put("title", title)
-            put("layout", layout)
-            put("items", items)
-        }
+        fun toJson(): JSONObject =
+            JSONObject().apply {
+                put("title", title)
+                put("layout", layout)
+                put("items", items)
+            }
     }
 
     /**
@@ -461,50 +489,63 @@ class HomeFeedRepository internal constructor(
      * only after the title/artist matcher accepts it, never by sending a
      * YouTube video id to Monochrome's `ids` parameter.
      */
-    private suspend fun resolveMonochromeSeed(recentSong: TrackPlayRow, now: Long): SeedRow? {
+    private suspend fun resolveMonochromeSeed(
+        recentSong: TrackPlayRow,
+        now: Long,
+    ): SeedRow? {
         if (!isVideoId(recentSong.videoId)) return null
         val title = recentSong.title.trim()
         if (title.isEmpty()) return null
-        val existing = attempt { store.seedCandidates(MAX_SEEDS) }.getOrNull().orEmpty()
-            .firstOrNull {
-                it.videoId == recentSong.videoId &&
-                    MonochromeDiscovery.isValidSeed(it.monochromeId)
-            }
+        val existing =
+            attempt { store.seedCandidates(MAX_SEEDS) }
+                .getOrNull()
+                .orEmpty()
+                .firstOrNull {
+                    it.videoId == recentSong.videoId &&
+                        MonochromeDiscovery.isValidSeed(it.monochromeId)
+                }
         if (existing != null) return existing
-        val artists = recentSong.artist.split(',')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        val query = buildString {
-            append(title)
-            artists.firstOrNull()?.let {
-                append(' ')
-                append(it)
-            }
-        }.trim().take(MonochromeDiscovery.MAX_QUERY_LENGTH)
+        val artists =
+            recentSong.artist
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        val query =
+            buildString {
+                append(title)
+                artists.firstOrNull()?.let {
+                    append(' ')
+                    append(it)
+                }
+            }.trim().take(MonochromeDiscovery.MAX_QUERY_LENGTH)
         if (query.isEmpty()) return null
-        val result = attempt {
-            monochrome.catalogSearchResult(query, CATALOG_SEED_LOOKUP_LIMIT)
-        }.getOrNull() ?: return null
-        val candidates = result.tracks.mapNotNull { track ->
-            if (!MonochromeDiscovery.isValidSeed(track.monochromeId)) return@mapNotNull null
-            CatalogCandidate(
-                videoId = track.monochromeId,
-                title = track.title,
-                artistNames = track.artistNames,
-                albumTitle = track.albumTitle,
-                durationMs = track.durationMs,
-            )
-        }
-        val match = TrackMatcher.bestMatch(
-            title = title,
-            artistNames = artists,
-            durationMs = null,
-            candidates = candidates,
-        ) ?: return null
+        val result =
+            attempt {
+                monochrome.catalogSearchResult(query, CATALOG_SEED_LOOKUP_LIMIT)
+            }.getOrNull() ?: return null
+        val candidates =
+            result.tracks.mapNotNull { track ->
+                if (!MonochromeDiscovery.isValidSeed(track.monochromeId)) return@mapNotNull null
+                CatalogCandidate(
+                    videoId = track.monochromeId,
+                    title = track.title,
+                    artistNames = track.artistNames,
+                    albumTitle = track.albumTitle,
+                    durationMs = track.durationMs,
+                )
+            }
+        val match =
+            TrackMatcher.bestMatch(
+                title = title,
+                artistNames = artists,
+                durationMs = null,
+                candidates = candidates,
+            ) ?: return null
         val monochromeId = match.candidate.videoId.trim()
         if (!MonochromeDiscovery.isValidSeed(monochromeId)) return null
-        val matchedTrack = result.tracks.firstOrNull { it.monochromeId == monochromeId }
-            ?: return null
+        val matchedTrack =
+            result.tracks.firstOrNull { it.monochromeId == monochromeId }
+                ?: return null
         persistMapping(
             track = matchedTrack,
             videoId = recentSong.videoId,
@@ -532,17 +573,20 @@ class HomeFeedRepository internal constructor(
      */
     private suspend fun discoverFallbackAlbums(limit: Int): List<MonochromeAlbum> {
         val boundedLimit = limit.coerceIn(1, MonochromeDiscovery.MAX_LIMIT)
-        val result = attempt {
-            monochrome.catalogSearchResult(FALLBACK_ALBUM_SEED_QUERY, boundedLimit)
-        }.getOrNull() ?: return emptyList()
-        val seeds = result.trackSeeds
-            .filter { MonochromeDiscovery.isValidSeed(it) }
-            .distinct()
-            .take(MAX_FALLBACK_ALBUM_SEEDS)
+        val result =
+            attempt {
+                monochrome.catalogSearchResult(FALLBACK_ALBUM_SEED_QUERY, boundedLimit)
+            }.getOrNull() ?: return emptyList()
+        val seeds =
+            result.trackSeeds
+                .filter { MonochromeDiscovery.isValidSeed(it) }
+                .distinct()
+                .take(MAX_FALLBACK_ALBUM_SEEDS)
         for (seed in seeds) {
-            val albums = attempt {
-                monochrome.albums(listOf(seed), boundedLimit)
-            }.getOrNull()
+            val albums =
+                attempt {
+                    monochrome.albums(listOf(seed), boundedLimit)
+                }.getOrNull()
             if (!albums.isNullOrEmpty()) return albums
         }
         return result.albums
@@ -590,8 +634,14 @@ class HomeFeedRepository internal constructor(
             val match = attempt { catalog.matchTrack(track) }.getOrNull() ?: continue
             val videoId = match.candidate.videoId.trim()
             if (!isVideoId(videoId)) continue
-            persistMapping(track, match.candidate.videoId, match.candidate.title,
-                match.candidate.artistNames.joinToString(", "), match.score, now)
+            persistMapping(
+                track,
+                match.candidate.videoId,
+                match.candidate.title,
+                match.candidate.artistNames.joinToString(", "),
+                match.score,
+                now,
+            )
             if (!seenVideoIds.add(videoId)) continue
             items.put(
                 radioItemJson(
@@ -618,12 +668,16 @@ class HomeFeedRepository internal constructor(
      * matches the history artist are preferred; the row is omitted when the
      * search fails or returns no playable song.
      */
-    private fun artistSection(artist: String, raw: String): BuiltSection? {
-        val root = try {
-            JSONObject(raw)
-        } catch (_: Exception) {
-            return null
-        }
+    private fun artistSection(
+        artist: String,
+        raw: String,
+    ): BuiltSection? {
+        val root =
+            try {
+                JSONObject(raw)
+            } catch (_: Exception) {
+                return null
+            }
         if (!root.optBoolean("ok", false)) return null
         val results = root.optJSONArray("results") ?: return null
         val target = TrackMatcher.normalized(artist)
@@ -638,47 +692,66 @@ class HomeFeedRepository internal constructor(
             val artistNames = parseArtistNames(obj)
             if (all.size >= ARTIST_SONGS_LIMIT && matching.size >= ARTIST_SONGS_LIMIT) break
             if (all.size >= ARTIST_SONGS_LIMIT * 2) break
-            val item = JSONObject().apply {
-                put("id", videoId)
-                put("kind", "song")
-                put("title", title)
-                val subtitle = artistNames.joinToString(", ").ifEmpty {
-                    obj.optString("subtitle").trim()
+            val item =
+                JSONObject().apply {
+                    put("id", videoId)
+                    put("kind", "song")
+                    put("title", title)
+                    val subtitle =
+                        artistNames.joinToString(", ").ifEmpty {
+                            obj.optString("subtitle").trim()
+                        }
+                    if (subtitle.isNotEmpty()) put("subtitle", subtitle)
+                    put(
+                        "artists",
+                        JSONArray().apply {
+                            artistNames.forEach { name -> put(JSONObject().put("name", name)) }
+                        },
+                    )
+                    obj
+                        .optString("album")
+                        .trim()
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { put("album", it) }
+                    if (obj.has("durationMs") && !obj.isNull("durationMs")) {
+                        val duration = obj.optLong("durationMs")
+                        if (duration > 0L) put("durationMs", duration)
+                    }
+                    put(
+                        "artworkUrl",
+                        obj
+                            .optString("artworkUrl")
+                            .trim()
+                            .takeIf { it.startsWith("https://", ignoreCase = true) } ?: "",
+                    )
+                    val sourceUrl =
+                        obj
+                            .optString("sourceUrl")
+                            .trim()
+                            .takeIf { it.startsWith("https://", ignoreCase = true) }
+                            ?: "https://www.youtube.com/watch?v=$videoId"
+                    put("sourceUrl", sourceUrl)
                 }
-                if (subtitle.isNotEmpty()) put("subtitle", subtitle)
-                put("artists", JSONArray().apply {
-                    artistNames.forEach { name -> put(JSONObject().put("name", name)) }
-                })
-                obj.optString("album").trim().takeIf { it.isNotEmpty() }?.let { put("album", it) }
-                if (obj.has("durationMs") && !obj.isNull("durationMs")) {
-                    val duration = obj.optLong("durationMs")
-                    if (duration > 0L) put("durationMs", duration)
-                }
-                put(
-                    "artworkUrl",
-                    obj.optString("artworkUrl").trim()
-                        .takeIf { it.startsWith("https://", ignoreCase = true) } ?: "",
-                )
-                val sourceUrl = obj.optString("sourceUrl").trim()
-                    .takeIf { it.startsWith("https://", ignoreCase = true) }
-                    ?: "https://www.youtube.com/watch?v=$videoId"
-                put("sourceUrl", sourceUrl)
-            }
             all.add(item)
-            val matches = target.isNotEmpty() && artistNames.any { name ->
-                val normalized = TrackMatcher.normalized(name)
-                normalized.isNotEmpty() &&
-                    (normalized == target ||
-                        normalized.contains(target) ||
-                        target.contains(normalized))
-            }
+            val matches =
+                target.isNotEmpty() &&
+                    artistNames.any { name ->
+                        val normalized = TrackMatcher.normalized(name)
+                        normalized.isNotEmpty() &&
+                            (
+                                normalized == target ||
+                                    normalized.contains(target) ||
+                                    target.contains(normalized)
+                            )
+                    }
             if (matches) matching.add(item)
         }
         val chosen = if (matching.isNotEmpty()) matching else all
         if (chosen.isEmpty()) return null
-        val items = JSONArray().apply {
-            chosen.take(ARTIST_SONGS_LIMIT).forEach { put(it) }
-        }
+        val items =
+            JSONArray().apply {
+                chosen.take(ARTIST_SONGS_LIMIT).forEach { put(it) }
+            }
         return BuiltSection(
             title = "Because you played $artist",
             layout = LAYOUT_SONG_LIST,
@@ -692,11 +765,12 @@ class HomeFeedRepository internal constructor(
         if (array != null) {
             for (i in 0 until array.length()) {
                 val value = array.opt(i)
-                val name = when (value) {
-                    is String -> value.trim()
-                    is JSONObject -> value.optString("name").trim()
-                    else -> ""
-                }
+                val name =
+                    when (value) {
+                        is String -> value.trim()
+                        is JSONObject -> value.optString("name").trim()
+                        else -> ""
+                    }
                 if (name.isNotEmpty()) names.add(name)
             }
         }
@@ -710,19 +784,23 @@ class HomeFeedRepository internal constructor(
         artistNames: List<String>,
         albumTitle: String? = track.albumTitle,
         durationMs: Long? = track.durationMs,
-    ): JSONObject = JSONObject().apply {
-        put("id", videoId)
-        put("kind", "song")
-        put("title", title)
-        put("subtitle", artistNames.joinToString(", "))
-        put("artists", JSONArray().apply {
-            artistNames.forEach { name -> put(JSONObject().put("name", name)) }
-        })
-        albumTitle?.takeIf { it.isNotBlank() }?.let { put("album", it) }
-        durationMs?.takeIf { it > 0L }?.let { put("durationMs", it) }
-        put("artworkUrl", track.artworkUrl ?: "")
-        put("sourceUrl", "https://www.youtube.com/watch?v=$videoId")
-    }
+    ): JSONObject =
+        JSONObject().apply {
+            put("id", videoId)
+            put("kind", "song")
+            put("title", title)
+            put("subtitle", artistNames.joinToString(", "))
+            put(
+                "artists",
+                JSONArray().apply {
+                    artistNames.forEach { name -> put(JSONObject().put("name", name)) }
+                },
+            )
+            albumTitle?.takeIf { it.isNotBlank() }?.let { put("album", it) }
+            durationMs?.takeIf { it > 0L }?.let { put("durationMs", it) }
+            put("artworkUrl", track.artworkUrl ?: "")
+            put("sourceUrl", "https://www.youtube.com/watch?v=$videoId")
+        }
 
     private suspend fun persistMapping(
         track: MonochromeTrack,
@@ -751,12 +829,16 @@ class HomeFeedRepository internal constructor(
      * Cold-start fallback for Played history that predates any verified
      * Monochrome mapping: one bounded watch-queue request for the newest play.
      */
-    private fun watchQueueSection(track: TrackPlayRow, raw: String): BuiltSection? {
-        val array = try {
-            JSONArray(raw)
-        } catch (_: Exception) {
-            return null
-        }
+    private fun watchQueueSection(
+        track: TrackPlayRow,
+        raw: String,
+    ): BuiltSection? {
+        val array =
+            try {
+                JSONArray(raw)
+            } catch (_: Exception) {
+                return null
+            }
         val items = JSONArray()
         val seen = HashSet<String>()
         for (i in 0 until array.length()) {
@@ -770,24 +852,38 @@ class HomeFeedRepository internal constructor(
             val artists = ArrayList<String>()
             if (artistsArray != null) {
                 for (j in 0 until artistsArray.length()) {
-                    val name = artistsArray.optJSONObject(j)?.optString("name")?.trim().orEmpty()
+                    val name =
+                        artistsArray
+                            .optJSONObject(j)
+                            ?.optString("name")
+                            ?.trim()
+                            .orEmpty()
                     if (name.isNotEmpty()) artists.add(name)
                 }
             }
-            val artworkUrl = item.optString("artworkUrl").trim()
-                .takeIf { it.startsWith("https://", ignoreCase = true) } ?: ""
-            val sourceUrl = item.optString("sourceUrl").trim()
-                .takeIf { it.startsWith("https://", ignoreCase = true) }
-                ?: "https://www.youtube.com/watch?v=$videoId"
+            val artworkUrl =
+                item
+                    .optString("artworkUrl")
+                    .trim()
+                    .takeIf { it.startsWith("https://", ignoreCase = true) } ?: ""
+            val sourceUrl =
+                item
+                    .optString("sourceUrl")
+                    .trim()
+                    .takeIf { it.startsWith("https://", ignoreCase = true) }
+                    ?: "https://www.youtube.com/watch?v=$videoId"
             items.put(
                 JSONObject().apply {
                     put("id", videoId)
                     put("kind", "song")
                     put("title", title)
                     if (subtitle.isNotEmpty()) put("subtitle", subtitle)
-                    put("artists", JSONArray().apply {
-                        artists.forEach { name -> put(JSONObject().put("name", name)) }
-                    })
+                    put(
+                        "artists",
+                        JSONArray().apply {
+                            artists.forEach { name -> put(JSONObject().put("name", name)) }
+                        },
+                    )
                     put("artworkUrl", artworkUrl)
                     put("sourceUrl", sourceUrl)
                     if (item.has("durationMs") && !item.isNull("durationMs")) {
@@ -837,16 +933,21 @@ class HomeFeedRepository internal constructor(
         )
     }
 
-    private suspend fun persistMonochromeAlbum(album: MonochromeAlbum, title: String, now: Long) {
+    private suspend fun persistMonochromeAlbum(
+        album: MonochromeAlbum,
+        title: String,
+        now: Long,
+    ) {
         attempt {
             store.upsertMonochromeAlbum(
                 MonochromeAlbumEntity(
                     monochromeId = album.monochromeId,
                     title = title,
                     artist = album.artistNames.joinToString(", "),
-                    artworkUrl = album.artworkUrl?.takeIf {
-                        it.startsWith("https://", ignoreCase = true)
-                    } ?: "",
+                    artworkUrl =
+                        album.artworkUrl?.takeIf {
+                            it.startsWith("https://", ignoreCase = true)
+                        } ?: "",
                     trackCount = album.trackCount,
                     releaseDate = album.releaseDate,
                     releaseType = album.releaseType,
@@ -856,21 +957,31 @@ class HomeFeedRepository internal constructor(
         }
     }
 
-    private fun albumItemJson(album: MonochromeAlbum, title: String): JSONObject = JSONObject().apply {
-        put("id", album.monochromeId)
-        put("kind", "album")
-        put("title", title)
-        put("subtitle", album.artistNames.joinToString(", "))
-        put("artists", JSONArray().apply {
-            album.artistNames.forEach { name ->
-                put(JSONObject().put("name", name))
-            }
-        })
-        put("artworkUrl", album.artworkUrl?.takeIf {
-            it.startsWith("https://", ignoreCase = true)
-        } ?: "")
-        album.trackCount?.let { put("trackCount", it) }
-    }
+    private fun albumItemJson(
+        album: MonochromeAlbum,
+        title: String,
+    ): JSONObject =
+        JSONObject().apply {
+            put("id", album.monochromeId)
+            put("kind", "album")
+            put("title", title)
+            put("subtitle", album.artistNames.joinToString(", "))
+            put(
+                "artists",
+                JSONArray().apply {
+                    album.artistNames.forEach { name ->
+                        put(JSONObject().put("name", name))
+                    }
+                },
+            )
+            put(
+                "artworkUrl",
+                album.artworkUrl?.takeIf {
+                    it.startsWith("https://", ignoreCase = true)
+                } ?: "",
+            )
+            album.trackCount?.let { put("trackCount", it) }
+        }
 
     /**
      * Home mood tabs (Sad, Romance, Focus, ...) are populated from one bounded
@@ -890,72 +1001,76 @@ class HomeFeedRepository internal constructor(
         query: String,
         limit: Int = MonochromeDiscovery.DEFAULT_CATALOG_SEARCH_LIMIT,
         forceRefresh: Boolean = false,
-    ): String = withContext(Dispatchers.IO) {
-        val clean = query.trim()
-        if (clean.isEmpty() || clean.length > MonochromeDiscovery.MAX_QUERY_LENGTH) {
-            return@withContext envelopeSections(emptyList())
-        }
-        val boundedLimit = limit.coerceIn(1, MonochromeDiscovery.MAX_LIMIT)
-        val cacheKey = moodCacheKey(clean)
-        if (!forceRefresh) {
-            val cached = attempt { store.albumCache(cacheKey) }.getOrNull()
-            if (cached != null && cached.expiresAtEpochMs > clock()) {
-                metrics.cacheHits.incrementAndGet()
-                return@withContext cached.payloadJson
+    ): String =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.isEmpty() || clean.length > MonochromeDiscovery.MAX_QUERY_LENGTH) {
+                return@withContext envelopeSections(emptyList())
             }
-        }
-        coalesce("moodfeed:$clean:$boundedLimit") {
-            // Another concurrent load may have persisted a fresh envelope
-            // before this job entered the shared block.
+            val boundedLimit = limit.coerceIn(1, MonochromeDiscovery.MAX_LIMIT)
+            val cacheKey = moodCacheKey(clean)
             if (!forceRefresh) {
-                val latest = attempt { store.albumCache(cacheKey) }.getOrNull()
-                if (latest != null && latest.expiresAtEpochMs > clock()) {
+                val cached = attempt { store.albumCache(cacheKey) }.getOrNull()
+                if (cached != null && cached.expiresAtEpochMs > clock()) {
                     metrics.cacheHits.incrementAndGet()
-                    return@coalesce latest.payloadJson
+                    return@withContext cached.payloadJson
                 }
             }
-            val result = attempt {
-                monochrome.catalogSearchResult(clean, boundedLimit)
-            }.getOrNull()
-            if (result == null || (result.tracks.isEmpty() && result.albums.isEmpty())) {
-                // Failed or empty search: keep the previous payload (even as
-                // stale data) instead of blanking the tab, and never cache an
-                // empty generation.
-                val previous = attempt { store.albumCache(cacheKey) }.getOrNull()
-                return@coalesce previous?.payloadJson ?: envelopeSections(emptyList())
-            }
-            val now = clock()
-            val songSection = buildMoodSongSection(result.tracks, now)
-            val albumSection = buildMoodAlbumSection(
-                query = clean,
-                albums = result.albums,
-                now = now,
-                limit = boundedLimit,
-            )
-            val expiresAtEpochMs = now + MOOD_FEED_TTL_MS
-            val envelope = envelopeSections(
-                sections = listOfNotNull(songSection, albumSection),
-                expiresAtEpochMs = expiresAtEpochMs,
-            )
-            // If tracks were returned but none could be matched (e.g., transient
-            // InnerTube failure), do not lock a song-less tab into the 24h cache.
-            if (result.tracks.isNotEmpty() && songSection == null) {
-                val previous = attempt { store.albumCache(cacheKey) }.getOrNull()
-                return@coalesce previous?.payloadJson ?: envelope
-            }
-            attempt {
-                store.upsertAlbumCache(
-                    AlbumCacheEntity(
-                        albumId = cacheKey,
-                        payloadJson = envelope,
-                        fetchedAtEpochMs = now,
+            coalesce("moodfeed:$clean:$boundedLimit") {
+                // Another concurrent load may have persisted a fresh envelope
+                // before this job entered the shared block.
+                if (!forceRefresh) {
+                    val latest = attempt { store.albumCache(cacheKey) }.getOrNull()
+                    if (latest != null && latest.expiresAtEpochMs > clock()) {
+                        metrics.cacheHits.incrementAndGet()
+                        return@coalesce latest.payloadJson
+                    }
+                }
+                val result =
+                    attempt {
+                        monochrome.catalogSearchResult(clean, boundedLimit)
+                    }.getOrNull()
+                if (result == null || (result.tracks.isEmpty() && result.albums.isEmpty())) {
+                    // Failed or empty search: keep the previous payload (even as
+                    // stale data) instead of blanking the tab, and never cache an
+                    // empty generation.
+                    val previous = attempt { store.albumCache(cacheKey) }.getOrNull()
+                    return@coalesce previous?.payloadJson ?: envelopeSections(emptyList())
+                }
+                val now = clock()
+                val songSection = buildMoodSongSection(result.tracks, now)
+                val albumSection =
+                    buildMoodAlbumSection(
+                        query = clean,
+                        albums = result.albums,
+                        now = now,
+                        limit = boundedLimit,
+                    )
+                val expiresAtEpochMs = now + MOOD_FEED_TTL_MS
+                val envelope =
+                    envelopeSections(
+                        sections = listOfNotNull(songSection, albumSection),
                         expiresAtEpochMs = expiresAtEpochMs,
-                    ),
-                )
+                    )
+                // If tracks were returned but none could be matched (e.g., transient
+                // InnerTube failure), do not lock a song-less tab into the 24h cache.
+                if (result.tracks.isNotEmpty() && songSection == null) {
+                    val previous = attempt { store.albumCache(cacheKey) }.getOrNull()
+                    return@coalesce previous?.payloadJson ?: envelope
+                }
+                attempt {
+                    store.upsertAlbumCache(
+                        AlbumCacheEntity(
+                            albumId = cacheKey,
+                            payloadJson = envelope,
+                            fetchedAtEpochMs = now,
+                            expiresAtEpochMs = expiresAtEpochMs,
+                        ),
+                    )
+                }
+                envelope
             }
-            envelope
         }
-    }
 
     /** Mood feed payloads are cached in Room under this key for [MOOD_FEED_TTL_MS]. */
     internal fun moodCacheKey(query: String): String = "mood:v3:" + query.trim().lowercase()
@@ -973,9 +1088,11 @@ class HomeFeedRepository internal constructor(
         limit: Int,
     ): BuiltSection? {
         val maxItems = limit.coerceIn(1, MAX_MOOD_ALBUM_ITEMS)
-        val validMonochrome = albums.filter {
-            MonochromeDiscovery.isValidSeed(it.monochromeId) && it.title.isNotBlank()
-        }.distinctBy { it.monochromeId }
+        val validMonochrome =
+            albums
+                .filter {
+                    MonochromeDiscovery.isValidSeed(it.monochromeId) && it.title.isNotBlank()
+                }.distinctBy { it.monochromeId }
 
         val items = JSONArray()
         val seenAlbumIds = HashSet<String>()
@@ -992,8 +1109,9 @@ class HomeFeedRepository internal constructor(
             val cleanTitle = title.trim()
             if (!isCatalogId(cleanId) || cleanTitle.isEmpty()) return
             if (!seenAlbumIds.add(cleanId)) return
-            val titleKey = TrackMatcher.normalized(cleanTitle) + "|" +
-                artistNames.firstOrNull()?.let { TrackMatcher.normalized(it) }.orEmpty()
+            val titleKey =
+                TrackMatcher.normalized(cleanTitle) + "|" +
+                    artistNames.firstOrNull()?.let { TrackMatcher.normalized(it) }.orEmpty()
             if (titleKey != "|" && !seenTitleKeys.add(titleKey)) return
             items.put(
                 JSONObject().apply {
@@ -1001,11 +1119,14 @@ class HomeFeedRepository internal constructor(
                     put("kind", "album")
                     put("title", cleanTitle)
                     put("subtitle", artistNames.joinToString(", "))
-                    put("artists", JSONArray().apply {
-                        artistNames.forEach { name ->
-                            put(JSONObject().put("name", name))
-                        }
-                    })
+                    put(
+                        "artists",
+                        JSONArray().apply {
+                            artistNames.forEach { name ->
+                                put(JSONObject().put("name", name))
+                            }
+                        },
+                    )
                     put(
                         "artworkUrl",
                         artworkUrl?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: "",
@@ -1023,29 +1144,32 @@ class HomeFeedRepository internal constructor(
             val existing = attempt { store.albumMappingForMonochromeId(album.monochromeId) }.getOrNull()
             val mappedId = existing?.albumId?.trim().orEmpty()
             if (isCatalogId(mappedId)) {
-                resolvedByMonoId[album.monochromeId] = com.greenbugx.ansimuz.music.catalog.MatchedAlbum(
-                    albumId = mappedId,
-                    title = existing?.title?.takeIf { it.isNotBlank() } ?: album.title,
-                    artistNames = album.artistNames,
-                    score = existing?.score ?: 1.0,
-                    artworkUrl = album.artworkUrl,
-                )
+                resolvedByMonoId[album.monochromeId] =
+                    com.greenbugx.ansimuz.music.catalog.MatchedAlbum(
+                        albumId = mappedId,
+                        title = existing?.title?.takeIf { it.isNotBlank() } ?: album.title,
+                        artistNames = album.artistNames,
+                        score = existing?.score ?: 1.0,
+                        artworkUrl = album.artworkUrl,
+                    )
             } else {
                 unresolved.add(album)
             }
         }
 
         if (unresolved.isNotEmpty()) {
-            val matches = coroutineScope {
-                val semaphore = Semaphore(MOOD_MATCH_CONCURRENCY)
-                unresolved.map { album ->
-                    async {
-                        semaphore.withPermit {
-                            album to attempt { catalog.matchAlbum(album) }.getOrNull()
-                        }
-                    }
-                }.awaitAll()
-            }
+            val matches =
+                coroutineScope {
+                    val semaphore = Semaphore(MOOD_MATCH_CONCURRENCY)
+                    unresolved
+                        .map { album ->
+                            async {
+                                semaphore.withPermit {
+                                    album to attempt { catalog.matchAlbum(album) }.getOrNull()
+                                }
+                            }
+                        }.awaitAll()
+                }
             for ((album, match) in matches) {
                 val matchedId = match?.albumId?.trim().orEmpty()
                 if (match != null && isCatalogId(matchedId)) {
@@ -1081,9 +1205,10 @@ class HomeFeedRepository internal constructor(
 
         val targetCount = if (candidates.isNotEmpty()) candidates.size else maxItems
         if (items.length() < targetCount) {
-            val categoryAlbums = attempt {
-                catalog.searchAlbums(query, maxItems)
-            }.getOrNull().orEmpty()
+            val categoryAlbums =
+                attempt {
+                    catalog.searchAlbums(query, maxItems)
+                }.getOrNull().orEmpty()
             for (fallback in categoryAlbums.shuffled(random)) {
                 if (items.length() >= targetCount) break
                 addAlbumCard(
@@ -1122,28 +1247,33 @@ class HomeFeedRepository internal constructor(
             val mapping = attempt { store.mappingForMonochromeId(track.monochromeId) }.getOrNull()
             val videoId = mapping?.videoId?.trim().orEmpty()
             if (isVideoId(videoId)) {
-                resolved[track.monochromeId] = CatalogCandidate(
-                    videoId = videoId,
-                    title = mapping?.title?.takeIf { it.isNotBlank() } ?: track.title,
-                    artistNames = track.artistNames,
-                    albumTitle = track.albumTitle,
-                    durationMs = track.durationMs,
-                )
+                resolved[track.monochromeId] =
+                    CatalogCandidate(
+                        videoId = videoId,
+                        title = mapping?.title?.takeIf { it.isNotBlank() } ?: track.title,
+                        artistNames = track.artistNames,
+                        albumTitle = track.albumTitle,
+                        durationMs = track.durationMs,
+                    )
             } else {
                 unresolved.add(track)
             }
         }
         if (unresolved.isNotEmpty()) {
-            val matches = coroutineScope {
-                val semaphore = Semaphore(MOOD_MATCH_CONCURRENCY)
-                unresolved.take(MAX_MOOD_MATCHES).map { track ->
-                    async {
-                        semaphore.withPermit {
-                            attempt { catalog.matchTrack(track) }.getOrNull()
-                        }
-                    }
-                }.awaitAll().filterNotNull()
-            }
+            val matches =
+                coroutineScope {
+                    val semaphore = Semaphore(MOOD_MATCH_CONCURRENCY)
+                    unresolved
+                        .take(MAX_MOOD_MATCHES)
+                        .map { track ->
+                            async {
+                                semaphore.withPermit {
+                                    attempt { catalog.matchTrack(track) }.getOrNull()
+                                }
+                            }
+                        }.awaitAll()
+                        .filterNotNull()
+                }
             for (match in matches) {
                 val videoId = match.candidate.videoId.trim()
                 if (!isVideoId(videoId)) continue
@@ -1190,19 +1320,21 @@ class HomeFeedRepository internal constructor(
      * `x:` album id is mapped to its YouTube Music browse id on first open,
      * using one album search, then cached. Concurrent opens coalesce.
      */
-    suspend fun getAlbumJson(albumId: String): String = withContext(Dispatchers.IO) {
-        val clean = albumId.trim()
-        if (clean.isEmpty() || clean.length > MAX_ALBUM_ID_LENGTH ||
-            clean.any { it.code <= 0x20 || it.code == 0x7F || it in "/\\?#" }
-        ) {
-            throw CatalogUnavailableException("Invalid album id.")
+    suspend fun getAlbumJson(albumId: String): String =
+        withContext(Dispatchers.IO) {
+            val clean = albumId.trim()
+            if (clean.isEmpty() ||
+                clean.length > MAX_ALBUM_ID_LENGTH ||
+                clean.any { it.code <= 0x20 || it.code == 0x7F || it in "/\\?#" }
+            ) {
+                throw CatalogUnavailableException("Invalid album id.")
+            }
+            if (MonochromeDiscovery.isValidSeed(clean)) {
+                coalesce("album:mono:$clean") { resolveMonochromeAlbum(clean) }
+            } else {
+                loadCachedAlbum(clean)
+            }
         }
-        if (MonochromeDiscovery.isValidSeed(clean)) {
-            coalesce("album:mono:$clean") { resolveMonochromeAlbum(clean) }
-        } else {
-            loadCachedAlbum(clean)
-        }
-    }
 
     private data class ReleaseTrackMatch(
         val track: MonochromeTrack,
@@ -1219,8 +1351,9 @@ class HomeFeedRepository internal constructor(
         if (mappedAlbumId.isNotEmpty() && !MonochromeDiscovery.isValidSeed(mappedAlbumId)) {
             return loadCachedAlbum(mappedAlbumId)
         }
-        val stored = attempt { store.monochromeAlbum(monochromeId) }.getOrNull()
-            ?: throw CatalogUnavailableException("Unknown Monochrome album.")
+        val stored =
+            attempt { store.monochromeAlbum(monochromeId) }.getOrNull()
+                ?: throw CatalogUnavailableException("Unknown Monochrome album.")
         val fallbackKey = fallbackAlbumCacheKey(monochromeId)
         val cachedFallback = attempt { store.albumCache(fallbackKey) }.getOrNull()
         if (cachedFallback != null && cachedFallback.expiresAtEpochMs > clock()) {
@@ -1228,19 +1361,24 @@ class HomeFeedRepository internal constructor(
             return cachedFallback.payloadJson
         }
 
-        val match = attempt {
-            catalog.matchAlbum(
-                MonochromeAlbum(
-                    monochromeId = monochromeId,
-                    title = stored.title,
-                    artistNames = stored.artist.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-                    artworkUrl = stored.artworkUrl.takeIf { it.isNotBlank() },
-                    trackCount = stored.trackCount,
-                    releaseDate = stored.releaseDate,
-                    releaseType = stored.releaseType,
-                ),
-            )
-        }.getOrNull()
+        val match =
+            attempt {
+                catalog.matchAlbum(
+                    MonochromeAlbum(
+                        monochromeId = monochromeId,
+                        title = stored.title,
+                        artistNames =
+                            stored.artist
+                                .split(',')
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() },
+                        artworkUrl = stored.artworkUrl.takeIf { it.isNotBlank() },
+                        trackCount = stored.trackCount,
+                        releaseDate = stored.releaseDate,
+                        releaseType = stored.releaseType,
+                    ),
+                )
+            }.getOrNull()
         if (match != null) {
             val albumId = match.albumId.trim()
             if (albumId.isNotEmpty() && !MonochromeDiscovery.isValidSeed(albumId)) {
@@ -1285,8 +1423,7 @@ class HomeFeedRepository internal constructor(
         throw CatalogUnavailableException("No playable YouTube Music songs found for this album.")
     }
 
-    private fun fallbackAlbumCacheKey(monochromeId: String): String =
-        "monoalbum:" + monochromeId.removePrefix("x:")
+    private fun fallbackAlbumCacheKey(monochromeId: String): String = "monoalbum:" + monochromeId.removePrefix("x:")
 
     private suspend fun buildReleaseAlbumJson(
         stored: MonochromeAlbumEntity,
@@ -1294,15 +1431,20 @@ class HomeFeedRepository internal constructor(
     ): String? {
         val albumTitle = release.title.trim().ifBlank { stored.title.trim() }
         if (albumTitle.isEmpty()) return null
-        val albumArtists = release.artistNames.ifEmpty {
-            stored.artist.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        }
+        val albumArtists =
+            release.artistNames.ifEmpty {
+                stored.artist
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            }
         val releaseTracks = release.tracks.take(MAX_MONOCHROME_ALBUM_TRACKS)
         if (releaseTracks.isEmpty()) return null
         val resolved = resolveReleaseTracks(releaseTracks)
         if (resolved.isEmpty()) return null
-        val artwork = release.artworkUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
-            ?: stored.artworkUrl.takeIf { it.startsWith("https://", ignoreCase = true) }
+        val artwork =
+            release.artworkUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: stored.artworkUrl.takeIf { it.startsWith("https://", ignoreCase = true) }
         val tracks = JSONArray()
         for (matched in resolved) {
             if (!isVideoId(matched.videoId)) continue
@@ -1311,17 +1453,24 @@ class HomeFeedRepository internal constructor(
             // The Monochrome release carries the album's own artist credit;
             // prefer it over a YouTube search result whose artist field can be
             // a view-count subtitle for video-only matches.
-            val artists = matched.track.artistNames.map { it.trim() }.filter { it.isNotEmpty() }
-                .ifEmpty { matched.artistNames.map { it.trim() }.filter { it.isNotEmpty() } }
-            val trackArtwork = matched.artworkUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
-                ?: artwork
+            val artists =
+                matched.track.artistNames
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .ifEmpty { matched.artistNames.map { it.trim() }.filter { it.isNotEmpty() } }
+            val trackArtwork =
+                matched.artworkUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                    ?: artwork
             tracks.put(
                 JSONObject().apply {
                     put("providerId", matched.videoId)
                     put("title", title)
-                    put("artists", JSONArray().apply {
-                        artists.forEach { name -> put(JSONObject().put("name", name)) }
-                    })
+                    put(
+                        "artists",
+                        JSONArray().apply {
+                            artists.forEach { name -> put(JSONObject().put("name", name)) }
+                        },
+                    )
                     put("album", albumTitle)
                     matched.durationMs?.takeIf { it > 0L }?.let { put("durationMs", it) }
                     trackArtwork?.let { put("artworkUrl", it) }
@@ -1332,80 +1481,87 @@ class HomeFeedRepository internal constructor(
             )
         }
         if (tracks.length() == 0) return null
-        val year = (release.releaseDate ?: stored.releaseDate)
-            ?.take(4)
-            ?.takeIf { it.length == 4 && it.all(Char::isDigit) }
-        val type = release.releaseType?.takeIf { it.isNotBlank() }
-            ?: stored.releaseType?.takeIf { it.isNotBlank() }
-        return JSONObject().apply {
-            put("ok", true)
-            put("provider", "ytmusic")
-            put("elapsedMs", 0)
-            put("normalizationMs", 0)
-            put(
-                "album",
-                JSONObject().apply {
-                    put("albumId", release.monochromeId)
-                    put("title", albumTitle)
-                    type?.let { put("type", it) }
-                    year?.let { put("year", it) }
-                    put("artists", JSONArray().apply {
-                        albumArtists.forEach { name -> put(JSONObject().put("name", name)) }
-                    })
-                    artwork?.let { put("artworkUrl", it) }
-                    put("trackCount", tracks.length())
-                    put("tracks", tracks)
-                },
-            )
-        }.toString()
+        val year =
+            (release.releaseDate ?: stored.releaseDate)
+                ?.take(4)
+                ?.takeIf { it.length == 4 && it.all(Char::isDigit) }
+        val type =
+            release.releaseType?.takeIf { it.isNotBlank() }
+                ?: stored.releaseType?.takeIf { it.isNotBlank() }
+        return JSONObject()
+            .apply {
+                put("ok", true)
+                put("provider", "ytmusic")
+                put("elapsedMs", 0)
+                put("normalizationMs", 0)
+                put(
+                    "album",
+                    JSONObject().apply {
+                        put("albumId", release.monochromeId)
+                        put("title", albumTitle)
+                        type?.let { put("type", it) }
+                        year?.let { put("year", it) }
+                        put(
+                            "artists",
+                            JSONArray().apply {
+                                albumArtists.forEach { name -> put(JSONObject().put("name", name)) }
+                            },
+                        )
+                        artwork?.let { put("artworkUrl", it) }
+                        put("trackCount", tracks.length())
+                        put("tracks", tracks)
+                    },
+                )
+            }.toString()
     }
 
-    private suspend fun resolveReleaseTracks(
-        tracks: List<MonochromeTrack>,
-    ): List<ReleaseTrackMatch> = coroutineScope {
-        val semaphore = Semaphore(RELEASE_MATCH_CONCURRENCY)
-        tracks.map { track ->
-            async(Dispatchers.IO) {
-                val mapping = attempt { store.mappingForMonochromeId(track.monochromeId) }.getOrNull()
-                val mappedVideoId = mapping?.videoId?.trim().orEmpty()
-                if (isVideoId(mappedVideoId)) {
-                    return@async ReleaseTrackMatch(
-                        track = track,
-                        videoId = mappedVideoId,
-                        title = mapping?.title?.takeIf { it.isNotBlank() } ?: track.title,
-                        artistNames = track.artistNames,
-                        durationMs = track.durationMs,
-                        artworkUrl = track.artworkUrl,
-                    )
-                }
-                semaphore.withPermit {
-                    val match = attempt { catalog.matchTrack(track) }.getOrNull()
-                    val candidate = match?.candidate
-                    val videoId = candidate?.videoId?.trim().orEmpty()
-                    if (match != null && candidate != null && isVideoId(videoId)) {
-                        persistMapping(
-                            track = track,
-                            videoId = videoId,
-                            title = candidate.title,
-                            artist = candidate.artistNames.joinToString(", "),
-                            score = match.score,
-                            now = clock(),
-                        )
-                        ReleaseTrackMatch(
-                            track = track,
-                            videoId = videoId,
-                            title = candidate.title,
-                            artistNames = candidate.artistNames.ifEmpty { track.artistNames },
-                            durationMs = candidate.durationMs ?: track.durationMs,
-                            artworkUrl = track.artworkUrl,
-                        )
-                    } else {
-                        null
+    private suspend fun resolveReleaseTracks(tracks: List<MonochromeTrack>): List<ReleaseTrackMatch> =
+        coroutineScope {
+            val semaphore = Semaphore(RELEASE_MATCH_CONCURRENCY)
+            tracks
+                .map { track ->
+                    async(Dispatchers.IO) {
+                        val mapping = attempt { store.mappingForMonochromeId(track.monochromeId) }.getOrNull()
+                        val mappedVideoId = mapping?.videoId?.trim().orEmpty()
+                        if (isVideoId(mappedVideoId)) {
+                            return@async ReleaseTrackMatch(
+                                track = track,
+                                videoId = mappedVideoId,
+                                title = mapping?.title?.takeIf { it.isNotBlank() } ?: track.title,
+                                artistNames = track.artistNames,
+                                durationMs = track.durationMs,
+                                artworkUrl = track.artworkUrl,
+                            )
+                        }
+                        semaphore.withPermit {
+                            val match = attempt { catalog.matchTrack(track) }.getOrNull()
+                            val candidate = match?.candidate
+                            val videoId = candidate?.videoId?.trim().orEmpty()
+                            if (match != null && candidate != null && isVideoId(videoId)) {
+                                persistMapping(
+                                    track = track,
+                                    videoId = videoId,
+                                    title = candidate.title,
+                                    artist = candidate.artistNames.joinToString(", "),
+                                    score = match.score,
+                                    now = clock(),
+                                )
+                                ReleaseTrackMatch(
+                                    track = track,
+                                    videoId = videoId,
+                                    title = candidate.title,
+                                    artistNames = candidate.artistNames.ifEmpty { track.artistNames },
+                                    durationMs = candidate.durationMs ?: track.durationMs,
+                                    artworkUrl = track.artworkUrl,
+                                )
+                            } else {
+                                null
+                            }
+                        }
                     }
-                }
-            }
-        }.awaitAll().filterNotNull()
-    }
+                }.awaitAll()
+                .filterNotNull()
+        }
 
     private suspend fun loadCachedAlbum(albumId: String): String =
         coalesce("album:ytm:$albumId") { loadCachedAlbumInternal(albumId) }
@@ -1417,15 +1573,16 @@ class HomeFeedRepository internal constructor(
             metrics.cacheHits.incrementAndGet()
             return cached.payloadJson
         }
-        val fetched = try {
-            catalog.albumJson(albumId)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            // Keep showing stale album metadata when a refresh fails.
-            cached?.payloadJson?.let { return it }
-            throw error
-        }
+        val fetched =
+            try {
+                catalog.albumJson(albumId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                // Keep showing stale album metadata when a refresh fails.
+                cached?.payloadJson?.let { return it }
+                throw error
+            }
         attempt {
             store.upsertAlbumCache(
                 AlbumCacheEntity(
@@ -1447,24 +1604,26 @@ class HomeFeedRepository internal constructor(
      * caller still bounds the request and de-duplicates against personal rows.
      */
     private fun parseHomeSections(raw: String): List<BuiltSection> {
-        val root = try {
-            JSONObject(raw)
-        } catch (_: Exception) {
-            return emptyList()
-        }
+        val root =
+            try {
+                JSONObject(raw)
+            } catch (_: Exception) {
+                return emptyList()
+            }
         if (!root.optBoolean("ok", false)) return emptyList()
         val array = root.optJSONArray("sections") ?: return emptyList()
         val parsed = ArrayList<BuiltSection>()
         for (i in 0 until array.length()) {
             val section = array.optJSONObject(i) ?: continue
             val title = section.optString("title").trim()
-            val layout = when (section.optString("layout")) {
-                LAYOUT_SONG_LIST -> LAYOUT_SONG_LIST
-                LAYOUT_SONG_ROW -> LAYOUT_SONG_ROW
-                LAYOUT_ALBUM_ROW -> LAYOUT_ALBUM_ROW
-                LAYOUT_PLAYLIST_ROW -> LAYOUT_PLAYLIST_ROW
-                else -> continue
-            }
+            val layout =
+                when (section.optString("layout")) {
+                    LAYOUT_SONG_LIST -> LAYOUT_SONG_LIST
+                    LAYOUT_SONG_ROW -> LAYOUT_SONG_ROW
+                    LAYOUT_ALBUM_ROW -> LAYOUT_ALBUM_ROW
+                    LAYOUT_PLAYLIST_ROW -> LAYOUT_PLAYLIST_ROW
+                    else -> continue
+                }
             if (title.isEmpty()) continue
             val source = section.optJSONArray("items") ?: continue
             val items = JSONArray()
@@ -1474,11 +1633,12 @@ class HomeFeedRepository internal constructor(
                 val itemTitle = item.optString("title").trim()
                 if (id.isEmpty() || itemTitle.isEmpty()) continue
                 val kind = item.optString("kind")
-                val valid = when (kind) {
-                    "song" -> isVideoId(id)
-                    "album", "playlist" -> isCatalogId(id)
-                    else -> false
-                }
+                val valid =
+                    when (kind) {
+                        "song" -> isVideoId(id)
+                        "album", "playlist" -> isCatalogId(id)
+                        else -> false
+                    }
                 if (!valid) continue
                 val clean = JSONObject(item.toString())
                 val artwork = clean.optString("artworkUrl").trim()
@@ -1524,35 +1684,41 @@ class HomeFeedRepository internal constructor(
         sections: List<BuiltSection>,
         expiresAtEpochMs: Long? = null,
     ): String =
-        JSONObject().apply {
-            put("ok", true)
-            put("cacheStatus", CACHE_MISS)
-            expiresAtEpochMs?.let { put("expiresAtEpochMs", it) }
-            put("sections", JSONArray(sections.map { it.toJson() }))
-        }.toString()
+        JSONObject()
+            .apply {
+                put("ok", true)
+                put("cacheStatus", CACHE_MISS)
+                expiresAtEpochMs?.let { put("expiresAtEpochMs", it) }
+                put("sections", JSONArray(sections.map { it.toJson() }))
+            }.toString()
 
     private fun decode(
         payload: String,
         fromCache: Boolean,
         allowLegacy: Boolean = false,
-    ): HomeOnlineFeed? = try {
-        val root = JSONObject(payload)
-        val version = root.optInt("version", LEGACY_PAYLOAD_VERSION)
-        if (!allowLegacy && version < PAYLOAD_VERSION) {
+    ): HomeOnlineFeed? =
+        try {
+            val root = JSONObject(payload)
+            val version = root.optInt("version", LEGACY_PAYLOAD_VERSION)
+            if (!allowLegacy && version < PAYLOAD_VERSION) {
+                null
+            } else {
+                HomeOnlineFeed(
+                    homeJson = root.optString("home").takeIf { it.isNotBlank() },
+                    exploreJson = root.optString("explore").takeIf { it.isNotBlank() },
+                    personalSectionsJson = root.optString("personal").takeIf { it.isNotBlank() },
+                    fromCache = fromCache,
+                )
+            }
+        } catch (_: Exception) {
             null
-        } else {
-            HomeOnlineFeed(
-                homeJson = root.optString("home").takeIf { it.isNotBlank() },
-                exploreJson = root.optString("explore").takeIf { it.isNotBlank() },
-                personalSectionsJson = root.optString("personal").takeIf { it.isNotBlank() },
-                fromCache = fromCache,
-            )
         }
-    } catch (_: Exception) {
-        null
-    }
 
-    private fun relabel(feed: HomeOnlineFeed, status: String, fromCache: Boolean): HomeOnlineFeed =
+    private fun relabel(
+        feed: HomeOnlineFeed,
+        status: String,
+        fromCache: Boolean,
+    ): HomeOnlineFeed =
         feed.copy(
             homeJson = relabelEnvelope(feed.homeJson, status),
             exploreJson = relabelEnvelope(feed.exploreJson, status),
@@ -1560,7 +1726,10 @@ class HomeFeedRepository internal constructor(
             fromCache = fromCache,
         )
 
-    private fun relabelEnvelope(envelope: String?, status: String): String? {
+    private fun relabelEnvelope(
+        envelope: String?,
+        status: String,
+    ): String? {
         if (envelope.isNullOrBlank()) return envelope
         return try {
             JSONObject(envelope).apply { put("cacheStatus", status) }.toString()
@@ -1569,7 +1738,10 @@ class HomeFeedRepository internal constructor(
         }
     }
 
-    private fun staleCache(feed: HomeOnlineFeed, status: String): HomeOnlineFeed {
+    private fun staleCache(
+        feed: HomeOnlineFeed,
+        status: String,
+    ): HomeOnlineFeed {
         metrics.staleCacheHits.incrementAndGet()
         return relabel(feed, status, fromCache = true)
     }
@@ -1580,32 +1752,46 @@ class HomeFeedRepository internal constructor(
     // Coalescing, failures, and helpers
 
     @Suppress("UNCHECKED_CAST")
-    private suspend fun <T> coalesce(key: String, block: suspend () -> T): T {
-        val deferred: Deferred<T> = jobLock.withLock {
-            val existing = jobs[key] as? Deferred<T>
-            if (existing != null && !existing.isCompleted) {
-                metrics.singleFlightJoined.incrementAndGet()
-                existing
-            } else {
-                if (jobs.size > MAX_TRACKED_JOBS) {
-                    jobs.entries.removeAll { it.value.isCompleted }
+    private suspend fun <T> coalesce(
+        key: String,
+        block: suspend () -> T,
+    ): T {
+        val deferred: Deferred<T> =
+            jobLock.withLock {
+                val existing = jobs[key] as? Deferred<T>
+                if (existing != null && !existing.isCompleted) {
+                    metrics.singleFlightJoined.incrementAndGet()
+                    existing
+                } else {
+                    if (jobs.size > MAX_TRACKED_JOBS) {
+                        jobs.entries.removeAll { it.value.isCompleted }
+                    }
+                    val created: Deferred<T> = scope.async { block() }
+                    jobs[key] = created
+                    created
                 }
-                val created: Deferred<T> = scope.async { block() }
-                jobs[key] = created
-                created
             }
-        }
         return deferred.await()
     }
 
-    private data class FailureState(val failures: Int, val nextAllowedAtMs: Long)
+    private data class FailureState(
+        val failures: Int,
+        val nextAllowedAtMs: Long,
+    )
 
-    private fun isCoolingDown(fingerprint: String, now: Long): Boolean = synchronized(failureLock) {
-        val state = failures[fingerprint] ?: return false
-        state.nextAllowedAtMs > now
-    }
+    private fun isCoolingDown(
+        fingerprint: String,
+        now: Long,
+    ): Boolean =
+        synchronized(failureLock) {
+            val state = failures[fingerprint] ?: return false
+            state.nextAllowedAtMs > now
+        }
 
-    private fun recordFailure(fingerprint: String, now: Long) {
+    private fun recordFailure(
+        fingerprint: String,
+        now: Long,
+    ) {
         synchronized(failureLock) {
             val count = (failures[fingerprint]?.failures ?: 0) + 1
             val shift = (count - 1).coerceIn(0, 4)
@@ -1637,13 +1823,14 @@ class HomeFeedRepository internal constructor(
         return "cold:${recentSong.videoId}|$artistKey"
     }
 
-    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Throwable) {
-        Result.failure(error)
-    }
+    private suspend fun <T> attempt(block: suspend () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
 
     private fun isVideoId(value: String): Boolean =
         value.isNotEmpty() && !MonochromeDiscovery.isValidSeed(value) && VIDEO_ID.matches(value)
@@ -1705,9 +1892,10 @@ class HomeFeedRepository internal constructor(
             val http = BackendHttp()
             val catalog = InnerTubeCatalog(http)
             return Dependencies(
-                store = RoomHomeFeedStore(
-                    ListeningHistoryDatabase.getInstance(context).listeningHistoryDao(),
-                ),
+                store =
+                    RoomHomeFeedStore(
+                        ListeningHistoryDatabase.getInstance(context).listeningHistoryDao(),
+                    ),
                 monochrome = MonochromeDiscovery(http),
                 catalog = catalog,
                 metrics = http.metrics,

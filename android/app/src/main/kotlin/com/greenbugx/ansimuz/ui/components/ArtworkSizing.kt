@@ -10,7 +10,9 @@ import kotlin.math.roundToInt
  * Choosing a tier per UI surface ensures large hero/album art receives sharp
  * source pixels while small list rows avoid decoding oversized bitmaps.
  */
-enum class ArtworkSizeTier(val targetPx: Int) {
+enum class ArtworkSizeTier(
+    val targetPx: Int,
+) {
     /** Search rows, queue rows, track rows, mini-player (44–56 dp). */
     SMALL(256),
 
@@ -24,10 +26,11 @@ enum class ArtworkSizeTier(val targetPx: Int) {
     HERO(1200),
 }
 
-private val VERIFIED_GOOGLE_ARTWORK_HOSTS = setOf(
-    "yt3.googleusercontent.com",
-    "lh3.googleusercontent.com",
-)
+private val VERIFIED_GOOGLE_ARTWORK_HOSTS =
+    setOf(
+        "yt3.googleusercontent.com",
+        "lh3.googleusercontent.com",
+    )
 
 private val GOOGLE_SIZE_REGEX = Regex("=w(\\d+)-h(\\d+)(-[A-Za-z0-9_-]*)?$")
 
@@ -40,7 +43,10 @@ private val GOOGLE_SIZE_REGEX = Regex("=w(\\d+)-h(\\d+)(-[A-Za-z0-9_-]*)?$")
  * All other hosts (`i.ytimg.com`, Spotify `i.scdn.co`, etc.) are returned
  * untouched after HTTPS validation.
  */
-fun selectArtworkUrlForTier(rawUrl: String?, tier: ArtworkSizeTier): String? {
+fun selectArtworkUrlForTier(
+    rawUrl: String?,
+    tier: ArtworkSizeTier,
+): String? {
     val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     if (trimmed.any { it <= ' ' || it.code == 0x7F }) return null
     val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null

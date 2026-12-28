@@ -24,19 +24,18 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class RoomMigrationTest {
-
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @get:Rule
-    val helper = MigrationTestHelper(
-        instrumentation,
-        "com.greenbugx.ansimuz.history.ListeningHistoryDatabase",
-    )
+    val helper =
+        MigrationTestHelper(
+            instrumentation,
+            "com.greenbugx.ansimuz.history.ListeningHistoryDatabase",
+        )
 
     private val context: Context get() = instrumentation.targetContext
 
-    private fun qualified(dbName: String): String =
-        context.getDatabasePath(dbName).absolutePath
+    private fun qualified(dbName: String): String = context.getDatabasePath(dbName).absolutePath
 
     @Test
     fun migration1To3PreservesTrackAndPlayHistory() {
@@ -51,13 +50,14 @@ class RoomMigrationTest {
             close()
         }
 
-        val migrated = helper.runMigrationsAndValidate(
-            dbName,
-            3,
-            true,
-            ListeningHistoryDatabase.MIGRATION_1_2,
-            ListeningHistoryDatabase.MIGRATION_2_3,
-        )
+        val migrated =
+            helper.runMigrationsAndValidate(
+                dbName,
+                3,
+                true,
+                ListeningHistoryDatabase.MIGRATION_1_2,
+                ListeningHistoryDatabase.MIGRATION_2_3,
+            )
         migrated.query("SELECT title, artist FROM track WHERE videoId = 'vid1'").use { cursor ->
             assertTrue("Track row must survive migrations", cursor.moveToFirst())
             assertEquals("Song One", cursor.getString(0))
@@ -73,12 +73,13 @@ class RoomMigrationTest {
         }
         migrated.close()
 
-        val room = Room.databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
-            .addMigrations(
-                ListeningHistoryDatabase.MIGRATION_1_2,
-                ListeningHistoryDatabase.MIGRATION_2_3,
-            )
-            .build()
+        val room =
+            Room
+                .databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
+                .addMigrations(
+                    ListeningHistoryDatabase.MIGRATION_1_2,
+                    ListeningHistoryDatabase.MIGRATION_2_3,
+                ).build()
         try {
             val dao = room.listeningHistoryDao()
             runBlocking {
@@ -118,25 +119,28 @@ class RoomMigrationTest {
             close()
         }
 
-        val migrated = helper.runMigrationsAndValidate(
-            dbName,
-            3,
-            true,
-            ListeningHistoryDatabase.MIGRATION_2_3,
-        )
-        migrated.query(
-            "SELECT videoId, isrc FROM track_mapping WHERE monochromeId = 'x:mono1'",
-        ).use { cursor ->
-            assertTrue(cursor.moveToFirst())
-            assertEquals("vid1", cursor.getString(0))
-            assertEquals("USABC1234567", cursor.getString(1))
-        }
-        migrated.query(
-            "SELECT seedFingerprint FROM feed_snapshot WHERE id = 1",
-        ).use { cursor ->
-            assertTrue(cursor.moveToFirst())
-            assertEquals("m:x:mono1", cursor.getString(0))
-        }
+        val migrated =
+            helper.runMigrationsAndValidate(
+                dbName,
+                3,
+                true,
+                ListeningHistoryDatabase.MIGRATION_2_3,
+            )
+        migrated
+            .query(
+                "SELECT videoId, isrc FROM track_mapping WHERE monochromeId = 'x:mono1'",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("vid1", cursor.getString(0))
+                assertEquals("USABC1234567", cursor.getString(1))
+            }
+        migrated
+            .query(
+                "SELECT seedFingerprint FROM feed_snapshot WHERE id = 1",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("m:x:mono1", cursor.getString(0))
+            }
         migrated.query("SELECT COUNT(*) FROM play WHERE videoId = 'vid1'").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(1, cursor.getInt(0))
@@ -155,12 +159,13 @@ class RoomMigrationTest {
         }
         migrated.close()
 
-        val room = Room.databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
-            .addMigrations(
-                ListeningHistoryDatabase.MIGRATION_1_2,
-                ListeningHistoryDatabase.MIGRATION_2_3,
-            )
-            .build()
+        val room =
+            Room
+                .databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
+                .addMigrations(
+                    ListeningHistoryDatabase.MIGRATION_1_2,
+                    ListeningHistoryDatabase.MIGRATION_2_3,
+                ).build()
         try {
             val dao = room.listeningHistoryDao()
             runBlocking {
@@ -178,82 +183,83 @@ class RoomMigrationTest {
     }
 
     @Test
-    fun roomHomeFeedStoreRoundTripsSnapshotsMappingsAndAlbumCache() = runBlocking {
-        val db = Room.inMemoryDatabaseBuilder(context, ListeningHistoryDatabase::class.java).build()
-        try {
-            val dao = db.listeningHistoryDao()
-            val store = RoomHomeFeedStore(dao)
+    fun roomHomeFeedStoreRoundTripsSnapshotsMappingsAndAlbumCache() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, ListeningHistoryDatabase::class.java).build()
+            try {
+                val dao = db.listeningHistoryDao()
+                val store = RoomHomeFeedStore(dao)
 
-            assertNull(store.snapshot())
-            store.upsertSnapshot(
-                FeedSnapshotEntity(
-                    seedFingerprint = "m:x:seed",
-                    fetchedAtEpochMs = 10_000L,
-                    expiresAtEpochMs = 20_000L,
-                    payloadJson = """{"home":"{}"}""",
-                ),
-            )
-            assertEquals("m:x:seed", store.snapshot()?.seedFingerprint)
-            assertEquals(20_000L, store.snapshot()?.expiresAtEpochMs)
+                assertNull(store.snapshot())
+                store.upsertSnapshot(
+                    FeedSnapshotEntity(
+                        seedFingerprint = "m:x:seed",
+                        fetchedAtEpochMs = 10_000L,
+                        expiresAtEpochMs = 20_000L,
+                        payloadJson = """{"home":"{}"}""",
+                    ),
+                )
+                assertEquals("m:x:seed", store.snapshot()?.seedFingerprint)
+                assertEquals(20_000L, store.snapshot()?.expiresAtEpochMs)
 
-            store.upsertMapping(
-                TrackMappingEntity(
-                    monochromeId = "x:track",
-                    videoId = "ytVid000001",
-                    title = "Track",
-                    artist = "Artist",
-                    isrc = "USABC1234567",
-                    score = 0.93,
-                    matchedAtEpochMs = 11_000L,
-                ),
-            )
-            assertEquals("ytVid000001", store.mappingForMonochromeId("x:track")?.videoId)
-            store.upsertMonochromeAlbum(
-                MonochromeAlbumEntity(
-                    monochromeId = "x:album",
-                    title = "Album",
-                    artist = "Artist",
-                    artworkUrl = "https://cdn.example/a.jpg",
-                    trackCount = 12,
-                    releaseDate = "2024-01-01",
-                    releaseType = "Album",
-                    discoveredAtEpochMs = 12_000L,
-                ),
-            )
-            assertEquals(12, store.monochromeAlbum("x:album")?.trackCount)
+                store.upsertMapping(
+                    TrackMappingEntity(
+                        monochromeId = "x:track",
+                        videoId = "ytVid000001",
+                        title = "Track",
+                        artist = "Artist",
+                        isrc = "USABC1234567",
+                        score = 0.93,
+                        matchedAtEpochMs = 11_000L,
+                    ),
+                )
+                assertEquals("ytVid000001", store.mappingForMonochromeId("x:track")?.videoId)
+                store.upsertMonochromeAlbum(
+                    MonochromeAlbumEntity(
+                        monochromeId = "x:album",
+                        title = "Album",
+                        artist = "Artist",
+                        artworkUrl = "https://cdn.example/a.jpg",
+                        trackCount = 12,
+                        releaseDate = "2024-01-01",
+                        releaseType = "Album",
+                        discoveredAtEpochMs = 12_000L,
+                    ),
+                )
+                assertEquals(12, store.monochromeAlbum("x:album")?.trackCount)
 
-            store.upsertAlbumMapping(
-                AlbumMappingEntity(
-                    monochromeId = "x:album",
-                    albumId = "MPREb_album",
-                    title = "Album",
-                    artist = "Artist",
-                    score = 0.95,
-                    matchedAtEpochMs = 13_000L,
-                ),
-            )
-            assertEquals("MPREb_album", store.albumMappingForMonochromeId("x:album")?.albumId)
+                store.upsertAlbumMapping(
+                    AlbumMappingEntity(
+                        monochromeId = "x:album",
+                        albumId = "MPREb_album",
+                        title = "Album",
+                        artist = "Artist",
+                        score = 0.95,
+                        matchedAtEpochMs = 13_000L,
+                    ),
+                )
+                assertEquals("MPREb_album", store.albumMappingForMonochromeId("x:album")?.albumId)
 
-            assertNull(store.albumCache("MPREb_album"))
-            store.upsertAlbumCache(
-                AlbumCacheEntity(
-                    albumId = "MPREb_album",
-                    payloadJson = """{"ok":true,"album":{"albumId":"MPREb_album"}}""",
-                    fetchedAtEpochMs = 14_000L,
-                    expiresAtEpochMs = 15_000L,
-                ),
-            )
-            assertEquals(15_000L, store.albumCache("MPREb_album")?.expiresAtEpochMs)
+                assertNull(store.albumCache("MPREb_album"))
+                store.upsertAlbumCache(
+                    AlbumCacheEntity(
+                        albumId = "MPREb_album",
+                        payloadJson = """{"ok":true,"album":{"albumId":"MPREb_album"}}""",
+                        fetchedAtEpochMs = 14_000L,
+                        expiresAtEpochMs = 15_000L,
+                    ),
+                )
+                assertEquals(15_000L, store.albumCache("MPREb_album")?.expiresAtEpochMs)
 
-            dao.recordPlay(TrackEntity("ytVid000001", "Track", "Artist", ""), 16_000L)
-            val seeds = store.seedCandidates(5)
-            assertEquals(1, seeds.size)
-            assertEquals("x:track", seeds.single().monochromeId)
-            assertEquals(listOf("ytVid000001"), store.recentlyPlayed(5).map { it.videoId })
-        } finally {
-            db.close()
+                dao.recordPlay(TrackEntity("ytVid000001", "Track", "Artist", ""), 16_000L)
+                val seeds = store.seedCandidates(5)
+                assertEquals(1, seeds.size)
+                assertEquals("x:track", seeds.single().monochromeId)
+                assertEquals(listOf("ytVid000001"), store.recentlyPlayed(5).map { it.videoId })
+            } finally {
+                db.close()
+            }
         }
-    }
 
     @Test
     fun migration3To4PreservesDataAndAddsLibraryTables() {
@@ -267,17 +273,24 @@ class RoomMigrationTest {
             close()
         }
 
-        val migrated = helper.runMigrationsAndValidate(
-            dbName,
-            4,
-            true,
-            ListeningHistoryDatabase.MIGRATION_3_4,
-        )
+        val migrated =
+            helper.runMigrationsAndValidate(
+                dbName,
+                4,
+                true,
+                ListeningHistoryDatabase.MIGRATION_3_4,
+            )
         migrated.query("SELECT title FROM track WHERE videoId = 'vid1'").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals("Song One", cursor.getString(0))
         }
-        for (table in listOf("liked_song", "custom_playlist", "custom_playlist_track", "liked_album", "liked_playlist")) {
+        for (table in listOf(
+            "liked_song",
+            "custom_playlist",
+            "custom_playlist_track",
+            "liked_album",
+            "liked_playlist",
+        )) {
             migrated.query("SELECT COUNT(*) FROM $table").use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals(0, cursor.getInt(0))
@@ -285,14 +298,15 @@ class RoomMigrationTest {
         }
         migrated.close()
 
-        val room = Room.databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
-            .addMigrations(
-                ListeningHistoryDatabase.MIGRATION_1_2,
-                ListeningHistoryDatabase.MIGRATION_2_3,
-                ListeningHistoryDatabase.MIGRATION_3_4,
-                ListeningHistoryDatabase.MIGRATION_4_5,
-            )
-            .build()
+        val room =
+            Room
+                .databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
+                .addMigrations(
+                    ListeningHistoryDatabase.MIGRATION_1_2,
+                    ListeningHistoryDatabase.MIGRATION_2_3,
+                    ListeningHistoryDatabase.MIGRATION_3_4,
+                    ListeningHistoryDatabase.MIGRATION_4_5,
+                ).build()
         try {
             val dao = room.listeningHistoryDao()
             runBlocking {
@@ -350,12 +364,13 @@ class RoomMigrationTest {
             close()
         }
 
-        val migrated = helper.runMigrationsAndValidate(
-            dbName,
-            5,
-            true,
-            ListeningHistoryDatabase.MIGRATION_4_5,
-        )
+        val migrated =
+            helper.runMigrationsAndValidate(
+                dbName,
+                5,
+                true,
+                ListeningHistoryDatabase.MIGRATION_4_5,
+            )
         migrated.query("SELECT title FROM liked_song WHERE trackKey = 'vid4'").use { cursor ->
             assertTrue("Existing v4 liked_song row must survive migration", cursor.moveToFirst())
             assertEquals("Song Four", cursor.getString(0))
@@ -366,14 +381,15 @@ class RoomMigrationTest {
         }
         migrated.close()
 
-        val room = Room.databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
-            .addMigrations(
-                ListeningHistoryDatabase.MIGRATION_1_2,
-                ListeningHistoryDatabase.MIGRATION_2_3,
-                ListeningHistoryDatabase.MIGRATION_3_4,
-                ListeningHistoryDatabase.MIGRATION_4_5,
-            )
-            .build()
+        val room =
+            Room
+                .databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
+                .addMigrations(
+                    ListeningHistoryDatabase.MIGRATION_1_2,
+                    ListeningHistoryDatabase.MIGRATION_2_3,
+                    ListeningHistoryDatabase.MIGRATION_3_4,
+                    ListeningHistoryDatabase.MIGRATION_4_5,
+                ).build()
         try {
             val dao = room.listeningHistoryDao()
             runBlocking {
@@ -408,21 +424,22 @@ class RoomMigrationTest {
         var ts = 10_000L
 
         fun openDb(): ListeningHistoryDatabase =
-            Room.databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
+            Room
+                .databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
                 .addMigrations(
                     ListeningHistoryDatabase.MIGRATION_1_2,
                     ListeningHistoryDatabase.MIGRATION_2_3,
                     ListeningHistoryDatabase.MIGRATION_3_4,
                     ListeningHistoryDatabase.MIGRATION_4_5,
-                )
-                .build()
+                ).build()
 
         val firstDb = openDb()
         try {
-            val repo1 = SearchHistoryRepository(
-                store = RoomSearchHistoryStore(firstDb.listeningHistoryDao()),
-                clock = { ts++ },
-            )
+            val repo1 =
+                SearchHistoryRepository(
+                    store = RoomSearchHistoryStore(firstDb.listeningHistoryDao()),
+                    clock = { ts++ },
+                )
             runBlocking {
                 for (i in 1..26) {
                     assertTrue(
@@ -464,9 +481,10 @@ class RoomMigrationTest {
 
         val reopenedDb = openDb()
         try {
-            val repo2 = SearchHistoryRepository(
-                store = RoomSearchHistoryStore(reopenedDb.listeningHistoryDao()),
-            )
+            val repo2 =
+                SearchHistoryRepository(
+                    store = RoomSearchHistoryStore(reopenedDb.listeningHistoryDao()),
+                )
             runBlocking {
                 val restored = repo2.recentTracksSnapshot()
                 assertEquals(24, restored.size)

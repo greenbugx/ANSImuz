@@ -6,7 +6,9 @@ import com.greenbugx.ansimuz.playback.QueueEntry
 /**
  * Release section supported by [MusicCatalogClient.getArtistAlbums].
  */
-enum class ArtistReleaseSection(val id: String) {
+enum class ArtistReleaseSection(
+    val id: String,
+) {
     ALBUMS("albums"),
     SINGLES("singles"),
 }

@@ -18,7 +18,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -45,7 +44,6 @@ import java.util.concurrent.atomic.AtomicReference
  */
 @RunWith(AndroidJUnit4::class)
 class MusicCatalogIntegrationTest {
-
     private val app: AnsimuzApplication
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
 
@@ -54,9 +52,10 @@ class MusicCatalogIntegrationTest {
         app.stopService(Intent(app, AnsimuzPlaybackService::class.java))
     }
 
-    private fun peakRssKb(): Long {
-        return try {
-            File("/proc/self/status").readLines()
+    private fun peakRssKb(): Long =
+        try {
+            File("/proc/self/status")
+                .readLines()
                 .firstOrNull { it.startsWith("VmHWM:") }
                 ?.replace(Regex("[^0-9]"), "")
                 ?.toLongOrNull()
@@ -64,7 +63,6 @@ class MusicCatalogIntegrationTest {
         } catch (_: Exception) {
             -1L
         }
-    }
 
     private fun awaitPlayback(
         controller: AnsimuzPlaybackController,
@@ -74,11 +72,12 @@ class MusicCatalogIntegrationTest {
     ): PlaybackSnapshot {
         val matched = AtomicReference<PlaybackSnapshot?>(null)
         val latch = CountDownLatch(1)
-        val listener = PlaybackListener { snap ->
-            if (predicate(snap) && matched.compareAndSet(null, snap)) {
-                latch.countDown()
+        val listener =
+            PlaybackListener { snap ->
+                if (predicate(snap) && matched.compareAndSet(null, snap)) {
+                    latch.countDown()
+                }
             }
-        }
         controller.addListener(listener)
         try {
             var current: PlaybackSnapshot? = null
@@ -133,16 +132,25 @@ class MusicCatalogIntegrationTest {
             }
         }"""
 
-        val client = MusicCatalogClient(
-            artistInvoker = { CompletableFuture.completedFuture(artistJson) },
-            artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture(albumsJson) },
-            albumInvoker = { id ->
-                if (id == "BAD_JSON") CompletableFuture.completedFuture("{invalid")
-                else if (id == "NET_ERR") CompletableFuture.completedFuture("""{"ok":false,"errorType":"NetworkError","error":"down https://secret.example.com/tok"}""")
-                else CompletableFuture.completedFuture(albumJson)
-            },
-            playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture(playlistPageJson) },
-        )
+        val client =
+            MusicCatalogClient(
+                artistInvoker = { CompletableFuture.completedFuture(artistJson) },
+                artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture(albumsJson) },
+                albumInvoker = { id ->
+                    if (id == "BAD_JSON") {
+                        CompletableFuture.completedFuture("{invalid")
+                    } else if (id ==
+                        "NET_ERR"
+                    ) {
+                        CompletableFuture.completedFuture(
+                            """{"ok":false,"errorType":"NetworkError","error":"down https://secret.example.com/tok"}""",
+                        )
+                    } else {
+                        CompletableFuture.completedFuture(albumJson)
+                    }
+                },
+                playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture(playlistPageJson) },
+            )
 
         // Invalid IDs fail locally without invoking backend.
         val badId = client.getArtist("bad/id").get(5L, TimeUnit.SECONDS)
@@ -186,13 +194,14 @@ class MusicCatalogIntegrationTest {
 
         // Stale cancellation protection.
         val pending = ConcurrentHashMap<String, CompletableFuture<String>>()
-        val staleClient = MusicCatalogClient(
-            artistInvoker = { id -> CompletableFuture<String>().also { pending[id] = it } },
-            artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture(albumsJson) },
-            albumInvoker = { CompletableFuture.completedFuture(albumJson) },
-            playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture(playlistPageJson) },
-            timeoutMs = 300L,
-        )
+        val staleClient =
+            MusicCatalogClient(
+                artistInvoker = { id -> CompletableFuture<String>().also { pending[id] = it } },
+                artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture(albumsJson) },
+                albumInvoker = { CompletableFuture.completedFuture(albumJson) },
+                playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture(playlistPageJson) },
+                timeoutMs = 300L,
+            )
         val f1 = staleClient.getArtist("UC_OLD")
         val f2 = staleClient.getArtist("UC_NEW")
         pending["UC_NEW"]!!.complete(artistJson)
@@ -203,43 +212,48 @@ class MusicCatalogIntegrationTest {
 
     @Test
     fun offlineCatalogToQueueReportsSkippedTracksPreservesOrderAndHandlesDisconnect() {
-        val client = MusicCatalogClient(
-            artistInvoker = { CompletableFuture.completedFuture("{}") },
-            artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture("{}") },
-            albumInvoker = { CompletableFuture.completedFuture("{}") },
-            playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture("{}") },
-        )
-        val t0 = MusicCatalogTrack(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            providerId = null,
-            title = "Unavailable Intro",
-            position = 0,
-            playability = TrackPlayability.METADATA_ONLY,
-            unavailableReason = "Removed",
-        )
-        val t1 = MusicCatalogTrack(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            providerId = "vid1",
-            title = "First Playable",
-            position = 1,
-            playability = TrackPlayability.PLAYABLE,
-            sourceUrl = "https://www.youtube.com/watch?v=vid1",
-        )
-        val t2 = MusicCatalogTrack(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            providerId = "vid2",
-            title = "Second Playable",
-            position = 2,
-            playability = TrackPlayability.PLAYABLE,
-            sourceUrl = "https://www.youtube.com/watch?v=vid2",
-        )
-        val album = MusicAlbum(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            albumId = "MPREb_test",
-            title = "Test Album",
-            trackCount = 3,
-            tracks = listOf(t0, t1, t2),
-        )
+        val client =
+            MusicCatalogClient(
+                artistInvoker = { CompletableFuture.completedFuture("{}") },
+                artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture("{}") },
+                albumInvoker = { CompletableFuture.completedFuture("{}") },
+                playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture("{}") },
+            )
+        val t0 =
+            MusicCatalogTrack(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = null,
+                title = "Unavailable Intro",
+                position = 0,
+                playability = TrackPlayability.METADATA_ONLY,
+                unavailableReason = "Removed",
+            )
+        val t1 =
+            MusicCatalogTrack(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "vid1",
+                title = "First Playable",
+                position = 1,
+                playability = TrackPlayability.PLAYABLE,
+                sourceUrl = "https://www.youtube.com/watch?v=vid1",
+            )
+        val t2 =
+            MusicCatalogTrack(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "vid2",
+                title = "Second Playable",
+                position = 2,
+                playability = TrackPlayability.PLAYABLE,
+                sourceUrl = "https://www.youtube.com/watch?v=vid2",
+            )
+        val album =
+            MusicAlbum(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                albumId = "MPREb_test",
+                title = "Test Album",
+                trackCount = 3,
+                tracks = listOf(t0, t1, t2),
+            )
 
         val controller = AnsimuzPlaybackController(app)
         try {
@@ -248,7 +262,10 @@ class MusicCatalogIntegrationTest {
                 client.playCatalogTrack(t0, controller).get(5L, TimeUnit.SECONDS)
                 fail("Expected TRACK_UNAVAILABLE")
             } catch (e: ExecutionException) {
-                assertEquals(MusicCatalogErrorType.TRACK_UNAVAILABLE, (e.cause as MusicCatalogException).error.errorType)
+                assertEquals(
+                    MusicCatalogErrorType.TRACK_UNAVAILABLE,
+                    (e.cause as MusicCatalogException).error.errorType,
+                )
             }
 
             // Disconnected add fails cleanly.
@@ -262,8 +279,10 @@ class MusicCatalogIntegrationTest {
             // Connected replace maps startTrackIndex across skipped unavailable track.
             controller.connect().get(10L, TimeUnit.SECONDS)
             val playersBefore = PlaybackServiceDiagnostics.totalPlayersCreated.get()
-            val res = client.replaceQueueWithAlbum(album, controller, startTrackIndex = 2, autoPlay = false)
-                .get(5L, TimeUnit.SECONDS)
+            val res =
+                client
+                    .replaceQueueWithAlbum(album, controller, startTrackIndex = 2, autoPlay = false)
+                    .get(5L, TimeUnit.SECONDS)
             assertEquals(2, res.addedCount)
             assertEquals(1, res.skippedTracks.size)
             assertEquals("Unavailable Intro", res.skippedTracks.single().title)
@@ -275,11 +294,15 @@ class MusicCatalogIntegrationTest {
 
             // Selecting an unavailable startTrackIndex fails explicitly.
             try {
-                client.replaceQueueWithAlbum(album, controller, startTrackIndex = 0, autoPlay = false)
+                client
+                    .replaceQueueWithAlbum(album, controller, startTrackIndex = 0, autoPlay = false)
                     .get(5L, TimeUnit.SECONDS)
                 fail("Expected TRACK_UNAVAILABLE for unavailable startTrackIndex")
             } catch (e: ExecutionException) {
-                assertEquals(MusicCatalogErrorType.TRACK_UNAVAILABLE, (e.cause as MusicCatalogException).error.errorType)
+                assertEquals(
+                    MusicCatalogErrorType.TRACK_UNAVAILABLE,
+                    (e.cause as MusicCatalogException).error.errorType,
+                )
             }
 
             controller.clearQueue().get(5L, TimeUnit.SECONDS)
@@ -331,12 +354,14 @@ class MusicCatalogIntegrationTest {
                 "vmHwmKb=${peakRssKb()}",
         )
 
-        val albumsResp = catalogClient.getArtistAlbums(
-            artistId = artistId!!,
-            limit = 10,
-            browseId = artist.albumsBrowseId,
-            params = artist.albumsParams,
-        ).get(30L, TimeUnit.SECONDS)
+        val albumsResp =
+            catalogClient
+                .getArtistAlbums(
+                    artistId = artistId!!,
+                    limit = 10,
+                    browseId = artist.albumsBrowseId,
+                    params = artist.albumsParams,
+                ).get(30L, TimeUnit.SECONDS)
         assertTrue("getArtistAlbums failed: ${albumsResp.error}", albumsResp.isSuccess)
         Log.i(
             BENCH_TAG,
@@ -357,8 +382,10 @@ class MusicCatalogIntegrationTest {
         val effectivePlaylistId = playlistId?.takeIf { it.isNotEmpty() } ?: album.audioPlaylistId
         assertNotNull("Expected playlist ID from arg or album.audioPlaylistId", effectivePlaylistId)
 
-        val page1Resp = catalogClient.getPlaylist(effectivePlaylistId!!, limit = 5, offset = 0)
-            .get(30L, TimeUnit.SECONDS)
+        val page1Resp =
+            catalogClient
+                .getPlaylist(effectivePlaylistId!!, limit = 5, offset = 0)
+                .get(30L, TimeUnit.SECONDS)
         assertTrue("getPlaylist page1 failed: ${page1Resp.error}", page1Resp.isSuccess)
         val page1 = page1Resp.data!!
         assertTrue("Expected playlist page 1 tracks", page1.tracks.isNotEmpty())
@@ -370,8 +397,10 @@ class MusicCatalogIntegrationTest {
         )
 
         if (page1.hasMore && page1.nextOffset != null) {
-            val page2Resp = catalogClient.getPlaylist(effectivePlaylistId, limit = 5, offset = page1.nextOffset!!)
-                .get(30L, TimeUnit.SECONDS)
+            val page2Resp =
+                catalogClient
+                    .getPlaylist(effectivePlaylistId, limit = 5, offset = page1.nextOffset!!)
+                    .get(30L, TimeUnit.SECONDS)
             assertTrue("getPlaylist page2 failed: ${page2Resp.error}", page2Resp.isSuccess)
             Log.i(
                 BENCH_TAG,
@@ -385,17 +414,20 @@ class MusicCatalogIntegrationTest {
         val controller = AnsimuzPlaybackController(app)
         try {
             controller.connect().get(10L, TimeUnit.SECONDS)
-            val queueRes = catalogClient.replaceQueueWithPlaylist(
-                playlist = page1,
-                controller = controller,
-                startTrackIndex = page1.tracks.indexOfFirst { it.isPlayable },
-                autoPlay = true,
-            ).get(10L, TimeUnit.SECONDS)
+            val queueRes =
+                catalogClient
+                    .replaceQueueWithPlaylist(
+                        playlist = page1,
+                        controller = controller,
+                        startTrackIndex = page1.tracks.indexOfFirst { it.isPlayable },
+                        autoPlay = true,
+                    ).get(10L, TimeUnit.SECONDS)
             assertTrue("Expected at least one playable playlist track queued", queueRes.addedCount > 0)
 
-            val playing = awaitPlayback(controller, timeoutMs = 45_000L, description = "playlist track PLAYING") {
-                it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
-            }
+            val playing =
+                awaitPlayback(controller, timeoutMs = 45_000L, description = "playlist track PLAYING") {
+                    it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
+                }
             assertEquals("Playlist playback failed: ${playing.lastError}", PlaybackState.PLAYING, playing.state)
 
             // Confirm catalog retrieval during active playback does not interrupt playback.

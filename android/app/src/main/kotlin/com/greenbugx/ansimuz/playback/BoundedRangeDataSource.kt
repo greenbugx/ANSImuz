@@ -33,16 +33,19 @@ internal class StreamHeadCache(
     )
 
     private val lock = Any()
-    private val entries = LinkedHashMap<String, Entry>(maxEntries + 1, 0.75f, /* accessOrder = */ true)
 
-    fun get(url: String): Entry? = synchronized(lock) {
-        val entry = entries[url] ?: return null
-        if (isExpired(entry.expiresAtEpochSeconds)) {
-            entries.remove(url)
-            return null
+    // accessOrder = true keeps entries ordered by access for LRU eviction.
+    private val entries = LinkedHashMap<String, Entry>(maxEntries + 1, 0.75f, true)
+
+    fun get(url: String): Entry? =
+        synchronized(lock) {
+            val entry = entries[url] ?: return null
+            if (isExpired(entry.expiresAtEpochSeconds)) {
+                entries.remove(url)
+                return null
+            }
+            entry
         }
-        entry
-    }
 
     fun put(
         url: String,
@@ -54,12 +57,13 @@ internal class StreamHeadCache(
         if (isExpired(expiresAtEpochSeconds)) return
         synchronized(lock) {
             pruneExpiredLocked()
-            entries[url] = Entry(
-                url = url,
-                bytes = bytes,
-                totalLength = totalLength?.takeIf { it > 0L },
-                expiresAtEpochSeconds = expiresAtEpochSeconds,
-            )
+            entries[url] =
+                Entry(
+                    url = url,
+                    bytes = bytes,
+                    totalLength = totalLength?.takeIf { it > 0L },
+                    expiresAtEpochSeconds = expiresAtEpochSeconds,
+                )
             while (entries.size > maxEntries) {
                 val eldestKey = entries.entries.firstOrNull()?.key ?: break
                 entries.remove(eldestKey)
@@ -67,9 +71,10 @@ internal class StreamHeadCache(
         }
     }
 
-    fun clear() = synchronized(lock) {
-        entries.clear()
-    }
+    fun clear() =
+        synchronized(lock) {
+            entries.clear()
+        }
 
     fun size(): Int = synchronized(lock) { entries.size }
 
@@ -114,43 +119,51 @@ internal object StreamHeadPrefetcher {
         if (isCancelled() || headBytesTarget <= 0) return false
         if (headCache.get(stream.url) != null) return true
 
-        val uri = try {
-            Media3PlaybackEngine.validateStreamUrl(stream.url)
-        } catch (_: Exception) {
-            return false
-        }
-        val (userAgent, otherHeaders) = try {
-            Media3PlaybackEngine.validateAndPartitionHeaders(stream.headers)
-        } catch (_: Exception) {
-            return false
-        }
+        val uri =
+            try {
+                Media3PlaybackEngine.validateStreamUrl(stream.url)
+            } catch (_: Exception) {
+                return false
+            }
+        val (userAgent, otherHeaders) =
+            try {
+                Media3PlaybackEngine.validateAndPartitionHeaders(stream.headers)
+            } catch (_: Exception) {
+                return false
+            }
 
-        val dataSource = DefaultHttpDataSourceFactoryProvider
-            .createRawHttpFactory(userAgent, otherHeaders)
-            .createDataSource()
+        val dataSource =
+            DefaultHttpDataSourceFactoryProvider
+                .createRawHttpFactory(userAgent, otherHeaders)
+                .createDataSource()
 
-        val knownLength = stream.contentLengthBytes?.takeIf { it > 0L }
-            ?: BoundedRangeDataSource.extractContentLengthFromUri(uri)
-        val requestLength = if (knownLength != null) {
-            minOf(headBytesTarget.toLong(), knownLength)
-        } else {
-            headBytesTarget.toLong()
-        }
+        val knownLength =
+            stream.contentLengthBytes?.takeIf { it > 0L }
+                ?: BoundedRangeDataSource.extractContentLengthFromUri(uri)
+        val requestLength =
+            if (knownLength != null) {
+                minOf(headBytesTarget.toLong(), knownLength)
+            } else {
+                headBytesTarget.toLong()
+            }
         if (requestLength <= 0L) return false
 
-        val spec = DataSpec.Builder()
-            .setUri(uri)
-            .setPosition(0L)
-            .setLength(requestLength)
-            .build()
+        val spec =
+            DataSpec
+                .Builder()
+                .setUri(uri)
+                .setPosition(0L)
+                .setLength(requestLength)
+                .build()
 
         return try {
             val openedLength = dataSource.open(spec)
             if (isCancelled() || Thread.currentThread().isInterrupted) return false
 
-            val resolvedTotal = knownLength
-                ?: parseTotalLengthFromContentRange(dataSource.responseHeaders)
-                ?: openedLength.takeIf { it > 0L && it != requestLength }
+            val resolvedTotal =
+                knownLength
+                    ?: parseTotalLengthFromContentRange(dataSource.responseHeaders)
+                    ?: openedLength.takeIf { it > 0L && it != requestLength }
             val expectedBytes = requestLength.toInt()
             val out = ByteArrayOutputStream(expectedBytes.coerceAtMost(READ_BUFFER_BYTES * 4))
             val scratch = ByteArray(READ_BUFFER_BYTES)
@@ -186,15 +199,20 @@ internal object StreamHeadPrefetcher {
     }
 
     internal fun parseTotalLengthFromContentRange(headers: Map<String, List<String>>): Long? {
-        val raw = headers.entries
-            .firstOrNull { it.key.equals("content-range", ignoreCase = true) }
-            ?.value
-            ?.firstOrNull()
-            ?.trim()
-            ?: return null
+        val raw =
+            headers.entries
+                .firstOrNull { it.key.equals("content-range", ignoreCase = true) }
+                ?.value
+                ?.firstOrNull()
+                ?.trim()
+                ?: return null
         val slashIdx = raw.lastIndexOf('/')
         if (slashIdx < 0 || slashIdx + 1 >= raw.length) return null
-        return raw.substring(slashIdx + 1).trim().toLongOrNull()?.takeIf { it > 0L }
+        return raw
+            .substring(slashIdx + 1)
+            .trim()
+            .toLongOrNull()
+            ?.takeIf { it > 0L }
     }
 }
 
@@ -215,7 +233,6 @@ internal class BoundedRangeDataSource(
     private val chunkBytesHint: Long? = null,
     private val headCache: StreamHeadCache? = null,
 ) : DataSource {
-
     private var baseSpec: DataSpec? = null
     private var position: Long = 0L
     private var bytesRemaining: Long = 0L
@@ -240,9 +257,10 @@ internal class BoundedRangeDataSource(
         val headEntry = headCache?.get(urlString)
         activeHeadEntry = headEntry
 
-        val totalLength = contentLengthHint?.takeIf { it > 0L }
-            ?: extractContentLengthFromUri(dataSpec.uri)
-            ?: headEntry?.totalLength?.takeIf { it > 0L }
+        val totalLength =
+            contentLengthHint?.takeIf { it > 0L }
+                ?: extractContentLengthFromUri(dataSpec.uri)
+                ?: headEntry?.totalLength?.takeIf { it > 0L }
 
         if (totalLength == null) {
             passthrough = true
@@ -257,11 +275,12 @@ internal class BoundedRangeDataSource(
             return 0L
         }
 
-        val end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
-            totalLength
-        } else {
-            minOf(totalLength, position + dataSpec.length)
-        }
+        val end =
+            if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+                totalLength
+            } else {
+                minOf(totalLength, position + dataSpec.length)
+            }
         bytesRemaining = (end - position).coerceAtLeast(0L)
         chunkRemaining = 0L
         effectiveChunkBytes = resolveChunkBytes(dataSpec.uri, chunkBytesHint)
@@ -272,7 +291,11 @@ internal class BoundedRangeDataSource(
         return bytesRemaining
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+    override fun read(
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
         if (passthrough) return upstream.read(buffer, offset, length)
         if (length == 0) return 0
         if (bytesRemaining <= 0L) return C.RESULT_END_OF_INPUT
@@ -338,17 +361,20 @@ internal class BoundedRangeDataSource(
             chunkRemaining = 0L
             return
         }
-        val chunkSpec = specTemplate.buildUpon()
-            .setPosition(position)
-            .setLength(chunkLen)
-            .build()
+        val chunkSpec =
+            specTemplate
+                .buildUpon()
+                .setPosition(position)
+                .setLength(chunkLen)
+                .build()
         val opened = upstream.open(chunkSpec)
         chunkOpen = true
-        chunkRemaining = if (opened != C.LENGTH_UNSET.toLong() && opened >= 0L) {
-            minOf(chunkLen, opened)
-        } else {
-            chunkLen
-        }
+        chunkRemaining =
+            if (opened != C.LENGTH_UNSET.toLong() && opened >= 0L) {
+                minOf(chunkLen, opened)
+            } else {
+                chunkLen
+            }
     }
 
     private fun closeCurrentChunk() {
@@ -367,12 +393,13 @@ internal class BoundedRangeDataSource(
         private val chunkBytesHint: Long? = null,
         private val headCache: StreamHeadCache? = null,
     ) : DataSource.Factory {
-        override fun createDataSource(): DataSource = BoundedRangeDataSource(
-            upstream = upstreamFactory.createDataSource(),
-            contentLengthHint = contentLengthHint,
-            chunkBytesHint = chunkBytesHint,
-            headCache = headCache,
-        )
+        override fun createDataSource(): DataSource =
+            BoundedRangeDataSource(
+                upstream = upstreamFactory.createDataSource(),
+                contentLengthHint = contentLengthHint,
+                chunkBytesHint = chunkBytesHint,
+                headCache = headCache,
+            )
     }
 
     companion object {
@@ -385,7 +412,10 @@ internal class BoundedRangeDataSource(
         internal fun extractContentLengthFromUri(uri: Uri): Long? =
             uri.getQueryParameter("clen")?.toLongOrNull()?.takeIf { it > 0L }
 
-        internal fun resolveChunkBytes(uri: Uri, hint: Long?): Long {
+        internal fun resolveChunkBytes(
+            uri: Uri,
+            hint: Long?,
+        ): Long {
             if (hint != null && hint > 0L) {
                 return hint.coerceIn(MIN_CHUNK_BYTES, MAX_CHUNK_BYTES)
             }

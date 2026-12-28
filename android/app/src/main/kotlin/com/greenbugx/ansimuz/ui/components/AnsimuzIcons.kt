@@ -13,28 +13,34 @@ import androidx.compose.ui.unit.dp
  * dependency while keeping crisp 24dp Material-style iconography.
  */
 object AnsimuzIcons {
-
-    private fun filled(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
-        ImageVector.Builder(
-            name = name,
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply(block).build()
+    private fun filled(
+        name: String,
+        block: ImageVector.Builder.() -> Unit,
+    ): ImageVector =
+        ImageVector
+            .Builder(
+                name = name,
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f,
+            ).apply(block)
+            .build()
 
     private fun stroked(
         name: String,
         strokeWidth: Float = 2f,
         block: ImageVector.Builder.() -> Unit,
     ): ImageVector =
-        ImageVector.Builder(
-            name = name,
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply(block).build()
+        ImageVector
+            .Builder(
+                name = name,
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f,
+            ).apply(block)
+            .build()
 
     val Home: ImageVector by lazy {
         stroked("Home") {
@@ -665,24 +671,25 @@ object AnsimuzIcons {
     }
 
     val HeartFilled: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "HeartFilled",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(12f, 20.5f)
-                curveTo(12f, 20.5f, 3.5f, 15f, 3.5f, 9.1f)
-                curveTo(3.5f, 6.1f, 5.9f, 4f, 8.7f, 4f)
-                curveTo(10.3f, 4f, 11.4f, 4.9f, 12f, 5.9f)
-                curveTo(12.6f, 4.9f, 13.7f, 4f, 15.3f, 4f)
-                curveTo(18.1f, 4f, 20.5f, 6.1f, 20.5f, 9.1f)
-                curveTo(20.5f, 15f, 12f, 20.5f, 12f, 20.5f)
-                close()
-            }
-        }.build()
+        ImageVector
+            .Builder(
+                name = "HeartFilled",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f,
+            ).apply {
+                path(fill = SolidColor(Color.Black)) {
+                    moveTo(12f, 20.5f)
+                    curveTo(12f, 20.5f, 3.5f, 15f, 3.5f, 9.1f)
+                    curveTo(3.5f, 6.1f, 5.9f, 4f, 8.7f, 4f)
+                    curveTo(10.3f, 4f, 11.4f, 4.9f, 12f, 5.9f)
+                    curveTo(12.6f, 4.9f, 13.7f, 4f, 15.3f, 4f)
+                    curveTo(18.1f, 4f, 20.5f, 6.1f, 20.5f, 9.1f)
+                    curveTo(20.5f, 15f, 12f, 20.5f, 12f, 20.5f)
+                    close()
+                }
+            }.build()
     }
 
     val Download: ImageVector by lazy {

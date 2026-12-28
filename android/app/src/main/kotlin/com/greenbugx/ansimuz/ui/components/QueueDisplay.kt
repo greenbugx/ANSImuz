@@ -20,9 +20,8 @@ data class QueueDisplayEntry(
  * earlier tracks. The queue itself keeps every entry so Previous still reaches
  * earlier tracks and playback order does not change.
  */
-fun QueueSnapshot.displayEntries(): List<QueueDisplayEntry> {
-    return entries.mapIndexedNotNull { index, entry ->
+fun QueueSnapshot.displayEntries(): List<QueueDisplayEntry> =
+    entries.mapIndexedNotNull { index, entry ->
         val isUpcoming = currentIndex < 0 || index > currentIndex
         if (isUpcoming) QueueDisplayEntry(entry, index) else null
     }
-}

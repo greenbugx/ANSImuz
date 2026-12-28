@@ -46,7 +46,6 @@ import java.util.concurrent.atomic.AtomicReference
  */
 @RunWith(AndroidJUnit4::class)
 class MusicSearchIntegrationTest {
-
     private val app: AnsimuzApplication
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
 
@@ -55,9 +54,10 @@ class MusicSearchIntegrationTest {
         app.stopService(Intent(app, AnsimuzPlaybackService::class.java))
     }
 
-    private fun peakRssKb(): Long {
-        return try {
-            File("/proc/self/status").readLines()
+    private fun peakRssKb(): Long =
+        try {
+            File("/proc/self/status")
+                .readLines()
                 .firstOrNull { it.startsWith("VmHWM:") }
                 ?.replace(Regex("[^0-9]"), "")
                 ?.toLongOrNull()
@@ -65,7 +65,6 @@ class MusicSearchIntegrationTest {
         } catch (_: Exception) {
             -1L
         }
-    }
 
     private fun awaitPlayback(
         controller: AnsimuzPlaybackController,
@@ -75,11 +74,12 @@ class MusicSearchIntegrationTest {
     ): PlaybackSnapshot {
         val matched = AtomicReference<PlaybackSnapshot?>(null)
         val latch = CountDownLatch(1)
-        val listener = com.greenbugx.ansimuz.playback.PlaybackListener { snap ->
-            if (predicate(snap) && matched.compareAndSet(null, snap)) {
-                latch.countDown()
+        val listener =
+            com.greenbugx.ansimuz.playback.PlaybackListener { snap ->
+                if (predicate(snap) && matched.compareAndSet(null, snap)) {
+                    latch.countDown()
+                }
             }
-        }
         controller.addListener(listener)
         try {
             var current: PlaybackSnapshot? = null
@@ -97,9 +97,10 @@ class MusicSearchIntegrationTest {
     @Test
     fun validationEmptyResultsMalformedJsonAndErrorMappingWorkOffline() {
         val nextJson = AtomicReference("")
-        val client = MusicSearchClient(rawSearchInvoker = { _, _, _ ->
-            CompletableFuture.completedFuture(nextJson.get())
-        })
+        val client =
+            MusicSearchClient(rawSearchInvoker = { _, _, _ ->
+                CompletableFuture.completedFuture(nextJson.get())
+            })
 
         // Empty query returns structured EMPTY_QUERY without calling backend.
         val emptyResp = client.searchTracks("   ").get(5L, TimeUnit.SECONDS)
@@ -112,7 +113,10 @@ class MusicSearchIntegrationTest {
         assertEquals(MusicSearchErrorType.INVALID_QUERY, badLimit.error?.errorType)
 
         // Empty result list is a valid success, not an error.
-        nextJson.set("""{"ok":true,"query":"nope","provider":"ytmusic","results":[],"resultCount":0,"elapsedMs":12,"normalizationMs":1}""")
+        nextJson.set(
+            """{"ok":true,"query":"nope","provider":"ytmusic","results":[],"resultCount":0,"elapsedMs":""" +
+                """12,"normalizationMs":1}""",
+        )
         val zeroResp = client.searchTracks("nope").get(5L, TimeUnit.SECONDS)
         assertTrue(zeroResp.isSuccess)
         assertEquals(0, zeroResp.resultCount)
@@ -147,12 +151,13 @@ class MusicSearchIntegrationTest {
     @Test
     fun staleResponseCancellationAndTimeoutProtectNewerSearch() {
         val pending = ConcurrentHashMap<String, CompletableFuture<String>>()
-        val client = MusicSearchClient(
-            rawSearchInvoker = { query, _, _ ->
-                CompletableFuture<String>().also { pending[query] = it }
-            },
-            timeoutMs = 300L,
-        )
+        val client =
+            MusicSearchClient(
+                rawSearchInvoker = { query, _, _ ->
+                    CompletableFuture<String>().also { pending[query] = it }
+                },
+                timeoutMs = 300L,
+            )
         val observed = AtomicReference<MusicSearchResponse?>(null)
         client.addListener { observed.set(it) }
 
@@ -190,25 +195,27 @@ class MusicSearchIntegrationTest {
     @Test
     fun queueIntegrationAcceptsPlayableAndRejectsMetadataOnlyAndDisconnected() {
         val client = MusicSearchClient(rawSearchInvoker = { _, _, _ -> CompletableFuture.completedFuture("{}") })
-        val playable = MusicSearchResult(
-            providerId = "vid1",
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            title = "Playable Song",
-            artists = listOf("Artist A"),
-            album = "Album A",
-            durationMs = 180_000L,
-            artworkUrl = "https://img.example.com/art.jpg",
-            sourceUrl = "https://www.youtube.com/watch?v=vid1",
-            playability = TrackPlayability.PLAYABLE,
-        )
-        val metadataOnly = MusicSearchResult(
-            providerId = "sp1",
-            provider = MusicProvider.SPOTIFY,
-            title = "Spotify Only",
-            artists = listOf("Artist B"),
-            sourceUrl = "https://open.spotify.com/track/sp1",
-            playability = TrackPlayability.METADATA_ONLY,
-        )
+        val playable =
+            MusicSearchResult(
+                providerId = "vid1",
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                title = "Playable Song",
+                artists = listOf("Artist A"),
+                album = "Album A",
+                durationMs = 180_000L,
+                artworkUrl = "https://img.example.com/art.jpg",
+                sourceUrl = "https://www.youtube.com/watch?v=vid1",
+                playability = TrackPlayability.PLAYABLE,
+            )
+        val metadataOnly =
+            MusicSearchResult(
+                providerId = "sp1",
+                provider = MusicProvider.SPOTIFY,
+                title = "Spotify Only",
+                artists = listOf("Artist B"),
+                sourceUrl = "https://open.spotify.com/track/sp1",
+                playability = TrackPlayability.METADATA_ONLY,
+            )
 
         val q1 = playable.toQueueEntry()!!
         val q2 = playable.toQueueEntry()!!
@@ -246,12 +253,21 @@ class MusicSearchIntegrationTest {
             // Connected queue submission adds only playable results without creating another ExoPlayer.
             controller.connect().get(10L, TimeUnit.SECONDS)
             val playerCountBefore = PlaybackServiceDiagnostics.totalPlayersCreated.get()
-            val added = client.addPlayableResultsToQueue(listOf(playable, metadataOnly), controller)
-                .get(5L, TimeUnit.SECONDS)
+            val added =
+                client
+                    .addPlayableResultsToQueue(listOf(playable, metadataOnly), controller)
+                    .get(5L, TimeUnit.SECONDS)
             assertEquals(1, added)
             assertEquals(playerCountBefore, PlaybackServiceDiagnostics.totalPlayersCreated.get())
             assertEquals(1, controller.queueSnapshot().entries.size)
-            assertEquals("vid1", controller.queueSnapshot().entries.single().mediaId)
+            assertEquals(
+                "vid1",
+                controller
+                    .queueSnapshot()
+                    .entries
+                    .single()
+                    .mediaId,
+            )
             controller.clearQueue().get(5L, TimeUnit.SECONDS)
         } finally {
             controller.release()
@@ -300,8 +316,10 @@ class MusicSearchIntegrationTest {
 
         // Second search measures warm latency.
         val tSecond = System.nanoTime()
-        val second = searchClient.searchTracks(query!!, MusicProvider.YOUTUBE_MUSIC, limit = 5)
-            .get(25L, TimeUnit.SECONDS)
+        val second =
+            searchClient
+                .searchTracks(query!!, MusicProvider.YOUTUBE_MUSIC, limit = 5)
+                .get(25L, TimeUnit.SECONDS)
         val secondWallMs = (System.nanoTime() - tSecond) / 1_000_000L
         assertTrue("Second YT Music search failed: ${second.error}", second.isSuccess)
         Log.i(
@@ -315,15 +333,22 @@ class MusicSearchIntegrationTest {
         try {
             controller.connect().get(10L, TimeUnit.SECONDS)
             searchClient.playSearchResult(playable!!, controller).get(10L, TimeUnit.SECONDS)
-            val playing = awaitPlayback(controller, timeoutMs = 45_000L, description = "search result PLAYING") {
-                it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
-            }
-            assertEquals("Playback of searched track failed: ${playing.lastError}", PlaybackState.PLAYING, playing.state)
+            val playing =
+                awaitPlayback(controller, timeoutMs = 45_000L, description = "search result PLAYING") {
+                    it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
+                }
+            assertEquals(
+                "Playback of searched track failed: ${playing.lastError}",
+                PlaybackState.PLAYING,
+                playing.state,
+            )
             assertEquals(playable.providerId, playing.activeStream?.videoId)
 
             // Confirm running another search while audio plays does not interrupt playback.
-            val bgSearch = searchClient.searchTracks("acoustic guitar", MusicProvider.YOUTUBE_MUSIC, limit = 3)
-                .get(25L, TimeUnit.SECONDS)
+            val bgSearch =
+                searchClient
+                    .searchTracks("acoustic guitar", MusicProvider.YOUTUBE_MUSIC, limit = 3)
+                    .get(25L, TimeUnit.SECONDS)
             assertTrue("Background search during playback failed: ${bgSearch.error}", bgSearch.isSuccess)
             var stillPlaying: PlaybackSnapshot? = null
             InstrumentationRegistry.getInstrumentation().runOnMainSync { stillPlaying = controller.snapshot() }
@@ -346,8 +371,10 @@ class MusicSearchIntegrationTest {
 
         val searchClient = MusicSearchClient(app.musicBackend)
         val tStart = System.nanoTime()
-        val resp = searchClient.searchTracks(query!!, MusicProvider.SPOTIFY, limit = 5)
-            .get(25L, TimeUnit.SECONDS)
+        val resp =
+            searchClient
+                .searchTracks(query!!, MusicProvider.SPOTIFY, limit = 5)
+                .get(25L, TimeUnit.SECONDS)
         val wallMs = (System.nanoTime() - tStart) / 1_000_000L
         assertFalse("Spotify search must fail on the native backend", resp.isSuccess)
         assertEquals(MusicSearchErrorType.UNSUPPORTED_PROVIDER, resp.error?.errorType)

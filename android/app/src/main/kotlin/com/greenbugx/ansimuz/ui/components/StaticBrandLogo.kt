@@ -1,8 +1,6 @@
 package com.greenbugx.ansimuz.ui.components
 
 import android.content.Context
-import android.graphics.Canvas as AndroidCanvas
-import androidx.core.graphics.createBitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
@@ -18,6 +16,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.core.graphics.createBitmap
 import com.airbnb.lottie.LottieCompositionFactory
 import com.airbnb.lottie.LottieDrawable
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
+import android.graphics.Canvas as AndroidCanvas
 
 /**
  * Offscreen bitmap cache for static single-frame Lottie brand marks
@@ -43,55 +43,70 @@ internal object StaticBrandLogoCache {
 
     fun getCached(assetName: String): ImageBitmap? = bitmaps[assetName]
 
-    fun prewarm(context: Context, assetName: String) {
+    fun prewarm(
+        context: Context,
+        assetName: String,
+    ) {
         if (bitmaps.containsKey(assetName)) return
         val appContext = context.applicationContext
         inFlight.computeIfAbsent(assetName) {
-            scope.async {
-                rasterizeAsset(appContext, assetName)?.also { bmp ->
-                    bitmaps[assetName] = bmp
+            scope
+                .async {
+                    rasterizeAsset(appContext, assetName)?.also { bmp ->
+                        bitmaps[assetName] = bmp
+                    }
+                }.also { deferred ->
+                    deferred.invokeOnCompletion { inFlight.remove(assetName, deferred) }
                 }
-            }.also { deferred ->
-                deferred.invokeOnCompletion { inFlight.remove(assetName, deferred) }
-            }
         }
     }
 
-    suspend fun load(context: Context, assetName: String): ImageBitmap? {
+    suspend fun load(
+        context: Context,
+        assetName: String,
+    ): ImageBitmap? {
         bitmaps[assetName]?.let { return it }
         val appContext = context.applicationContext
-        val deferred = inFlight.computeIfAbsent(assetName) {
-            scope.async {
-                rasterizeAsset(appContext, assetName)?.also { bmp ->
-                    bitmaps[assetName] = bmp
-                }
-            }.also { job ->
-                job.invokeOnCompletion { inFlight.remove(assetName, job) }
+        val deferred =
+            inFlight.computeIfAbsent(assetName) {
+                scope
+                    .async {
+                        rasterizeAsset(appContext, assetName)?.also { bmp ->
+                            bitmaps[assetName] = bmp
+                        }
+                    }.also { job ->
+                        job.invokeOnCompletion { inFlight.remove(assetName, job) }
+                    }
             }
-        }
         return deferred.await()
     }
 
-    private fun rasterizeAsset(appContext: Context, assetName: String): ImageBitmap? {
-        val composition = LottieCompositionFactory.fromAssetSync(appContext, assetName).value
-            ?: return null
+    private fun rasterizeAsset(
+        appContext: Context,
+        assetName: String,
+    ): ImageBitmap? {
+        val composition =
+            LottieCompositionFactory.fromAssetSync(appContext, assetName).value
+                ?: return null
         val compBounds = composition.bounds
         val cw = compBounds.width().coerceAtLeast(1)
         val ch = compBounds.height().coerceAtLeast(1)
-        val scale = minOf(
-            MAX_WIDTH_PX.toFloat() / cw.toFloat(),
-            MAX_HEIGHT_PX.toFloat() / ch.toFloat(),
-            1f,
-        )
+        val scale =
+            minOf(
+                MAX_WIDTH_PX.toFloat() / cw.toFloat(),
+                MAX_HEIGHT_PX.toFloat() / ch.toFloat(),
+                1f,
+            )
         val targetW = (cw * scale).roundToInt().coerceAtLeast(1)
         val targetH = (ch * scale).roundToInt().coerceAtLeast(1)
         val bitmap = createBitmap(targetW, targetH)
         val canvas = AndroidCanvas(bitmap)
-        val drawable = LottieDrawable().apply {
-            setComposition(composition)
-            progress = 0f
-            setBounds(0, 0, cw, ch)
-        }
+        val drawable =
+            LottieDrawable().apply {
+                setComposition(composition)
+                progress = 0f
+                setBounds(0, 0, cw, ch)
+            }
         canvas.save()
         canvas.scale(targetW.toFloat() / cw.toFloat(), targetH.toFloat() / ch.toFloat())
         drawable.draw(canvas)
@@ -128,11 +143,12 @@ internal fun StaticBrandLogo(
         )
     } else {
         Spacer(
-            modifier = if (contentDescription != null) {
-                modifier.semantics { this.contentDescription = contentDescription }
-            } else {
-                modifier
-            },
+            modifier =
+                if (contentDescription != null) {
+                    modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    modifier
+                },
         )
     }
 }

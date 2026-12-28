@@ -3,7 +3,6 @@ package com.greenbugx.ansimuz.ui.components
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,9 +56,7 @@ import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
  * background audio playback.
  */
 @Composable
-fun PermissionsOnboardingDialog(
-    onFinished: () -> Unit,
-) {
+fun PermissionsOnboardingDialog(onFinished: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var snapshot by remember { mutableStateOf(AppPermissions.snapshot(context)) }
@@ -75,11 +72,12 @@ fun PermissionsOnboardingDialog(
         }
     }
 
-    val settingsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) {
-        refreshSnapshot(autoCloseIfReady = true)
-    }
+    val settingsLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult(),
+        ) {
+            refreshSnapshot(autoCloseIfReady = true)
+        }
 
     fun launchFirstSupported(intents: List<Intent>) {
         for (intent in intents) {
@@ -96,32 +94,34 @@ fun PermissionsOnboardingDialog(
         launchFirstSupported(AppPermissions.batteryOptimizationIntents(context))
     }
 
-    val notificationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        val shouldContinueChain = chainBatteryAfterNotification
-        chainBatteryAfterNotification = false
-        val next = AppPermissions.snapshot(context)
-        snapshot = next
-        if (next.allGranted) {
-            AppPermissions.markOnboardingCompleted(context)
-            onFinished()
-            return@rememberLauncherForActivityResult
-        }
-        if (shouldContinueChain && next.requiresBatteryExemption && !next.batteryOptimizationIgnored) {
-            launchBatteryExemption()
-        } else if (!granted && askedNotificationOnce) {
-            val activity = context as? Activity
-            val canShowRationale = activity != null &&
-                ActivityCompat.shouldShowRequestPermissionRationale(
-                    activity,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                )
-            if (!canShowRationale && !shouldContinueChain) {
-                launchFirstSupported(AppPermissions.notificationSettingsIntents(context))
+    val notificationLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            val shouldContinueChain = chainBatteryAfterNotification
+            chainBatteryAfterNotification = false
+            val next = AppPermissions.snapshot(context)
+            snapshot = next
+            if (next.allGranted) {
+                AppPermissions.markOnboardingCompleted(context)
+                onFinished()
+                return@rememberLauncherForActivityResult
+            }
+            if (shouldContinueChain && next.requiresBatteryExemption && !next.batteryOptimizationIgnored) {
+                launchBatteryExemption()
+            } else if (!granted && askedNotificationOnce) {
+                val activity = context as? Activity
+                val canShowRationale =
+                    activity != null &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                            activity,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        )
+                if (!canShowRationale && !shouldContinueChain) {
+                    launchFirstSupported(AppPermissions.notificationSettingsIntents(context))
+                }
             }
         }
-    }
 
     fun requestNotifications(continueToBattery: Boolean) {
         if (!snapshot.requiresNotificationPermission || snapshot.notificationsGranted) {
@@ -131,7 +131,8 @@ fun PermissionsOnboardingDialog(
             return
         }
         val activity = context as? Activity
-        if (askedNotificationOnce && activity != null &&
+        if (askedNotificationOnce &&
+            activity != null &&
             !ActivityCompat.shouldShowRequestPermissionRationale(
                 activity,
                 Manifest.permission.POST_NOTIFICATIONS,
@@ -146,11 +147,12 @@ fun PermissionsOnboardingDialog(
     }
 
     DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                refreshSnapshot(autoCloseIfReady = true)
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    refreshSnapshot(autoCloseIfReady = true)
+                }
             }
-        }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -160,25 +162,28 @@ fun PermissionsOnboardingDialog(
             AppPermissions.markOnboardingCompleted(context)
             onFinished()
         },
-        properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false,
-        ),
+        properties =
+            DialogProperties(
+                dismissOnBackPress = true,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+            ),
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(28.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             tonalElevation = 0.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 22.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
             ) {
                 Text(
                     text = "Playback permissions",
@@ -218,12 +223,13 @@ fun PermissionsOnboardingDialog(
 
                 val needsNotifications = snapshot.requiresNotificationPermission && !snapshot.notificationsGranted
                 val needsBattery = snapshot.requiresBatteryExemption && !snapshot.batteryOptimizationIgnored
-                val primaryLabel = when {
-                    needsNotifications && needsBattery -> "Allow all"
-                    needsNotifications -> "Allow notifications"
-                    needsBattery -> "Allow background playback"
-                    else -> "Continue"
-                }
+                val primaryLabel =
+                    when {
+                        needsNotifications && needsBattery -> "Allow all"
+                        needsNotifications -> "Allow notifications"
+                        needsBattery -> "Allow background playback"
+                        else -> "Continue"
+                    }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -254,10 +260,11 @@ fun PermissionsOnboardingDialog(
                             }
                         },
                         shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
                     ) {
                         Text(
                             text = primaryLabel,
@@ -280,11 +287,12 @@ private fun PermissionItemRow(
 ) {
     val reducedMotion = rememberReducedMotion()
     val containerColor by animateColorAsState(
-        targetValue = if (granted) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-        },
+        targetValue =
+            if (granted) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+            },
         animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
         label = "perm_row_bg",
     )
@@ -292,15 +300,17 @@ private fun PermissionItemRow(
         color = containerColor,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = !granted, onClick = onClick),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(enabled = !granted, onClick = onClick),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -313,11 +323,12 @@ private fun PermissionItemRow(
                     Icon(
                         imageVector = if (granted) AnsimuzIcons.Check else icon,
                         contentDescription = null,
-                        tint = if (granted) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        tint =
+                            if (granted) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -337,16 +348,18 @@ private fun PermissionItemRow(
             }
             StatusPill(
                 text = if (granted) "Allowed" else "Allow",
-                containerColor = if (granted) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                contentColor = if (granted) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
+                containerColor =
+                    if (granted) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                contentColor =
+                    if (granted) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
             )
         }
     }

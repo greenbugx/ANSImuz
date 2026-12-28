@@ -83,11 +83,12 @@ class MusicSearchClient internal constructor(
         val trimmed = query.trim()
         val validationError = validateRequest(trimmed, limit)
         if (validationError != null) {
-            val response = MusicSearchResponse(
-                query = trimmed,
-                provider = provider,
-                error = validationError,
-            )
+            val response =
+                MusicSearchResponse(
+                    query = trimmed,
+                    provider = provider,
+                    error = validationError,
+                )
             publishIfLatest(requestId, response)
             return CompletableFuture.completedFuture(response)
         }
@@ -97,26 +98,29 @@ class MusicSearchClient internal constructor(
         val backendFuture = rawSearchInvoker(trimmed, provider.id, limit)
         activeFuture.set(backendFuture)
 
-        val timeoutTask = timeoutScheduler.schedule(
-            {
-                if (settled.compareAndSet(false, true)) {
-                    backendFuture.cancel(true)
-                    activeFuture.compareAndSet(backendFuture, null)
-                    val response = MusicSearchResponse(
-                        query = trimmed,
-                        provider = provider,
-                        error = MusicSearchError(
-                            errorType = MusicSearchErrorType.TIMEOUT,
-                            message = "Search timed out after ${timeoutMs}ms.",
-                        ),
-                    )
-                    publishIfLatest(requestId, response)
-                    resultFuture.complete(response)
-                }
-            },
-            timeoutMs,
-            TimeUnit.MILLISECONDS,
-        )
+        val timeoutTask =
+            timeoutScheduler.schedule(
+                {
+                    if (settled.compareAndSet(false, true)) {
+                        backendFuture.cancel(true)
+                        activeFuture.compareAndSet(backendFuture, null)
+                        val response =
+                            MusicSearchResponse(
+                                query = trimmed,
+                                provider = provider,
+                                error =
+                                    MusicSearchError(
+                                        errorType = MusicSearchErrorType.TIMEOUT,
+                                        message = "Search timed out after ${timeoutMs}ms.",
+                                    ),
+                            )
+                        publishIfLatest(requestId, response)
+                        resultFuture.complete(response)
+                    }
+                },
+                timeoutMs,
+                TimeUnit.MILLISECONDS,
+            )
 
         backendFuture.whenComplete { rawJson, throwable ->
             timeoutTask.cancel(false)
@@ -126,27 +130,30 @@ class MusicSearchClient internal constructor(
             }
 
             if (requestId != latestRequestId.get() || backendFuture.isCancelled) {
-                val cancelledResponse = MusicSearchResponse(
-                    query = trimmed,
-                    provider = provider,
-                    error = MusicSearchError(
-                        errorType = MusicSearchErrorType.CANCELLED,
-                        message = "Search was cancelled or superseded by a newer request.",
-                    ),
-                )
+                val cancelledResponse =
+                    MusicSearchResponse(
+                        query = trimmed,
+                        provider = provider,
+                        error =
+                            MusicSearchError(
+                                errorType = MusicSearchErrorType.CANCELLED,
+                                message = "Search was cancelled or superseded by a newer request.",
+                            ),
+                    )
                 resultFuture.complete(cancelledResponse)
                 return@whenComplete
             }
 
-            val response = if (throwable != null) {
-                MusicSearchResponse(
-                    query = trimmed,
-                    provider = provider,
-                    error = mapThrowable(throwable),
-                )
-            } else {
-                parseSearchResponse(rawJson, trimmed, provider)
-            }
+            val response =
+                if (throwable != null) {
+                    MusicSearchResponse(
+                        query = trimmed,
+                        provider = provider,
+                        error = mapThrowable(throwable),
+                    )
+                } else {
+                    parseSearchResponse(rawJson, trimmed, provider)
+                }
 
             publishIfLatest(requestId, response)
             resultFuture.complete(response)
@@ -165,15 +172,17 @@ class MusicSearchClient internal constructor(
         contextType: PlaybackContextType = PlaybackContextType.STANDALONE_SONG,
     ): CompletableFuture<Unit> {
         val raw = result.toQueueEntry() ?: return rejectedNotPlayable(result)
-        val entry = if (contextType == PlaybackContextType.SEARCH_PLAYBACK) {
-            raw.copy(origin = QueueEntryOrigin.SEARCH_RESULT)
-        } else {
-            raw
-        }
-        val playbackContext = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = result.providerId ?: entry.mediaId,
-        )
+        val entry =
+            if (contextType == PlaybackContextType.SEARCH_PLAYBACK) {
+                raw.copy(origin = QueueEntryOrigin.SEARCH_RESULT)
+            } else {
+                raw
+            }
+        val playbackContext =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = result.providerId ?: entry.mediaId,
+            )
         return controller.replaceQueue(
             entries = listOf(entry),
             startIndex = 0,
@@ -192,20 +201,22 @@ class MusicSearchClient internal constructor(
         controller: AnsimuzPlaybackController,
         contextType: PlaybackContextType = PlaybackContextType.SEARCH_PLAYBACK,
     ): CompletableFuture<Unit> {
-        val target = results.getOrNull(startIndex)
-            ?: return CompletableFuture<Unit>().apply {
-                completeExceptionally(
-                    MusicSearchException(
-                        MusicSearchError(MusicSearchErrorType.INVALID_QUERY, "startIndex is out of range."),
-                    ),
-                )
-            }
+        val target =
+            results.getOrNull(startIndex)
+                ?: return CompletableFuture<Unit>().apply {
+                    completeExceptionally(
+                        MusicSearchException(
+                            MusicSearchError(MusicSearchErrorType.INVALID_QUERY, "startIndex is out of range."),
+                        ),
+                    )
+                }
         if (!target.isPlayable) return rejectedNotPlayable(target)
-        val origin = when {
-            contextType == PlaybackContextType.SEARCH_PLAYBACK -> QueueEntryOrigin.SEARCH_RESULT
-            contextType.isProtectedCollection -> QueueEntryOrigin.COLLECTION
-            else -> QueueEntryOrigin.DEFAULT
-        }
+        val origin =
+            when {
+                contextType == PlaybackContextType.SEARCH_PLAYBACK -> QueueEntryOrigin.SEARCH_RESULT
+                contextType.isProtectedCollection -> QueueEntryOrigin.COLLECTION
+                else -> QueueEntryOrigin.DEFAULT
+            }
         val entries = ArrayList<QueueEntry>(results.size)
         var mappedStart = -1
         for ((index, item) in results.withIndex()) {
@@ -215,15 +226,17 @@ class MusicSearchClient internal constructor(
             entries.add(entry)
         }
         if (mappedStart < 0 || entries.isEmpty()) return rejectedNotPlayable(target)
-        val effectiveType = if (entries.size == 1 && contextType == PlaybackContextType.SEARCH_PLAYBACK) {
-            PlaybackContextType.STANDALONE_SONG
-        } else {
-            contextType
-        }
-        val playbackContext = QueuePlaybackContext.create(
-            type = effectiveType,
-            initialSeedVideoId = target.providerId ?: entries[mappedStart].mediaId,
-        )
+        val effectiveType =
+            if (entries.size == 1 && contextType == PlaybackContextType.SEARCH_PLAYBACK) {
+                PlaybackContextType.STANDALONE_SONG
+            } else {
+                contextType
+            }
+        val playbackContext =
+            QueuePlaybackContext.create(
+                type = effectiveType,
+                initialSeedVideoId = target.providerId ?: entries[mappedStart].mediaId,
+            )
         return controller.replaceQueue(
             entries = entries,
             startIndex = mappedStart,
@@ -242,16 +255,18 @@ class MusicSearchClient internal constructor(
         contextType: PlaybackContextType = PlaybackContextType.MANUAL_QUEUE,
     ): CompletableFuture<Unit> {
         val raw = result.toQueueEntry() ?: return rejectedNotPlayable(result)
-        val origin = if (contextType.isProtectedCollection) {
-            QueueEntryOrigin.COLLECTION
-        } else {
-            QueueEntryOrigin.MANUAL
-        }
+        val origin =
+            if (contextType.isProtectedCollection) {
+                QueueEntryOrigin.COLLECTION
+            } else {
+                QueueEntryOrigin.MANUAL
+            }
         val entry = raw.copy(origin = origin)
-        val hint = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = result.providerId ?: entry.mediaId,
-        )
+        val hint =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = result.providerId ?: entry.mediaId,
+            )
         return controller.addQueueEntry(entry, contextHint = hint)
     }
 
@@ -268,11 +283,12 @@ class MusicSearchClient internal constructor(
         if (results.isEmpty()) {
             return CompletableFuture.completedFuture(0)
         }
-        val origin = if (contextType.isProtectedCollection) {
-            QueueEntryOrigin.COLLECTION
-        } else {
-            QueueEntryOrigin.MANUAL
-        }
+        val origin =
+            if (contextType.isProtectedCollection) {
+                QueueEntryOrigin.COLLECTION
+            } else {
+                QueueEntryOrigin.MANUAL
+            }
         val entries = ArrayList<QueueEntry>(results.size)
         for (item in results) {
             item.toQueueEntry()?.let { raw ->
@@ -291,10 +307,11 @@ class MusicSearchClient internal constructor(
                 )
             }
         }
-        val hint = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = entries.firstOrNull()?.mediaId,
-        )
+        val hint =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = entries.firstOrNull()?.mediaId,
+            )
         return controller.addQueueEntries(entries, contextHint = hint).thenApply { entries.size }
     }
 
@@ -310,7 +327,10 @@ class MusicSearchClient internal constructor(
             )
         }
 
-    private fun publishIfLatest(requestId: Long, response: MusicSearchResponse) {
+    private fun publishIfLatest(
+        requestId: Long,
+        response: MusicSearchResponse,
+    ) {
         if (requestId != latestRequestId.get()) return
         latestResponseRef.set(response)
         for (listener in listeners) {
@@ -318,7 +338,10 @@ class MusicSearchClient internal constructor(
         }
     }
 
-    private fun validateRequest(trimmedQuery: String, limit: Int): MusicSearchError? {
+    private fun validateRequest(
+        trimmedQuery: String,
+        limit: Int,
+    ): MusicSearchError? {
         if (trimmedQuery.isEmpty()) {
             return MusicSearchError(
                 errorType = MusicSearchErrorType.EMPTY_QUERY,
@@ -351,18 +374,20 @@ class MusicSearchClient internal constructor(
         requestedQuery: String,
         requestedProvider: MusicProvider,
     ): MusicSearchResponse {
-        val json = try {
-            JSONObject(rawJson)
-        } catch (_: Exception) {
-            return MusicSearchResponse(
-                query = requestedQuery,
-                provider = requestedProvider,
-                error = MusicSearchError(
-                    errorType = MusicSearchErrorType.MALFORMED_RESPONSE,
-                    message = "Music backend returned invalid JSON.",
-                ),
-            )
-        }
+        val json =
+            try {
+                JSONObject(rawJson)
+            } catch (_: Exception) {
+                return MusicSearchResponse(
+                    query = requestedQuery,
+                    provider = requestedProvider,
+                    error =
+                        MusicSearchError(
+                            errorType = MusicSearchErrorType.MALFORMED_RESPONSE,
+                            message = "Music backend returned invalid JSON.",
+                        ),
+                )
+            }
 
         if (!json.optBoolean("ok", false)) {
             val providerErrorType = json.optString("errorType").takeIf { it.isNotBlank() }
@@ -370,23 +395,26 @@ class MusicSearchClient internal constructor(
             return MusicSearchResponse(
                 query = requestedQuery,
                 provider = requestedProvider,
-                error = MusicSearchError(
-                    errorType = mapProviderErrorType(providerErrorType),
-                    message = message,
-                    providerErrorName = providerErrorType,
-                ),
+                error =
+                    MusicSearchError(
+                        errorType = mapProviderErrorType(providerErrorType),
+                        message = message,
+                        providerErrorName = providerErrorType,
+                    ),
             )
         }
 
-        val resultsArray = json.optJSONArray("results")
-            ?: return MusicSearchResponse(
-                query = requestedQuery,
-                provider = requestedProvider,
-                error = MusicSearchError(
-                    errorType = MusicSearchErrorType.MALFORMED_RESPONSE,
-                    message = "Search response is missing 'results' array.",
-                ),
-            )
+        val resultsArray =
+            json.optJSONArray("results")
+                ?: return MusicSearchResponse(
+                    query = requestedQuery,
+                    provider = requestedProvider,
+                    error =
+                        MusicSearchError(
+                            errorType = MusicSearchErrorType.MALFORMED_RESPONSE,
+                            message = "Search response is missing 'results' array.",
+                        ),
+                )
 
         val parsed = ArrayList<MusicSearchResult>(resultsArray.length())
         for (i in 0 until resultsArray.length()) {
@@ -396,29 +424,33 @@ class MusicSearchClient internal constructor(
 
             val provider = MusicProvider.fromId(item.optString("provider")) ?: requestedProvider
             val artistsArray = item.optJSONArray("artists")
-            val artists = if (artistsArray != null) {
-                buildList(artistsArray.length()) {
-                    for (j in 0 until artistsArray.length()) {
-                        val name = artistsArray.optString(j).trim()
-                        if (name.isNotEmpty()) add(name)
+            val artists =
+                if (artistsArray != null) {
+                    buildList(artistsArray.length()) {
+                        for (j in 0 until artistsArray.length()) {
+                            val name = artistsArray.optString(j).trim()
+                            if (name.isNotEmpty()) add(name)
+                        }
                     }
+                } else {
+                    emptyList()
                 }
-            } else {
-                emptyList()
-            }
 
             val rawPlayability = item.optString("playability")
-            val sourceUrl = item.optNullableString("sourceUrl")
-                ?.takeIf { it.startsWith("https://") }
-            val playability = if (
-                provider == MusicProvider.YOUTUBE_MUSIC &&
-                rawPlayability == "PLAYABLE" &&
-                !sourceUrl.isNullOrBlank()
-            ) {
-                TrackPlayability.PLAYABLE
-            } else {
-                TrackPlayability.METADATA_ONLY
-            }
+            val sourceUrl =
+                item
+                    .optNullableString("sourceUrl")
+                    ?.takeIf { it.startsWith("https://") }
+            val playability =
+                if (
+                    provider == MusicProvider.YOUTUBE_MUSIC &&
+                    rawPlayability == "PLAYABLE" &&
+                    !sourceUrl.isNullOrBlank()
+                ) {
+                    TrackPlayability.PLAYABLE
+                } else {
+                    TrackPlayability.METADATA_ONLY
+                }
 
             parsed.add(
                 MusicSearchResult(
@@ -427,11 +459,12 @@ class MusicSearchClient internal constructor(
                     title = title,
                     artists = artists,
                     album = item.optNullableString("album"),
-                    durationMs = if (item.has("durationMs") && !item.isNull("durationMs")) {
-                        item.optLong("durationMs").takeIf { it > 0L }
-                    } else {
-                        null
-                    },
+                    durationMs =
+                        if (item.has("durationMs") && !item.isNull("durationMs")) {
+                            item.optLong("durationMs").takeIf { it > 0L }
+                        } else {
+                            null
+                        },
                     artworkUrl = item.optNullableString("artworkUrl")?.takeIf { it.startsWith("https://") },
                     sourceUrl = sourceUrl,
                     playability = playability,
@@ -455,12 +488,13 @@ class MusicSearchClient internal constructor(
         val cause = (error as? java.util.concurrent.CompletionException)?.cause ?: error
         if (cause is MusicBackendException) {
             return MusicSearchError(
-                errorType = when (cause.errorType) {
-                    MusicBackendErrorType.NETWORK_ERROR -> MusicSearchErrorType.NETWORK_ERROR
-                    MusicBackendErrorType.RATE_LIMITED -> MusicSearchErrorType.RATE_LIMITED
-                    MusicBackendErrorType.INVALID_URL -> MusicSearchErrorType.INVALID_QUERY
-                    else -> MusicSearchErrorType.PROVIDER_INIT_FAILED
-                },
+                errorType =
+                    when (cause.errorType) {
+                        MusicBackendErrorType.NETWORK_ERROR -> MusicSearchErrorType.NETWORK_ERROR
+                        MusicBackendErrorType.RATE_LIMITED -> MusicSearchErrorType.RATE_LIMITED
+                        MusicBackendErrorType.INVALID_URL -> MusicSearchErrorType.INVALID_QUERY
+                        else -> MusicSearchErrorType.PROVIDER_INIT_FAILED
+                    },
                 message = sanitizeMessage(cause.message ?: "Music search failed."),
                 providerErrorName = cause.providerErrorName,
             )
@@ -472,17 +506,18 @@ class MusicSearchClient internal constructor(
         )
     }
 
-    private fun mapProviderErrorType(providerErrorName: String?): MusicSearchErrorType = when (providerErrorName) {
-        "EmptyQueryError" -> MusicSearchErrorType.EMPTY_QUERY
-        "ValueError" -> MusicSearchErrorType.INVALID_QUERY
-        "UnsupportedProviderError" -> MusicSearchErrorType.UNSUPPORTED_PROVIDER
-        "ModuleNotFoundError", "ImportError" -> MusicSearchErrorType.PROVIDER_UNAVAILABLE
-        "NetworkError" -> MusicSearchErrorType.NETWORK_ERROR
-        "RateLimitError" -> MusicSearchErrorType.RATE_LIMITED
-        "BackendNotInitialized" -> MusicSearchErrorType.PROVIDER_INIT_FAILED
-        "ProviderError" -> MusicSearchErrorType.MALFORMED_RESPONSE
-        else -> MusicSearchErrorType.UNEXPECTED_ERROR
-    }
+    private fun mapProviderErrorType(providerErrorName: String?): MusicSearchErrorType =
+        when (providerErrorName) {
+            "EmptyQueryError" -> MusicSearchErrorType.EMPTY_QUERY
+            "ValueError" -> MusicSearchErrorType.INVALID_QUERY
+            "UnsupportedProviderError" -> MusicSearchErrorType.UNSUPPORTED_PROVIDER
+            "ModuleNotFoundError", "ImportError" -> MusicSearchErrorType.PROVIDER_UNAVAILABLE
+            "NetworkError" -> MusicSearchErrorType.NETWORK_ERROR
+            "RateLimitError" -> MusicSearchErrorType.RATE_LIMITED
+            "BackendNotInitialized" -> MusicSearchErrorType.PROVIDER_INIT_FAILED
+            "ProviderError" -> MusicSearchErrorType.MALFORMED_RESPONSE
+            else -> MusicSearchErrorType.UNEXPECTED_ERROR
+        }
 
     private fun sanitizeMessage(raw: String): String {
         val cleaned = raw.replace(URL_REGEX, "<url>").replace(Regex("\\s+"), " ").trim()

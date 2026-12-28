@@ -90,8 +90,7 @@ fun fnv1a32(value: String): Int {
 }
 
 /** Returns the stable FNV-1a cache key for [url] (unsigned 8-digit lowercase hex). */
-fun artworkCacheKey(url: String): String =
-    fnv1a32(url).toUInt().toString(16).padStart(8, '0')
+fun artworkCacheKey(url: String): String = fnv1a32(url).toUInt().toString(16).padStart(8, '0')
 
 /** Strict HTTPS artwork URL validation shared by the downloader and Coil fetcher. */
 fun isValidArtworkUrl(url: String?): Boolean {

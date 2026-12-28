@@ -25,7 +25,6 @@ class ArtworkBackend(
     private val downloader: ArtworkDownloader = HttpArtworkDownloader(),
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
-
     private val cacheDir: File = cacheDir
     private val lock = Any()
     private val memory = LinkedHashMap<String, CacheEntry>(16, 0.75f, true)
@@ -38,14 +37,16 @@ class ArtworkBackend(
     private val prewarmQueue = ArrayDeque<String>()
     private val prewarmQueued = HashSet<String>()
     private var prewarmRunning = false
-    private val prewarmExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "ansimuz-artwork-prewarm").apply { isDaemon = true }
-    }
+    private val prewarmExecutor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "ansimuz-artwork-prewarm").apply { isDaemon = true }
+        }
 
     init {
         try {
             cacheDir.mkdirs()
-            cacheDir.listFiles { file -> file.isFile && file.name.endsWith(".tmp") }
+            cacheDir
+                .listFiles { file -> file.isFile && file.name.endsWith(".tmp") }
                 ?.forEach { it.delete() }
         } catch (_: Exception) {
             // Cache directory initialization is best-effort; fetch failures
@@ -55,14 +56,31 @@ class ArtworkBackend(
 
     private sealed interface CacheEntry {
         data object Loading : CacheEntry
-        data class Ready(val asset: ArtworkAsset) : CacheEntry
-        data class Failed(val error: String, val failedAtMs: Long) : CacheEntry
+
+        data class Ready(
+            val asset: ArtworkAsset,
+        ) : CacheEntry
+
+        data class Failed(
+            val error: String,
+            val failedAtMs: Long,
+        ) : CacheEntry
     }
 
     private sealed interface FetchStart {
-        data class Hit(val asset: ArtworkAsset) : FetchStart
-        data class Join(val future: CompletableFuture<ArtworkAsset>, val epoch: Long) : FetchStart
-        data class Create(val future: CompletableFuture<ArtworkAsset>, val epoch: Long) : FetchStart
+        data class Hit(
+            val asset: ArtworkAsset,
+        ) : FetchStart
+
+        data class Join(
+            val future: CompletableFuture<ArtworkAsset>,
+            val epoch: Long,
+        ) : FetchStart
+
+        data class Create(
+            val future: CompletableFuture<ArtworkAsset>,
+            val epoch: Long,
+        ) : FetchStart
     }
 
     /** Returns the FNV-1a-addressed `.img` cache file for [url]. */
@@ -75,10 +93,11 @@ class ArtworkBackend(
     fun memoryCacheSize(): Int = synchronized(lock) { memory.size }
 
     /** Returns the cached dominant color for [url] if it is resident in memory. */
-    fun dominantColor(url: String): RgbColor? = synchronized(lock) {
-        val entry = memory[url]
-        (entry as? CacheEntry.Ready)?.asset?.dominantColor
-    }
+    fun dominantColor(url: String): RgbColor? =
+        synchronized(lock) {
+            val entry = memory[url]
+            (entry as? CacheEntry.Ready)?.asset?.dominantColor
+        }
 
     /**
      * Clears the in-memory LRU and advances the cache epoch so in-flight loads
@@ -143,7 +162,10 @@ class ArtworkBackend(
         clearMemoryCache()
     }
 
-    private fun fetchInternal(url: String, populateMemory: Boolean): ArtworkAsset {
+    private fun fetchInternal(
+        url: String,
+        populateMemory: Boolean,
+    ): ArtworkAsset {
         if (!isValidArtworkUrl(url)) {
             throw ArtworkException("Artwork URL must be HTTPS")
         }
@@ -204,11 +226,12 @@ class ArtworkBackend(
             future.complete(asset)
             return asset
         } catch (error: Throwable) {
-            val failure = if (error is ArtworkException) {
-                error
-            } else {
-                ArtworkException(error.message ?: "Artwork load failed", error)
-            }
+            val failure =
+                if (error is ArtworkException) {
+                    error
+                } else {
+                    ArtworkException(error.message ?: "Artwork load failed", error)
+                }
             synchronized(lock) {
                 if (inFlight[url] === future) inFlight.remove(url)
                 if (populateMemory) {
@@ -230,7 +253,11 @@ class ArtworkBackend(
         }
     }
 
-    private fun rememberReady(url: String, asset: ArtworkAsset, epoch: Long) {
+    private fun rememberReady(
+        url: String,
+        asset: ArtworkAsset,
+        epoch: Long,
+    ) {
         synchronized(lock) {
             if (cacheEpoch.get() != epoch) return
             if (memory[url] is CacheEntry.Ready) return
@@ -251,25 +278,34 @@ class ArtworkBackend(
         }
     }
 
-    private fun putMemoryEntryLocked(url: String, entry: CacheEntry) {
+    private fun putMemoryEntryLocked(
+        url: String,
+        entry: CacheEntry,
+    ) {
         val previous = memory.remove(url)
         if (previous is CacheEntry.Ready) {
-            memoryReadyBytes -= previous.asset.bytes.size.toLong()
+            memoryReadyBytes -=
+                previous.asset.bytes.size
+                    .toLong()
         }
         memory[url] = entry
         if (entry is CacheEntry.Ready) {
-            memoryReadyBytes += entry.asset.bytes.size.toLong()
+            memoryReadyBytes +=
+                entry.asset.bytes.size
+                    .toLong()
         }
 
+        fun shouldEvict(): Boolean =
+            memory.size > MAX_ARTWORK_CACHE_ENTRIES ||
+                (memoryReadyBytes > MAX_ARTWORK_MEMORY_BYTES && memory.size > 1)
+
         val iterator = memory.entries.iterator()
-        while (
-            iterator.hasNext() &&
-            (memory.size > MAX_ARTWORK_CACHE_ENTRIES ||
-                (memoryReadyBytes > MAX_ARTWORK_MEMORY_BYTES && memory.size > 1))
-        ) {
+        while (iterator.hasNext() && shouldEvict()) {
             val removed = iterator.next().value
             if (removed is CacheEntry.Ready) {
-                memoryReadyBytes -= removed.asset.bytes.size.toLong()
+                memoryReadyBytes -=
+                    removed.asset.bytes.size
+                        .toLong()
             }
             iterator.remove()
         }
@@ -278,12 +314,13 @@ class ArtworkBackend(
     private fun loadAsset(url: String): ArtworkAsset {
         val cacheFile = cacheFileFor(url)
         if (cacheFile.exists()) {
-            val cached = runCatching {
-                if (cacheFile.length() > MAX_ARTWORK_IMAGE_BYTES.toLong()) {
-                    throw ArtworkException("Artwork byte size exceeds limit")
-                }
-                ArtworkProcessor.processCached(cacheFile.readBytes())
-            }.getOrNull()
+            val cached =
+                runCatching {
+                    if (cacheFile.length() > MAX_ARTWORK_IMAGE_BYTES.toLong()) {
+                        throw ArtworkException("Artwork byte size exceeds limit")
+                    }
+                    ArtworkProcessor.processCached(cacheFile.readBytes())
+                }.getOrNull()
             if (cached != null) {
                 if (cached.reencoded) {
                     writeCacheFileAtomic(cacheFile, cached.bytes)
@@ -314,7 +351,10 @@ class ArtworkBackend(
         )
     }
 
-    private fun writeCacheFileAtomic(target: File, bytes: ByteArray) {
+    private fun writeCacheFileAtomic(
+        target: File,
+        bytes: ByteArray,
+    ) {
         try {
             cacheDir.mkdirs()
             val temp = File(cacheDir, "${target.name}.${tempCounter.incrementAndGet()}.tmp")
@@ -343,16 +383,17 @@ class ArtworkBackend(
 
     private fun runPrewarmLoop() {
         while (true) {
-            val next = synchronized(prewarmLock) {
-                if (prewarmQueue.isEmpty()) {
-                    prewarmRunning = false
-                    null
-                } else {
-                    val url = prewarmQueue.removeFirst()
-                    prewarmQueued.remove(url)
-                    url
-                }
-            } ?: return
+            val next =
+                synchronized(prewarmLock) {
+                    if (prewarmQueue.isEmpty()) {
+                        prewarmRunning = false
+                        null
+                    } else {
+                        val url = prewarmQueue.removeFirst()
+                        prewarmQueued.remove(url)
+                        url
+                    }
+                } ?: return
 
             val memoryReady = synchronized(lock) { memory[next] is CacheEntry.Ready }
             if (memoryReady || cacheFileFor(next).exists()) continue

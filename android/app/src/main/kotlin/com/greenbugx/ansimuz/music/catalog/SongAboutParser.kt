@@ -14,7 +14,6 @@ import kotlin.math.roundToLong
  * album listening totals.
  */
 internal object SongAboutParser {
-
     data class WatchMetadata(
         val album: String? = null,
         val releaseDate: String? = null,
@@ -43,33 +42,39 @@ internal object SongAboutParser {
 
     private const val COUNT_UNIT_PATTERN =
         "(?:[KMBT]|thousand|million|billion|trillion|lakh|lakhs|crore|crores)"
-    private val COMPACT_NUMBER_REGEX = Regex(
-        "^\\s*([\\d,]+(?:\\.\\d+)?)\\s*($COUNT_UNIT_PATTERN)?\\s*(?:plays?|views?|likes?)?\\s*$",
-        RegexOption.IGNORE_CASE,
-    )
-    private val PLAY_OR_VIEW_COUNT_REGEX = Regex(
-        "^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+(?:plays?|views?)\\s*$",
-        RegexOption.IGNORE_CASE,
-    )
-    private val NEXT_VIEWS_REGEX = Regex(
-        "^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+(?:views?|plays?)\\s*$",
-        RegexOption.IGNORE_CASE,
-    )
-    private val NEXT_LIKES_REGEX = Regex(
-        "^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+likes?\\s*$",
-        RegexOption.IGNORE_CASE,
-    )
+    private val COMPACT_NUMBER_REGEX =
+        Regex(
+            "^\\s*([\\d,]+(?:\\.\\d+)?)\\s*($COUNT_UNIT_PATTERN)?\\s*(?:plays?|views?|likes?)?\\s*$",
+            RegexOption.IGNORE_CASE,
+        )
+    private val PLAY_OR_VIEW_COUNT_REGEX =
+        Regex(
+            "^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+(?:plays?|views?)\\s*$",
+            RegexOption.IGNORE_CASE,
+        )
+    private val NEXT_VIEWS_REGEX =
+        Regex(
+            "^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+(?:views?|plays?)\\s*$",
+            RegexOption.IGNORE_CASE,
+        )
+    private val NEXT_LIKES_REGEX =
+        Regex(
+            "^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+likes?\\s*$",
+            RegexOption.IGNORE_CASE,
+        )
     private val WATCH_VIDEO_ID_PARAM_REGEX = Regex("[?&]v=([A-Za-z0-9_-]{11})")
     private val SHORT_VIDEO_ID_URL_REGEX = Regex("youtu\\.be/([A-Za-z0-9_-]{11})")
     private val RAW_VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
-    private val RELEASED_ON_ISO_REGEX = Regex(
-        "Released on:\\s*(\\d{4}-\\d{2}-\\d{2})",
-        RegexOption.IGNORE_CASE,
-    )
-    private val RELEASED_ON_TEXT_REGEX = Regex(
-        "Released on:\\s*([A-Za-z]{3,9}\\s+\\d{1,2},\\s+\\d{4})",
-        RegexOption.IGNORE_CASE,
-    )
+    private val RELEASED_ON_ISO_REGEX =
+        Regex(
+            "Released on:\\s*(\\d{4}-\\d{2}-\\d{2})",
+            RegexOption.IGNORE_CASE,
+        )
+    private val RELEASED_ON_TEXT_REGEX =
+        Regex(
+            "Released on:\\s*([A-Za-z]{3,9}\\s+\\d{1,2},\\s+\\d{4})",
+            RegexOption.IGNORE_CASE,
+        )
     private val YEAR_REGEX = Regex("^(?:19|20)\\d{2}$")
     private val LETTER_COUNT_UNITS = setOf("K", "M", "B", "T")
 
@@ -111,13 +116,14 @@ internal object SongAboutParser {
 
     fun formatCompactCount(n: Long): String {
         if (n < 0L) return "0"
-        val (unit, suffix) = when {
-            n >= 1_000_000_000_000L -> 1_000_000_000_000L to "T"
-            n >= 1_000_000_000L -> 1_000_000_000L to "B"
-            n >= 1_000_000L -> 1_000_000L to "M"
-            n >= 1_000L -> 1_000L to "K"
-            else -> return n.toString()
-        }
+        val (unit, suffix) =
+            when {
+                n >= 1_000_000_000_000L -> 1_000_000_000_000L to "T"
+                n >= 1_000_000_000L -> 1_000_000_000L to "B"
+                n >= 1_000_000L -> 1_000_000L to "M"
+                n >= 1_000L -> 1_000L to "K"
+                else -> return n.toString()
+            }
         val whole = n / unit
         if (whole >= 10L) return "$whole$suffix"
         val tenth = (n % unit) * 10L / unit
@@ -167,9 +173,13 @@ internal object SongAboutParser {
         return formatCompactCount(total.roundToLong())
     }
 
-    fun parseWatchHtml(html: String, videoId: String): WatchMetadata? {
-        val player = extractAssignedJson(html, "ytInitialPlayerResponse", requiredKey = "videoDetails")
-            ?: return null
+    fun parseWatchHtml(
+        html: String,
+        videoId: String,
+    ): WatchMetadata? {
+        val player =
+            extractAssignedJson(html, "ytInitialPlayerResponse", requiredKey = "videoDetails")
+                ?: return null
         val details = player.optJSONObject("videoDetails") ?: return null
         if (details.optString("videoId") != videoId) return null
 
@@ -208,30 +218,33 @@ internal object SongAboutParser {
                 val flex = item.optJSONArray("flexColumns") ?: continue
                 if (flex.length() == 0) continue
                 val role = rendererFlexText(flex.opt(0)).trim()
-                val names = buildList {
-                    if (flex.length() > 1) {
-                        for (i in 1 until flex.length()) {
-                            addAll(splitCreditNames(rendererFlexText(flex.opt(i))))
+                val names =
+                    buildList {
+                        if (flex.length() > 1) {
+                            for (i in 1 until flex.length()) {
+                                addAll(splitCreditNames(rendererFlexText(flex.opt(i))))
+                            }
+                        } else {
+                            addAll(splitCreditNames(runsText(item.opt("subtitle"))))
                         }
-                    } else {
-                        addAll(splitCreditNames(runsText(item.opt("subtitle"))))
                     }
-                }
                 addCredit(collected, role, names)
             }
         }
 
         if (collected.isEmpty()) {
-            val shelves = findObjectsNamed(root, "musicShelfRenderer") +
-                findObjectsNamed(root, "musicCarouselShelfRenderer")
+            val shelves =
+                findObjectsNamed(root, "musicShelfRenderer") +
+                    findObjectsNamed(root, "musicCarouselShelfRenderer")
             for (shelf in shelves) {
                 val role = runsText(shelf.opt("header")).trim()
                 val contents = shelf.optJSONArray("contents") ?: continue
-                val names = buildList {
-                    for (i in 0 until contents.length()) {
-                        addAll(splitCreditNames(runsText(contents.opt(i))))
+                val names =
+                    buildList {
+                        for (i in 0 until contents.length()) {
+                            addAll(splitCreditNames(runsText(contents.opt(i))))
+                        }
                     }
-                }
                 addCredit(collected, role, names)
             }
         }
@@ -239,7 +252,10 @@ internal object SongAboutParser {
         return mapCollectedCredits(collected)
     }
 
-    fun findCreditsBrowseEndpoint(jsonText: String, videoId: String): Pair<String, String?>? {
+    fun findCreditsBrowseEndpoint(
+        jsonText: String,
+        videoId: String,
+    ): Pair<String, String?>? {
         val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
         val allRows = findObjectsNamed(root, "playlistPanelVideoRenderer").toList()
         val matchingRows = allRows.filter { it.optString("videoId") == videoId }.ifEmpty { allRows }
@@ -248,8 +264,9 @@ internal object SongAboutParser {
         for (scope in scopes) {
             val navItems = findObjectsNamed(scope, "menuNavigationItemRenderer").toList()
             for (nav in navItems) {
-                val browse = nav.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
-                    ?: continue
+                val browse =
+                    nav.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                        ?: continue
                 if (isCreditsBrowseEndpoint(browse)) {
                     val browseId = browse.optString("browseId").takeIf { it.isNotBlank() } ?: continue
                     val params = browse.optString("params").takeIf { it.isNotBlank() }
@@ -257,8 +274,9 @@ internal object SongAboutParser {
                 }
             }
             for (nav in navItems) {
-                val browse = nav.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
-                    ?: continue
+                val browse =
+                    nav.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                        ?: continue
                 if (runsText(nav).contains("credit", ignoreCase = true)) {
                     val browseId = browse.optString("browseId").takeIf { it.isNotBlank() } ?: continue
                     val params = browse.optString("params").takeIf { it.isNotBlank() }
@@ -277,11 +295,15 @@ internal object SongAboutParser {
         return null
     }
 
-    fun extractFromNextJson(jsonText: String, videoId: String): NextTrackInfo {
+    fun extractFromNextJson(
+        jsonText: String,
+        videoId: String,
+    ): NextTrackInfo {
         val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return NextTrackInfo()
         val rows = findObjectsNamed(root, "playlistPanelVideoRenderer").toList()
-        val row = rows.firstOrNull { it.optString("videoId") == videoId } ?: rows.firstOrNull()
-            ?: return NextTrackInfo()
+        val row =
+            rows.firstOrNull { it.optString("videoId") == videoId } ?: rows.firstOrNull()
+                ?: return NextTrackInfo()
         val runs = row.optJSONObject("longBylineText")?.optJSONArray("runs") ?: return NextTrackInfo()
         var albumTitle: String? = null
         var releaseYear: String? = null
@@ -292,10 +314,12 @@ internal object SongAboutParser {
             val text = run.optString("text").trim()
             if (text.isEmpty()) continue
             val browse = run.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
-            val pageType = browse?.optJSONObject("browseEndpointContextSupportedConfigs")
-                ?.optJSONObject("browseEndpointContextMusicConfig")
-                ?.optString("pageType")
-                .orEmpty()
+            val pageType =
+                browse
+                    ?.optJSONObject("browseEndpointContextSupportedConfigs")
+                    ?.optJSONObject("browseEndpointContextMusicConfig")
+                    ?.optString("pageType")
+                    .orEmpty()
             val browseId = browse?.optString("browseId").orEmpty()
             if (albumTitle == null && ("ALBUM" in pageType || browseId.startsWith("MPREb_"))) {
                 albumTitle = text
@@ -317,31 +341,36 @@ internal object SongAboutParser {
 
     private fun isCreditsBrowseEndpoint(browse: JSONObject): Boolean {
         val id = browse.optString("browseId")
-        val pageType = browse.optJSONObject("browseEndpointContextSupportedConfigs")
-            ?.optJSONObject("browseEndpointContextMusicConfig")
-            ?.optString("pageType")
-            .orEmpty()
+        val pageType =
+            browse
+                .optJSONObject("browseEndpointContextSupportedConfigs")
+                ?.optJSONObject("browseEndpointContextMusicConfig")
+                ?.optString("pageType")
+                .orEmpty()
         return id.startsWith("MPTC") || "CREDIT" in pageType
     }
 
     private fun extractLikes(initialData: JSONObject?): String? {
         if (initialData == null) return null
-        val scopes = listOfNotNull(
-            findObjectsNamed(initialData, "videoPrimaryInfoRenderer").firstOrNull(),
-            findObjectsNamed(initialData, "segmentedLikeDislikeButtonViewModel").firstOrNull(),
-        )
+        val scopes =
+            listOfNotNull(
+                findObjectsNamed(initialData, "videoPrimaryInfoRenderer").firstOrNull(),
+                findObjectsNamed(initialData, "segmentedLikeDislikeButtonViewModel").firstOrNull(),
+            )
         for (scope in scopes) {
             val likeVm = findObjectsNamed(scope, "likeButtonViewModel").firstOrNull()
-            val segmentedTitle = likeVm
-                ?.let { findObjectsNamed(it, "buttonViewModel").firstOrNull() }
-                ?.optString("title")
-                ?.takeIf { it.any(Char::isDigit) }
+            val segmentedTitle =
+                likeVm
+                    ?.let { findObjectsNamed(it, "buttonViewModel").firstOrNull() }
+                    ?.optString("title")
+                    ?.takeIf { it.any(Char::isDigit) }
             if (segmentedTitle != null) return normalizeLikeText(segmentedTitle)
 
-            val toggleText = findObjectsNamed(scope, "toggleButtonRenderer")
-                .firstOrNull { it.optJSONObject("defaultIcon")?.optString("iconType") == "LIKE" }
-                ?.let { runsText(it.opt("defaultText")) }
-                ?.takeIf { it.any(Char::isDigit) }
+            val toggleText =
+                findObjectsNamed(scope, "toggleButtonRenderer")
+                    .firstOrNull { it.optJSONObject("defaultIcon")?.optString("iconType") == "LIKE" }
+                    ?.let { runsText(it.opt("defaultText")) }
+                    ?.takeIf { it.any(Char::isDigit) }
             if (toggleText != null) return normalizeLikeText(toggleText)
         }
         return null
@@ -366,22 +395,26 @@ internal object SongAboutParser {
         var album: String? = null
         var releaseDate: String? = null
         for (section in sections) {
-            val rows = findObjectsNamed(section, "infoRowRenderer").toList() +
-                findObjectsNamed(section, "metadataRowRenderer").toList() +
-                findObjectsNamed(section, "premiumMetadataRowRenderer").toList()
+            val rows =
+                findObjectsNamed(section, "infoRowRenderer").toList() +
+                    findObjectsNamed(section, "metadataRowRenderer").toList() +
+                    findObjectsNamed(section, "premiumMetadataRowRenderer").toList()
             for (row in rows) {
                 val role = runsText(row.opt("title")).trim()
                 if (role.isEmpty()) continue
-                val combined = listOfNotNull(
-                    runsText(row.opt("defaultMetadata")).takeIf { it.isNotBlank() },
-                    runsText(row.opt("expandedMetadata")).takeIf { it.isNotBlank() },
-                    runsText(row.opt("contents")).takeIf { it.isNotBlank() },
-                    runsText(row.opt("content")).takeIf { it.isNotBlank() },
-                ).joinToString(" ").replace('\n', ' ').trim()
+                val combined =
+                    listOfNotNull(
+                        runsText(row.opt("defaultMetadata")).takeIf { it.isNotBlank() },
+                        runsText(row.opt("expandedMetadata")).takeIf { it.isNotBlank() },
+                        runsText(row.opt("contents")).takeIf { it.isNotBlank() },
+                        runsText(row.opt("content")).takeIf { it.isNotBlank() },
+                    ).joinToString(" ").replace('\n', ' ').trim()
                 val lowerRole = role.lowercase(Locale.US)
                 when {
                     lowerRole == "album" && album == null && combined.isNotEmpty() -> album = combined
-                    (lowerRole == "release date" || lowerRole == "released") && releaseDate == null && combined.isNotEmpty() -> {
+                    (lowerRole == "release date" || lowerRole == "released") &&
+                        releaseDate == null &&
+                        combined.isNotEmpty() -> {
                         releaseDate = parseDateText(combined) ?: combined
                     }
                     else -> addCredit(collected, role, splitCreditNames(combined))
@@ -391,10 +424,11 @@ internal object SongAboutParser {
                 for (lockup in findObjectsNamed(section, "carouselLockupRenderer")) {
                     for (row in findObjectsNamed(lockup, "infoRowRenderer")) {
                         val role = runsText(row.opt("title")).trim()
-                        val value = listOfNotNull(
-                            runsText(row.opt("defaultMetadata")).takeIf { it.isNotBlank() },
-                            runsText(row.opt("expandedMetadata")).takeIf { it.isNotBlank() },
-                        ).joinToString(" ").trim()
+                        val value =
+                            listOfNotNull(
+                                runsText(row.opt("defaultMetadata")).takeIf { it.isNotBlank() },
+                                runsText(row.opt("expandedMetadata")).takeIf { it.isNotBlank() },
+                            ).joinToString(" ").trim()
                         if (role.equals("album", ignoreCase = true) && album == null && value.isNotEmpty()) {
                             album = value
                         } else {
@@ -416,12 +450,13 @@ internal object SongAboutParser {
         rawRole: String,
         names: List<String>,
     ) {
-        val canonicalRole = when (rawRole.trim().lowercase(Locale.US)) {
-            "performed by", "performer" -> "performed"
-            "written by", "writer", "songwriter", "composer", "lyricist" -> "written"
-            "produced by", "producer" -> "produced"
-            else -> return
-        }
+        val canonicalRole =
+            when (rawRole.trim().lowercase(Locale.US)) {
+                "performed by", "performer" -> "performed"
+                "written by", "writer", "songwriter", "composer", "lyricist" -> "written"
+                "produced by", "producer" -> "produced"
+                else -> return
+            }
         if (names.isEmpty()) return
         val bucket = target.getOrPut(canonicalRole) { LinkedHashSet() }
         for (name in names) {
@@ -430,16 +465,18 @@ internal object SongAboutParser {
         }
     }
 
-    private fun mapCollectedCredits(collected: Map<String, Set<String>>): SongCredits = SongCredits(
-        performedBy = collected["performed"]?.takeIf { it.isNotEmpty() }?.joinToString(", "),
-        writtenBy = collected["written"]?.takeIf { it.isNotEmpty() }?.joinToString(", "),
-        producedBy = collected["produced"]?.takeIf { it.isNotEmpty() }?.joinToString(", "),
-    )
+    private fun mapCollectedCredits(collected: Map<String, Set<String>>): SongCredits =
+        SongCredits(
+            performedBy = collected["performed"]?.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            writtenBy = collected["written"]?.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            producedBy = collected["produced"]?.takeIf { it.isNotEmpty() }?.joinToString(", "),
+        )
 
     private fun splitCreditNames(raw: String): List<String> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return emptyList()
-        return trimmed.split(Regex("\\r?\\n+|\\s*[•·]\\s*|\\s*,\\s+(?=[\\p{Lu}\"'])"))
+        return trimmed
+            .split(Regex("\\r?\\n+|\\s*[•·]\\s*|\\s*,\\s+(?=[\\p{Lu}\"'])"))
             .map { it.trim().trimEnd(',', '•', '·') }
             .filter { it.isNotEmpty() }
             .ifEmpty { listOf(trimmed) }
@@ -449,8 +486,16 @@ internal object SongAboutParser {
         if (description.isNullOrBlank()) return null
         return description.lineSequence().firstNotNullOfOrNull { line ->
             val trimmed = line.trim()
-            RELEASED_ON_ISO_REGEX.find(trimmed)?.groupValues?.get(1)?.let(::validateIsoDate)
-                ?: RELEASED_ON_TEXT_REGEX.find(trimmed)?.groupValues?.get(1)?.let(::parseDateText)
+            RELEASED_ON_ISO_REGEX
+                .find(trimmed)
+                ?.groupValues
+                ?.get(1)
+                ?.let(::validateIsoDate)
+                ?: RELEASED_ON_TEXT_REGEX
+                    .find(trimmed)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.let(::parseDateText)
         }
     }
 
@@ -470,11 +515,12 @@ internal object SongAboutParser {
         val isoOut = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         for (pattern in arrayOf("MMM d, yyyy", "MMMM d, yyyy")) {
             val parser = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
-            val parsed = try {
-                parser.parse(trimmed)
-            } catch (_: ParseException) {
-                null
-            }
+            val parsed =
+                try {
+                    parser.parse(trimmed)
+                } catch (_: ParseException) {
+                    null
+                }
             if (parsed != null) return isoOut.format(parsed)
         }
         return null
@@ -508,7 +554,10 @@ internal object SongAboutParser {
         return null
     }
 
-    private fun scanBalancedObjectEnd(text: String, openIndex: Int): Int {
+    private fun scanBalancedObjectEnd(
+        text: String,
+        openIndex: Int,
+    ): Int {
         var depth = 0
         var inString = false
         var escaped = false
@@ -546,50 +595,56 @@ internal object SongAboutParser {
         return runsText(element)
     }
 
-    private fun runsText(element: Any?): String = when (element) {
-        is String -> element
-        is JSONArray -> buildString {
-            for (i in 0 until element.length()) {
-                append(runsText(element.opt(i)))
-            }
-        }
-        is JSONObject -> {
-            val simple = element.optString("simpleText")
-            if (simple.isNotEmpty()) {
-                simple
-            } else {
-                val runs = element.optJSONArray("runs")
-                if (runs != null) {
-                    buildString {
-                        for (i in 0 until runs.length()) {
-                            val run = runs.optJSONObject(i) ?: continue
-                            append(run.optString("text"))
-                        }
+    private fun runsText(element: Any?): String =
+        when (element) {
+            is String -> element
+            is JSONArray ->
+                buildString {
+                    for (i in 0 until element.length()) {
+                        append(runsText(element.opt(i)))
                     }
-                } else {
-                    element.opt("text")?.let(::runsText).orEmpty()
                 }
-            }
-        }
-        else -> ""
-    }
-
-    private fun findObjectsNamed(root: Any?, key: String): Sequence<JSONObject> = sequence {
-        when (root) {
             is JSONObject -> {
-                val child = root.opt(key)
-                if (child is JSONObject) yield(child)
-                val keys = root.keys()
-                while (keys.hasNext()) {
-                    val nextKey = keys.next()
-                    yieldAll(findObjectsNamed(root.opt(nextKey), key))
+                val simple = element.optString("simpleText")
+                if (simple.isNotEmpty()) {
+                    simple
+                } else {
+                    val runs = element.optJSONArray("runs")
+                    if (runs != null) {
+                        buildString {
+                            for (i in 0 until runs.length()) {
+                                val run = runs.optJSONObject(i) ?: continue
+                                append(run.optString("text"))
+                            }
+                        }
+                    } else {
+                        element.opt("text")?.let(::runsText).orEmpty()
+                    }
                 }
             }
-            is JSONArray -> {
-                for (i in 0 until root.length()) {
-                    yieldAll(findObjectsNamed(root.opt(i), key))
+            else -> ""
+        }
+
+    private fun findObjectsNamed(
+        root: Any?,
+        key: String,
+    ): Sequence<JSONObject> =
+        sequence {
+            when (root) {
+                is JSONObject -> {
+                    val child = root.opt(key)
+                    if (child is JSONObject) yield(child)
+                    val keys = root.keys()
+                    while (keys.hasNext()) {
+                        val nextKey = keys.next()
+                        yieldAll(findObjectsNamed(root.opt(nextKey), key))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until root.length()) {
+                        yieldAll(findObjectsNamed(root.opt(i), key))
+                    }
                 }
             }
         }
-    }
 }

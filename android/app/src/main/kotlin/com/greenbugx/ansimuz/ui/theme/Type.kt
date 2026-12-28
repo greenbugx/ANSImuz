@@ -1,10 +1,8 @@
 package com.greenbugx.ansimuz.ui.theme
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Typeface
-import android.graphics.fonts.Font as PlatformFont
-import android.graphics.fonts.FontFamily as PlatformFontFamily
-import android.graphics.fonts.FontStyle as PlatformFontStyle
 import android.os.Build
 import android.util.Log
 import androidx.annotation.FontRes
@@ -23,13 +21,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import com.greenbugx.ansimuz.R
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import android.graphics.fonts.Font as PlatformFont
+import android.graphics.fonts.FontFamily as PlatformFontFamily
+import android.graphics.fonts.FontStyle as PlatformFontStyle
 
 private const val TYPE_LOG_TAG = "AnsimuzType"
 
@@ -38,7 +39,10 @@ private object VariableResourceTypefaceLoader : AndroidFont.TypefaceLoader {
     private val loadLocks = Array(16) { Any() }
     private val prewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    override fun loadBlocking(context: Context, font: AndroidFont): Typeface? {
+    override fun loadBlocking(
+        context: Context,
+        font: AndroidFont,
+    ): Typeface? {
         if (font !is VariableResourceFont) return null
         val key = cacheKey(font.resId, font.weight.weight)
         typefaceCache[key]?.let { return it }
@@ -50,22 +54,25 @@ private object VariableResourceTypefaceLoader : AndroidFont.TypefaceLoader {
         }
     }
 
-    override suspend fun awaitLoad(context: Context, font: AndroidFont): Typeface? =
-        withContext(Dispatchers.IO) { loadBlocking(context, font) }
+    override suspend fun awaitLoad(
+        context: Context,
+        font: AndroidFont,
+    ): Typeface? = withContext(Dispatchers.IO) { loadBlocking(context, font) }
 
     fun prewarm(context: Context) {
         val appContext = context.applicationContext
         prewarmScope.launch {
-            val entries = arrayOf(
-                R.font.inter_variable to 400,
-                R.font.inter_variable to 500,
-                R.font.inter_variable to 600,
-                R.font.inter_variable to 700,
-                R.font.inter_variable to 800,
-                R.font.geist_mono_variable to 400,
-                R.font.geist_mono_variable to 500,
-                R.font.geist_mono_variable to 600,
-            )
+            val entries =
+                arrayOf(
+                    R.font.inter_variable to 400,
+                    R.font.inter_variable to 500,
+                    R.font.inter_variable to 600,
+                    R.font.inter_variable to 700,
+                    R.font.inter_variable to 800,
+                    R.font.geist_mono_variable to 400,
+                    R.font.geist_mono_variable to 500,
+                    R.font.geist_mono_variable to 600,
+                )
             for ((resId, weight) in entries) {
                 val key = cacheKey(resId, weight)
                 if (typefaceCache.containsKey(key)) continue
@@ -84,33 +91,42 @@ private object VariableResourceTypefaceLoader : AndroidFont.TypefaceLoader {
         }
     }
 
-    private fun cacheKey(resId: Int, weight: Int): Long =
-        (resId.toLong() shl 32) or (weight.toLong() and 0xffffffffL)
+    private fun cacheKey(
+        resId: Int,
+        weight: Int,
+    ): Long = (resId.toLong() shl 32) or (weight.toLong() and 0xffffffffL)
 
-    private fun buildVariableTypeface(context: Context, resId: Int, weight: Int): Typeface? {
+    private fun buildVariableTypeface(
+        context: Context,
+        resId: Int,
+        weight: Int,
+    ): Typeface? {
         val variation = "'wght' $weight"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                val platformFont = PlatformFont.Builder(context.resources, resId)
-                    .setFontVariationSettings(variation)
-                    .setWeight(weight)
-                    .build()
+                val platformFont =
+                    PlatformFont
+                        .Builder(context.resources, resId)
+                        .setFontVariationSettings(variation)
+                        .setWeight(weight)
+                        .build()
                 val family = PlatformFontFamily.Builder(platformFont).build()
-                return Typeface.CustomFallbackBuilder(family)
+                return Typeface
+                    .CustomFallbackBuilder(family)
                     .setStyle(
                         PlatformFontStyle(
                             weight,
                             PlatformFontStyle.FONT_SLANT_UPRIGHT,
                         ),
-                    )
-                    .build()
+                    ).build()
             } catch (error: Throwable) {
                 Log.w(TYPE_LOG_TAG, "API 29+ variable font load failed for weight=$weight", error)
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 val cachedFont = ensureCachedFontFile(context, resId)
-                Typeface.Builder(cachedFont)
+                Typeface
+                    .Builder(cachedFont)
                     .setFontVariationSettings(variation)
                     .setWeight(weight)
                     .build()
@@ -122,7 +138,11 @@ private object VariableResourceTypefaceLoader : AndroidFont.TypefaceLoader {
         return ResourcesCompat.getFont(context, resId)
     }
 
-    private fun ensureCachedFontFile(context: Context, @FontRes resId: Int): File {
+    @SuppressLint("ResourceType") // Font resources are raw files opened through openRawResource.
+    private fun ensureCachedFontFile(
+        context: Context,
+        @FontRes resId: Int,
+    ): File {
         val dir = File(context.cacheDir, "ansimuz_fonts").apply { mkdirs() }
         val target = File(dir, "$resId.ttf")
         if (target.exists() && target.length() > 0L) return target
@@ -144,10 +164,10 @@ internal class VariableResourceFont(
     override val weight: FontWeight,
     override val style: FontStyle = FontStyle.Normal,
 ) : AndroidFont(
-    loadingStrategy = FontLoadingStrategy.Blocking,
-    typefaceLoader = VariableResourceTypefaceLoader,
-    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
-) {
+        loadingStrategy = FontLoadingStrategy.Blocking,
+        typefaceLoader = VariableResourceTypefaceLoader,
+        variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
+    ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is VariableResourceFont) return false
@@ -184,27 +204,30 @@ object AnsimuzFonts {
         weight: FontWeight,
     ): Font = VariableResourceFont(resId = resId, weight = weight)
 
-    val Inter: FontFamily = FontFamily(
-        variableFont(R.font.inter_variable, FontWeight.Normal),
-        variableFont(R.font.inter_variable, FontWeight.Medium),
-        variableFont(R.font.inter_variable, FontWeight.SemiBold),
-        variableFont(R.font.inter_variable, FontWeight.Bold),
-        variableFont(R.font.inter_variable, FontWeight.ExtraBold),
-    )
+    val Inter: FontFamily =
+        FontFamily(
+            variableFont(R.font.inter_variable, FontWeight.Normal),
+            variableFont(R.font.inter_variable, FontWeight.Medium),
+            variableFont(R.font.inter_variable, FontWeight.SemiBold),
+            variableFont(R.font.inter_variable, FontWeight.Bold),
+            variableFont(R.font.inter_variable, FontWeight.ExtraBold),
+        )
 
-    val GeistMono: FontFamily = FontFamily(
-        variableFont(R.font.geist_mono_variable, FontWeight.Normal),
-        variableFont(R.font.geist_mono_variable, FontWeight.Medium),
-        variableFont(R.font.geist_mono_variable, FontWeight.SemiBold),
-    )
+    val GeistMono: FontFamily =
+        FontFamily(
+            variableFont(R.font.geist_mono_variable, FontWeight.Normal),
+            variableFont(R.font.geist_mono_variable, FontWeight.Medium),
+            variableFont(R.font.geist_mono_variable, FontWeight.SemiBold),
+        )
 
-    val GeistPixel: FontFamily = FontFamily(
-        Font(
-            resId = R.font.geist_pixel_variable,
-            weight = FontWeight.Normal,
-            style = FontStyle.Normal,
-        ),
-    )
+    val GeistPixel: FontFamily =
+        FontFamily(
+            Font(
+                resId = R.font.geist_pixel_variable,
+                weight = FontWeight.Normal,
+                style = FontStyle.Normal,
+            ),
+        )
 }
 
 /**
@@ -215,113 +238,129 @@ object AnsimuzFonts {
  * - 600 ([FontWeight.SemiBold]): section sub-headings, card/track titles, important labels
  * - 700 ([FontWeight.Bold]): prominent screen titles and hero headings
  */
-val AnsimuzTypography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Bold,
-        fontSize = 36.sp,
-        lineHeight = 44.sp,
-        letterSpacing = (-0.8).sp,
-    ),
-    displayMedium = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.6).sp,
-    ),
-    displaySmall = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.4).sp,
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.6).sp,
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Bold,
-        fontSize = 21.sp,
-        lineHeight = 27.sp,
-        letterSpacing = (-0.35).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.2).sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 19.sp,
-        lineHeight = 25.sp,
-        letterSpacing = (-0.2).sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        letterSpacing = (-0.1).sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.1.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.5.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp,
-        letterSpacing = 0.15.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Medium,
-        fontSize = 10.5.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp,
-    ),
-)
+val AnsimuzTypography =
+    Typography(
+        displayLarge =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Bold,
+                fontSize = 36.sp,
+                lineHeight = 44.sp,
+                letterSpacing = (-0.8).sp,
+            ),
+        displayMedium =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Bold,
+                fontSize = 30.sp,
+                lineHeight = 36.sp,
+                letterSpacing = (-0.6).sp,
+            ),
+        displaySmall =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Bold,
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                letterSpacing = (-0.4).sp,
+            ),
+        headlineLarge =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Bold,
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                letterSpacing = (-0.6).sp,
+            ),
+        headlineMedium =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Bold,
+                fontSize = 21.sp,
+                lineHeight = 27.sp,
+                letterSpacing = (-0.35).sp,
+            ),
+        headlineSmall =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
+                letterSpacing = (-0.2).sp,
+            ),
+        titleLarge =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 19.sp,
+                lineHeight = 25.sp,
+                letterSpacing = (-0.2).sp,
+            ),
+        titleMedium =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                letterSpacing = (-0.1).sp,
+            ),
+        titleSmall =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
+                letterSpacing = 0.sp,
+            ),
+        bodyLarge =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Normal,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                letterSpacing = 0.sp,
+            ),
+        bodyMedium =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Normal,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
+                letterSpacing = 0.sp,
+            ),
+        bodySmall =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                letterSpacing = 0.1.sp,
+            ),
+        labelLarge =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                letterSpacing = 0.sp,
+            ),
+        labelMedium =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                letterSpacing = 0.15.sp,
+            ),
+        labelSmall =
+            TextStyle(
+                fontFamily = AnsimuzFonts.Inter,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                letterSpacing = 0.2.sp,
+            ),
+    )
 
 /**
  * Semantic text roles beyond Material 3 slots, including [AnsimuzFonts.GeistMono]
@@ -329,104 +368,118 @@ val AnsimuzTypography = Typography(
  */
 @Immutable
 data class AnsimuzExtendedTypography(
-    val brandWordmark: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.GeistPixel,
-        fontWeight = FontWeight.Bold,
-        fontSize = 21.sp,
-        lineHeight = 26.sp,
-        letterSpacing = 0.sp,
-    ),
-    val sectionHeader: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.45).sp,
-    ),
-    val playerHeroTitle: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Bold,
-        fontSize = 19.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.25).sp,
-    ),
-    val cardOverlayTitle: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 20.sp,
-        letterSpacing = (-0.15).sp,
-    ),
-    val panelHeaderTitle: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 21.sp,
-        letterSpacing = (-0.15).sp,
-    ),
-    val chipSelected: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.5.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.sp,
-    ),
-    val chipUnselected: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.5.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.sp,
-    ),
-    val queueRowActive: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.sp,
-    ),
-    val queueRowInactive: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.Inter,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.sp,
-    ),
-    val monoTimestamp: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.GeistMono,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.sp,
-    ),
-    val monoDiagnostic: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.GeistMono,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-        letterSpacing = 0.sp,
-    ),
-    val monoCode: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.GeistMono,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.sp,
-    ),
-    val monoCodeEmphasis: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.GeistMono,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.sp,
-    ),
-    val monoCodeStrong: TextStyle = TextStyle(
-        fontFamily = AnsimuzFonts.GeistMono,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.sp,
-    ),
+    val brandWordmark: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.GeistPixel,
+            fontWeight = FontWeight.Bold,
+            fontSize = 21.sp,
+            lineHeight = 26.sp,
+            letterSpacing = 0.sp,
+        ),
+    val sectionHeader: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.Inter,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            letterSpacing = (-0.45).sp,
+        ),
+    val playerHeroTitle: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.Inter,
+            fontWeight = FontWeight.Bold,
+            fontSize = 19.sp,
+            lineHeight = 24.sp,
+            letterSpacing = (-0.25).sp,
+        ),
+    val cardOverlayTitle: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.Inter,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 16.sp,
+            lineHeight = 20.sp,
+            letterSpacing = (-0.15).sp,
+        ),
+    val panelHeaderTitle: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.Inter,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 16.sp,
+            lineHeight = 21.sp,
+            letterSpacing = (-0.15).sp,
+        ),
+    val chipSelected: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.Inter,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp,
+            letterSpacing = 0.sp,
+        ),
+    val chipUnselected: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.Inter,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp,
+            letterSpacing = 0.sp,
+        ),
+    val queueRowActive: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.Inter,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            letterSpacing = 0.sp,
+        ),
+    val queueRowInactive: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.Inter,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            letterSpacing = 0.sp,
+        ),
+    val monoTimestamp: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.GeistMono,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            letterSpacing = 0.sp,
+        ),
+    val monoDiagnostic: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.GeistMono,
+            fontWeight = FontWeight.Normal,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            letterSpacing = 0.sp,
+        ),
+    val monoCode: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.GeistMono,
+            fontWeight = FontWeight.Normal,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            letterSpacing = 0.sp,
+        ),
+    val monoCodeEmphasis: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.GeistMono,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            letterSpacing = 0.sp,
+        ),
+    val monoCodeStrong: TextStyle =
+        TextStyle(
+            fontFamily = AnsimuzFonts.GeistMono,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            letterSpacing = 0.sp,
+        ),
 )
 
 val AnsimuzTextStyles = AnsimuzExtendedTypography()

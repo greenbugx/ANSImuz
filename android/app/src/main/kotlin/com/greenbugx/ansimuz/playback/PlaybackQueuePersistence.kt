@@ -70,7 +70,9 @@ internal object PersistenceDiagnostics {
  */
 internal interface QueuePersistenceStore {
     fun load(): PersistedPlaybackSnapshot?
+
     fun saveSync(snapshot: PersistedPlaybackSnapshot): Boolean
+
     fun clearSync(): Boolean
 }
 
@@ -90,7 +92,6 @@ internal class AtomicJsonQueueStore(
     private val directory: File,
     private val fileName: String = DEFAULT_FILE_NAME,
 ) : QueuePersistenceStore {
-
     private val lock = Any()
     private var lastWrittenSeq: Long = -1L
 
@@ -110,116 +111,126 @@ internal class AtomicJsonQueueStore(
         }
     }
 
-    override fun load(): PersistedPlaybackSnapshot? = synchronized(lock) {
-        val startMs = SystemClock.elapsedRealtime()
-        val file = targetFile
-        if (!file.exists()) {
+    override fun load(): PersistedPlaybackSnapshot? =
+        synchronized(lock) {
+            val startMs = SystemClock.elapsedRealtime()
+            val file = targetFile
+            if (!file.exists()) {
+                PersistenceDiagnostics.lastRestoreMs.set((SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L))
+                return null
+            }
+
+            val result =
+                try {
+                    val size = file.length()
+                    if (size <= 0L || size > PersistedPlaybackSnapshot.MAX_SNAPSHOT_BYTES) {
+                        throw IllegalArgumentException("Snapshot file size out of bounds ($size bytes).")
+                    }
+                    val raw = file.readText(Charsets.UTF_8)
+                    decodeAndValidate(raw)
+                } catch (e: Exception) {
+                    Log.w(
+                        TAG,
+                        "Corrupt persisted queue snapshot recovered via reset " +
+                            "(${e::class.java.simpleName}: ${e.message}).",
+                    )
+                    PersistenceDiagnostics.corruptRecoverCount.incrementAndGet()
+                    safeDelete(file)
+                    safeDelete(tempFile)
+                    null
+                }
+
+            if (result != null && result.snapshotSeq > lastWrittenSeq) {
+                lastWrittenSeq = result.snapshotSeq
+            }
+            PersistenceDiagnostics.restoreCount.incrementAndGet()
             PersistenceDiagnostics.lastRestoreMs.set((SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L))
-            return null
+            return result
         }
 
-        val result = try {
-            val size = file.length()
-            if (size <= 0L || size > PersistedPlaybackSnapshot.MAX_SNAPSHOT_BYTES) {
-                throw IllegalArgumentException("Snapshot file size out of bounds ($size bytes).")
-            }
-            val raw = file.readText(Charsets.UTF_8)
-            decodeAndValidate(raw)
-        } catch (e: Exception) {
-            Log.w(TAG, "Corrupt persisted queue snapshot recovered via reset (${e::class.java.simpleName}: ${e.message}).")
-            PersistenceDiagnostics.corruptRecoverCount.incrementAndGet()
-            safeDelete(file)
-            safeDelete(tempFile)
-            null
-        }
-
-        if (result != null && result.snapshotSeq > lastWrittenSeq) {
-            lastWrittenSeq = result.snapshotSeq
-        }
-        PersistenceDiagnostics.restoreCount.incrementAndGet()
-        PersistenceDiagnostics.lastRestoreMs.set((SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L))
-        return result
-    }
-
-    override fun saveSync(snapshot: PersistedPlaybackSnapshot): Boolean = synchronized(lock) {
-        if (snapshot.snapshotSeq < lastWrittenSeq) {
-            PersistenceDiagnostics.skippedStaleWrites.incrementAndGet()
-            return false
-        }
-        val startMs = SystemClock.elapsedRealtime()
-        return try {
-            val bounded = sanitizeForWrite(snapshot)
-            val json = encode(bounded)
-            val bytes = json.toByteArray(Charsets.UTF_8)
-            if (bytes.size > PersistedPlaybackSnapshot.MAX_SNAPSHOT_BYTES) {
-                Log.w(TAG, "Refusing to persist oversized queue snapshot (${bytes.size} bytes).")
+    override fun saveSync(snapshot: PersistedPlaybackSnapshot): Boolean =
+        synchronized(lock) {
+            if (snapshot.snapshotSeq < lastWrittenSeq) {
+                PersistenceDiagnostics.skippedStaleWrites.incrementAndGet()
                 return false
             }
-
-            if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
-                Log.w(TAG, "Could not create playback state directory.")
-                return false
-            }
-
-            val tmp = tempFile
-            val target = targetFile
-            FileOutputStream(tmp).use { fos ->
-                fos.write(bytes)
-                fos.flush()
-                fos.fd.sync()
-            }
-
-            if (!tmp.renameTo(target)) {
-                // Fallback for older filesystems where renameTo does not replace an existing file.
-                val backup = File(directory, ".$fileName.bak")
-                safeDelete(backup)
-                val hadTarget = target.exists()
-                val backedUp = hadTarget && target.renameTo(backup)
-                if (tmp.renameTo(target)) {
-                    if (backedUp) safeDelete(backup)
-                } else {
-                    if (backedUp) backup.renameTo(target)
-                    safeDelete(tmp)
-                    Log.w(TAG, "Atomic rename failed for queue snapshot.")
+            val startMs = SystemClock.elapsedRealtime()
+            return try {
+                val bounded = sanitizeForWrite(snapshot)
+                val json = encode(bounded)
+                val bytes = json.toByteArray(Charsets.UTF_8)
+                if (bytes.size > PersistedPlaybackSnapshot.MAX_SNAPSHOT_BYTES) {
+                    Log.w(TAG, "Refusing to persist oversized queue snapshot (${bytes.size} bytes).")
                     return false
                 }
+
+                if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
+                    Log.w(TAG, "Could not create playback state directory.")
+                    return false
+                }
+
+                val tmp = tempFile
+                val target = targetFile
+                FileOutputStream(tmp).use { fos ->
+                    fos.write(bytes)
+                    fos.flush()
+                    fos.fd.sync()
+                }
+
+                if (!tmp.renameTo(target)) {
+                    // Fallback for older filesystems where renameTo does not replace an existing file.
+                    val backup = File(directory, ".$fileName.bak")
+                    safeDelete(backup)
+                    val hadTarget = target.exists()
+                    val backedUp = hadTarget && target.renameTo(backup)
+                    if (tmp.renameTo(target)) {
+                        if (backedUp) safeDelete(backup)
+                    } else {
+                        if (backedUp) backup.renameTo(target)
+                        safeDelete(tmp)
+                        Log.w(TAG, "Atomic rename failed for queue snapshot.")
+                        return false
+                    }
+                }
+
+                lastWrittenSeq = bounded.snapshotSeq
+                PersistenceDiagnostics.saveCount.incrementAndGet()
+                PersistenceDiagnostics.lastSnapshotBytes.set(bytes.size)
+                PersistenceDiagnostics.lastSaveMs.set((SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L))
+                true
+            } catch (e: Exception) {
+                safeDelete(tempFile)
+                Log.w(TAG, "Failed to persist queue snapshot (${e::class.java.simpleName}).")
+                false
             }
-
-            lastWrittenSeq = bounded.snapshotSeq
-            PersistenceDiagnostics.saveCount.incrementAndGet()
-            PersistenceDiagnostics.lastSnapshotBytes.set(bytes.size)
-            PersistenceDiagnostics.lastSaveMs.set((SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L))
-            true
-        } catch (e: Exception) {
-            safeDelete(tempFile)
-            Log.w(TAG, "Failed to persist queue snapshot (${e::class.java.simpleName}).")
-            false
         }
-    }
 
-    override fun clearSync(): Boolean = synchronized(lock) {
-        val empty = PersistedPlaybackSnapshot(
-            schemaVersion = PersistedPlaybackSnapshot.SCHEMA_VERSION,
-            savedAtEpochMs = System.currentTimeMillis(),
-            snapshotSeq = (lastWrittenSeq + 1L).coerceAtLeast(1L),
-            entries = emptyList(),
-            currentQueueId = null,
-            positionMs = 0L,
-            repeatMode = RepeatMode.OFF,
-            shuffleEnabled = false,
-            shuffleOrder = emptyList(),
-            shuffleIndex = -1,
-            lastPlaybackState = PlaybackState.IDLE,
-        )
-        return saveSync(empty)
-    }
+    override fun clearSync(): Boolean =
+        synchronized(lock) {
+            val empty =
+                PersistedPlaybackSnapshot(
+                    schemaVersion = PersistedPlaybackSnapshot.SCHEMA_VERSION,
+                    savedAtEpochMs = System.currentTimeMillis(),
+                    snapshotSeq = (lastWrittenSeq + 1L).coerceAtLeast(1L),
+                    entries = emptyList(),
+                    currentQueueId = null,
+                    positionMs = 0L,
+                    repeatMode = RepeatMode.OFF,
+                    shuffleEnabled = false,
+                    shuffleOrder = emptyList(),
+                    shuffleIndex = -1,
+                    lastPlaybackState = PlaybackState.IDLE,
+                )
+            return saveSync(empty)
+        }
 
     internal fun encode(snapshot: PersistedPlaybackSnapshot): String {
         val entriesArr = JSONArray()
         for (entry in snapshot.entries) {
-            val obj = JSONObject()
-                .put("queueId", entry.queueId)
-                .put("sourceUrl", entry.sourceUrl)
+            val obj =
+                JSONObject()
+                    .put("queueId", entry.queueId)
+                    .put("sourceUrl", entry.sourceUrl)
             entry.mediaId?.takeIf { it.isNotBlank() }?.let { obj.put("mediaId", it) }
             entry.title?.takeIf { it.isNotBlank() }?.let { obj.put("title", it) }
             entry.artist?.takeIf { it.isNotBlank() }?.let { obj.put("artist", it) }
@@ -237,29 +248,31 @@ internal class AtomicJsonQueueStore(
             if (id.isNotBlank()) shuffleArr.put(id)
         }
 
-        val root = JSONObject()
-            .put("schemaVersion", PersistedPlaybackSnapshot.SCHEMA_VERSION)
-            .put("savedAtEpochMs", snapshot.savedAtEpochMs)
-            .put("snapshotSeq", snapshot.snapshotSeq)
-            .put("repeatMode", snapshot.repeatMode.name)
-            .put("shuffleEnabled", snapshot.shuffleEnabled)
-            .put("shuffleIndex", snapshot.shuffleIndex)
-            .put("shuffleOrder", shuffleArr)
-            .put("positionMs", snapshot.positionMs.coerceAtLeast(0L))
-            .put("lastPlaybackState", sanitizePlaybackStateForPersistence(snapshot.lastPlaybackState).name)
-            .put("entries", entriesArr)
+        val root =
+            JSONObject()
+                .put("schemaVersion", PersistedPlaybackSnapshot.SCHEMA_VERSION)
+                .put("savedAtEpochMs", snapshot.savedAtEpochMs)
+                .put("snapshotSeq", snapshot.snapshotSeq)
+                .put("repeatMode", snapshot.repeatMode.name)
+                .put("shuffleEnabled", snapshot.shuffleEnabled)
+                .put("shuffleIndex", snapshot.shuffleIndex)
+                .put("shuffleOrder", shuffleArr)
+                .put("positionMs", snapshot.positionMs.coerceAtLeast(0L))
+                .put("lastPlaybackState", sanitizePlaybackStateForPersistence(snapshot.lastPlaybackState).name)
+                .put("entries", entriesArr)
         if (!snapshot.currentQueueId.isNullOrBlank()) {
             root.put("currentQueueId", snapshot.currentQueueId)
         }
         val ctx = snapshot.playbackContext
         if (ctx != QueuePlaybackContext.EMPTY) {
-            val ctxObj = JSONObject()
-                .put("type", ctx.type.name)
-                .put("contextId", ctx.contextId)
-                .put("batchesRequested", ctx.batchesRequested)
-                .put("recommendationsAdded", ctx.recommendationsAdded)
-                .put("provider", ctx.provider)
-                .put("region", ctx.region)
+            val ctxObj =
+                JSONObject()
+                    .put("type", ctx.type.name)
+                    .put("contextId", ctx.contextId)
+                    .put("batchesRequested", ctx.batchesRequested)
+                    .put("recommendationsAdded", ctx.recommendationsAdded)
+                    .put("provider", ctx.provider)
+                    .put("region", ctx.region)
             ctx.initialSeedVideoId?.takeIf { it.isNotBlank() }?.let { ctxObj.put("initialSeedVideoId", it) }
             ctx.sourceId?.takeIf { it.isNotBlank() }?.let { ctxObj.put("sourceId", it) }
             if (ctx.usedSeedVideoIds.isNotEmpty()) {
@@ -280,8 +293,9 @@ internal class AtomicJsonQueueStore(
         if (version != PersistedPlaybackSnapshot.SCHEMA_VERSION) {
             throw IllegalArgumentException("Unsupported queue schema version: $version")
         }
-        val rawEntries = root.optJSONArray("entries")
-            ?: throw IllegalArgumentException("Missing 'entries' array.")
+        val rawEntries =
+            root.optJSONArray("entries")
+                ?: throw IllegalArgumentException("Missing 'entries' array.")
 
         val entries = ArrayList<QueueEntry>(minOf(rawEntries.length(), PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES))
         val seenIds = HashSet<String>(rawEntries.length())
@@ -294,15 +308,18 @@ internal class AtomicJsonQueueStore(
             if (!seenIds.add(queueId)) continue
             if (!isSafeOriginalSourceUrl(sourceUrl)) continue
 
-            val durationMs = if (obj.has("durationMs") && !obj.isNull("durationMs")) {
-                obj.optLong("durationMs", -1L).takeIf { it > 0L }
-            } else {
-                null
-            }
+            val durationMs =
+                if (obj.has("durationMs") && !obj.isNull("durationMs")) {
+                    obj.optLong("durationMs", -1L).takeIf { it > 0L }
+                } else {
+                    null
+                }
             val artworkUri = obj.optNullableString("artworkUri")?.takeIf { isValidArtworkUrl(it) }
-            val origin = obj.optNullableString("origin")
-                ?.let { raw -> runCatching { QueueEntryOrigin.valueOf(raw) }.getOrNull() }
-                ?: QueueEntryOrigin.DEFAULT
+            val origin =
+                obj
+                    .optNullableString("origin")
+                    ?.let { raw -> runCatching { QueueEntryOrigin.valueOf(raw) }.getOrNull() }
+                    ?: QueueEntryOrigin.DEFAULT
 
             entries.add(
                 QueueEntry(
@@ -331,13 +348,15 @@ internal class AtomicJsonQueueStore(
         } else if (requestedCurrentId != null && requestedCurrentId in validIdSet) {
             resolvedCurrentId = requestedCurrentId
             val maxDur = entries.firstOrNull { it.queueId == resolvedCurrentId }?.durationMs
-            val isEndedOrNearEnd = root.optString("lastPlaybackState") == PlaybackState.ENDED.name ||
-                (maxDur != null && maxDur > 0L && rawPosition >= maxDur - 5_000L)
-            resolvedPosition = when {
-                isEndedOrNearEnd -> 0L
-                maxDur != null && maxDur > 0L -> rawPosition.coerceAtMost(maxDur)
-                else -> rawPosition
-            }
+            val isEndedOrNearEnd =
+                root.optString("lastPlaybackState") == PlaybackState.ENDED.name ||
+                    (maxDur != null && maxDur > 0L && rawPosition >= maxDur - 5_000L)
+            resolvedPosition =
+                when {
+                    isEndedOrNearEnd -> 0L
+                    maxDur != null && maxDur > 0L -> rawPosition.coerceAtMost(maxDur)
+                    else -> rawPosition
+                }
         } else {
             // Selected track was missing/invalid
             // do NOT reuse its position for a different track.
@@ -345,9 +364,11 @@ internal class AtomicJsonQueueStore(
             resolvedPosition = 0L
         }
 
-        val repeatMode = root.optString("repeatMode")
-            .let { raw -> runCatching { RepeatMode.valueOf(raw) }.getOrNull() }
-            ?: RepeatMode.OFF
+        val repeatMode =
+            root
+                .optString("repeatMode")
+                .let { raw -> runCatching { RepeatMode.valueOf(raw) }.getOrNull() }
+                ?: RepeatMode.OFF
 
         val shuffleEnabled = root.optBoolean("shuffleEnabled", false)
         val rawShuffle = root.optJSONArray("shuffleOrder")
@@ -362,48 +383,54 @@ internal class AtomicJsonQueueStore(
             }
         }
         val rawShuffleIdx = root.optInt("shuffleIndex", -1)
-        val resolvedShuffleIdx = if (shuffleEnabled && entries.isNotEmpty() && shuffleOrder.size == entries.size) {
-            val idxByCurrent = resolvedCurrentId?.let { shuffleOrder.indexOf(it) } ?: -1
-            if (idxByCurrent >= 0) idxByCurrent else rawShuffleIdx.coerceIn(0, shuffleOrder.lastIndex)
-        } else {
-            -1
-        }
+        val resolvedShuffleIdx =
+            if (shuffleEnabled && entries.isNotEmpty() && shuffleOrder.size == entries.size) {
+                val idxByCurrent = resolvedCurrentId?.let { shuffleOrder.indexOf(it) } ?: -1
+                if (idxByCurrent >= 0) idxByCurrent else rawShuffleIdx.coerceIn(0, shuffleOrder.lastIndex)
+            } else {
+                -1
+            }
 
-        val lastState = root.optString("lastPlaybackState")
-            .let { raw -> runCatching { PlaybackState.valueOf(raw) }.getOrNull() }
-            ?.let(::sanitizePlaybackStateForPersistence)
-            ?: PlaybackState.IDLE
+        val lastState =
+            root
+                .optString("lastPlaybackState")
+                .let { raw -> runCatching { PlaybackState.valueOf(raw) }.getOrNull() }
+                ?.let(::sanitizePlaybackStateForPersistence)
+                ?: PlaybackState.IDLE
 
         val ctxObj = root.optJSONObject("playbackContext")
-        val playbackContext = if (ctxObj == null) {
-            QueuePlaybackContext.EMPTY
-        } else {
-            val ctxType = ctxObj.optString("type")
-                .let { raw -> runCatching { PlaybackContextType.valueOf(raw) }.getOrNull() }
-                ?: PlaybackContextType.UNSPECIFIED
-            val ctxId = ctxObj.optNullableString("contextId") ?: "unspecified"
-            val usedSeeds = mutableListOf<String>()
-            val rawSeeds = ctxObj.optJSONArray("usedSeedVideoIds")
-            if (rawSeeds != null) {
-                for (i in 0 until rawSeeds.length()) {
-                    val s = rawSeeds.optString(i).trim()
-                    if (s.isNotEmpty() && usedSeeds.size < 50 && s !in usedSeeds) {
-                        usedSeeds.add(s)
+        val playbackContext =
+            if (ctxObj == null) {
+                QueuePlaybackContext.EMPTY
+            } else {
+                val ctxType =
+                    ctxObj
+                        .optString("type")
+                        .let { raw -> runCatching { PlaybackContextType.valueOf(raw) }.getOrNull() }
+                        ?: PlaybackContextType.UNSPECIFIED
+                val ctxId = ctxObj.optNullableString("contextId") ?: "unspecified"
+                val usedSeeds = mutableListOf<String>()
+                val rawSeeds = ctxObj.optJSONArray("usedSeedVideoIds")
+                if (rawSeeds != null) {
+                    for (i in 0 until rawSeeds.length()) {
+                        val s = rawSeeds.optString(i).trim()
+                        if (s.isNotEmpty() && usedSeeds.size < 50 && s !in usedSeeds) {
+                            usedSeeds.add(s)
+                        }
                     }
                 }
+                QueuePlaybackContext(
+                    type = ctxType,
+                    contextId = ctxId,
+                    initialSeedVideoId = ctxObj.optNullableString("initialSeedVideoId"),
+                    usedSeedVideoIds = usedSeeds,
+                    batchesRequested = ctxObj.optInt("batchesRequested", 0).coerceAtLeast(0),
+                    recommendationsAdded = ctxObj.optInt("recommendationsAdded", 0).coerceAtLeast(0),
+                    provider = ctxObj.optNullableString("provider") ?: QueuePlaybackContext.DEFAULT_PROVIDER,
+                    region = ctxObj.optNullableString("region") ?: QueuePlaybackContext.DEFAULT_REGION,
+                    sourceId = ctxObj.optNullableString("sourceId"),
+                )
             }
-            QueuePlaybackContext(
-                type = ctxType,
-                contextId = ctxId,
-                initialSeedVideoId = ctxObj.optNullableString("initialSeedVideoId"),
-                usedSeedVideoIds = usedSeeds,
-                batchesRequested = ctxObj.optInt("batchesRequested", 0).coerceAtLeast(0),
-                recommendationsAdded = ctxObj.optInt("recommendationsAdded", 0).coerceAtLeast(0),
-                provider = ctxObj.optNullableString("provider") ?: QueuePlaybackContext.DEFAULT_PROVIDER,
-                region = ctxObj.optNullableString("region") ?: QueuePlaybackContext.DEFAULT_REGION,
-                sourceId = ctxObj.optNullableString("sourceId"),
-            )
-        }
 
         return PersistedPlaybackSnapshot(
             schemaVersion = version,
@@ -423,7 +450,8 @@ internal class AtomicJsonQueueStore(
 
     private fun sanitizeForWrite(snapshot: PersistedPlaybackSnapshot): PersistedPlaybackSnapshot {
         val seenIds = HashSet<String>()
-        val safePool = ArrayList<QueueEntry>(minOf(snapshot.entries.size, PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES))
+        val safePool =
+            ArrayList<QueueEntry>(minOf(snapshot.entries.size, PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES))
         for (entry in snapshot.entries) {
             if (!seenIds.add(entry.queueId)) continue
             if (!isSafeOriginalSourceUrl(entry.sourceUrl)) continue
@@ -431,48 +459,55 @@ internal class AtomicJsonQueueStore(
         }
         // When capping oversized queues, keep a window around the current track so the
         // active entry and its resume position are never silently discarded.
-        val safeEntries: List<QueueEntry> = if (safePool.size <= PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES) {
-            safePool
-        } else {
-            val currentIdx = safePool.indexOfFirst { it.queueId == snapshot.currentQueueId }.takeIf { it >= 0 } ?: 0
-            val startIdx = (currentIdx - PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES / 2)
-                .coerceIn(0, safePool.size - PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES)
-            safePool.subList(startIdx, startIdx + PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES).toList()
-        }
+        val safeEntries: List<QueueEntry> =
+            if (safePool.size <= PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES) {
+                safePool
+            } else {
+                val currentIdx = safePool.indexOfFirst { it.queueId == snapshot.currentQueueId }.takeIf { it >= 0 } ?: 0
+                val startIdx =
+                    (currentIdx - PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES / 2)
+                        .coerceIn(0, safePool.size - PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES)
+                safePool.subList(startIdx, startIdx + PersistedPlaybackSnapshot.MAX_PERSISTED_ENTRIES).toList()
+            }
         val validIds = safeEntries.mapTo(HashSet(safeEntries.size)) { it.queueId }
         val currentId = snapshot.currentQueueId?.takeIf { it in validIds }
         val pos = if (currentId == null) 0L else snapshot.positionMs.coerceAtLeast(0L)
-        val shuffleOrder = if (snapshot.shuffleEnabled) {
-            val seen = HashSet<String>()
-            snapshot.shuffleOrder.filter { it in validIds && seen.add(it) }
-        } else {
-            emptyList()
-        }
+        val shuffleOrder =
+            if (snapshot.shuffleEnabled) {
+                val seen = HashSet<String>()
+                snapshot.shuffleOrder.filter { it in validIds && seen.add(it) }
+            } else {
+                emptyList()
+            }
         return snapshot.copy(
             schemaVersion = PersistedPlaybackSnapshot.SCHEMA_VERSION,
             entries = safeEntries,
             currentQueueId = currentId,
             positionMs = pos,
             shuffleOrder = if (shuffleOrder.size == safeEntries.size) shuffleOrder else emptyList(),
-            shuffleIndex = if (shuffleOrder.size == safeEntries.size && currentId != null) {
-                shuffleOrder.indexOf(currentId)
-            } else {
-                -1
-            },
+            shuffleIndex =
+                if (shuffleOrder.size == safeEntries.size && currentId != null) {
+                    shuffleOrder.indexOf(currentId)
+                } else {
+                    -1
+                },
             lastPlaybackState = sanitizePlaybackStateForPersistence(snapshot.lastPlaybackState),
         )
     }
 
-    private fun sanitizePlaybackStateForPersistence(state: PlaybackState): PlaybackState = when (state) {
-        PlaybackState.PLAYING,
-        PlaybackState.BUFFERING,
-        PlaybackState.READY,
-        PlaybackState.PAUSED -> PlaybackState.PAUSED
-        PlaybackState.ENDED -> PlaybackState.ENDED
-        PlaybackState.ERROR -> PlaybackState.ERROR
-        PlaybackState.IDLE,
-        PlaybackState.RELEASED -> PlaybackState.IDLE
-    }
+    private fun sanitizePlaybackStateForPersistence(state: PlaybackState): PlaybackState =
+        when (state) {
+            PlaybackState.PLAYING,
+            PlaybackState.BUFFERING,
+            PlaybackState.READY,
+            PlaybackState.PAUSED,
+            -> PlaybackState.PAUSED
+            PlaybackState.ENDED -> PlaybackState.ENDED
+            PlaybackState.ERROR -> PlaybackState.ERROR
+            PlaybackState.IDLE,
+            PlaybackState.RELEASED,
+            -> PlaybackState.IDLE
+        }
 
     private fun JSONObject.optNullableString(key: String): String? {
         if (!has(key) || isNull(key)) return null
@@ -485,18 +520,19 @@ internal class AtomicJsonQueueStore(
         private const val TAG = "AnsimuzQueueStore"
         private const val MAX_ID_LENGTH = 200
 
-        private val SIGNED_URL_PARAMS = setOf(
-            "expire",
-            "expires",
-            "signature",
-            "sig",
-            "lsig",
-            "sparams",
-            "mn",
-            "ms",
-            "token",
-            "policy",
-        )
+        private val SIGNED_URL_PARAMS =
+            setOf(
+                "expire",
+                "expires",
+                "signature",
+                "sig",
+                "lsig",
+                "sparams",
+                "mn",
+                "ms",
+                "token",
+                "policy",
+            )
 
         /**
          * Accepts only valid HTTP(S) provider source URLs and explicitly

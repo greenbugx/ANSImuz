@@ -7,7 +7,6 @@ import org.junit.Test
 import kotlin.random.Random
 
 class QueueRecommendationManagerTest {
-
     private fun entry(
         id: String,
         mediaId: String = id,
@@ -27,31 +26,34 @@ class QueueRecommendationManagerTest {
     @Test
     fun `search playback inserts recommendations ahead of remaining search results and preserves search tail`() {
         val manager = PlaybackQueueManager(Random(1))
-        val searchEntries = (0 until 5).map { i ->
-            entry(
-                id = "s$i",
-                mediaId = "vid_s$i",
-                title = "505 Version $i",
-                artist = "Arctic Monkeys",
-                origin = QueueEntryOrigin.SEARCH_RESULT,
+        val searchEntries =
+            (0 until 5).map { i ->
+                entry(
+                    id = "s$i",
+                    mediaId = "vid_s$i",
+                    title = "505 Version $i",
+                    artist = "Arctic Monkeys",
+                    origin = QueueEntryOrigin.SEARCH_RESULT,
+                )
+            }
+        val ctx =
+            QueuePlaybackContext.create(
+                type = PlaybackContextType.SEARCH_PLAYBACK,
+                initialSeedVideoId = "vid_s0",
             )
-        }
-        val ctx = QueuePlaybackContext.create(
-            type = PlaybackContextType.SEARCH_PLAYBACK,
-            initialSeedVideoId = "vid_s0",
-        )
         assertTrue(manager.replaceQueue(searchEntries, startIndex = 0, newContext = ctx))
         assertEquals(0, manager.playableUpcomingForAutoplay())
 
-        val batch1 = (1..7).map { i ->
-            entry(
-                id = "r$i",
-                mediaId = "vid_r$i",
-                title = "Rec Track $i",
-                artist = "Indie Band $i",
-                origin = QueueEntryOrigin.RECOMMENDATION,
-            )
-        }
+        val batch1 =
+            (1..7).map { i ->
+                entry(
+                    id = "r$i",
+                    mediaId = "vid_r$i",
+                    title = "Rec Track $i",
+                    artist = "Indie Band $i",
+                    origin = QueueEntryOrigin.RECOMMENDATION,
+                )
+            }
         val insert1 = manager.insertRecommendations(ctx.contextId, batch1, usedSeedVideoId = "vid_s0")
         assertTrue(insert1.applied)
         assertEquals(7, insert1.addedCount)
@@ -73,15 +75,16 @@ class QueueRecommendationManagerTest {
         assertEquals(3, manager.playableUpcomingForAutoplay())
 
         // Replenish batch 2 when upcoming priority supply hits 3.
-        val batch2 = (8..14).map { i ->
-            entry(
-                id = "r$i",
-                mediaId = "vid_r$i",
-                title = "Rec Track $i",
-                artist = "Alt Band $i",
-                origin = QueueEntryOrigin.RECOMMENDATION,
-            )
-        }
+        val batch2 =
+            (8..14).map { i ->
+                entry(
+                    id = "r$i",
+                    mediaId = "vid_r$i",
+                    title = "Rec Track $i",
+                    artist = "Alt Band $i",
+                    origin = QueueEntryOrigin.RECOMMENDATION,
+                )
+            }
         val insert2 = manager.insertRecommendations(ctx.contextId, batch2, usedSeedVideoId = "vid_r4")
         assertTrue(insert2.applied)
         assertEquals(7, insert2.addedCount)
@@ -90,9 +93,25 @@ class QueueRecommendationManagerTest {
         val order2 = manager.snapshot().entries.map { it.queueId }
         assertEquals(
             listOf(
-                "s0", "r1", "r2", "r3", "r4", "r5", "r6", "r7",
-                "r8", "r9", "r10", "r11", "r12", "r13", "r14",
-                "s1", "s2", "s3", "s4",
+                "s0",
+                "r1",
+                "r2",
+                "r3",
+                "r4",
+                "r5",
+                "r6",
+                "r7",
+                "r8",
+                "r9",
+                "r10",
+                "r11",
+                "r12",
+                "r13",
+                "r14",
+                "s1",
+                "s2",
+                "s3",
+                "s4",
             ),
             order2,
         )
@@ -104,9 +123,10 @@ class QueueRecommendationManagerTest {
     @Test
     fun `manual play next entries stay ahead of inserted recommendations and ahead of search results`() {
         val manager = PlaybackQueueManager(Random(1))
-        val searchEntries = (0..3).map { i ->
-            entry("s$i", origin = QueueEntryOrigin.SEARCH_RESULT)
-        }
+        val searchEntries =
+            (0..3).map { i ->
+                entry("s$i", origin = QueueEntryOrigin.SEARCH_RESULT)
+            }
         val ctx = QueuePlaybackContext.create(PlaybackContextType.SEARCH_PLAYBACK, initialSeedVideoId = "s0")
         assertTrue(manager.replaceQueue(searchEntries, startIndex = 0, newContext = ctx))
 
@@ -134,32 +154,35 @@ class QueueRecommendationManagerTest {
 
     @Test
     fun `protected collection contexts reject recommendation insertion`() {
-        val excludedTypes = listOf(
-            PlaybackContextType.UNSPECIFIED,
-            PlaybackContextType.ALBUM,
-            PlaybackContextType.PLAYLIST,
-            PlaybackContextType.LIKED_SONGS,
-            PlaybackContextType.USER_PLAYLIST,
-            PlaybackContextType.LIBRARY_COLLECTION,
-            PlaybackContextType.LOCAL_MUSIC,
-            PlaybackContextType.DOWNLOADS,
-        )
+        val excludedTypes =
+            listOf(
+                PlaybackContextType.UNSPECIFIED,
+                PlaybackContextType.ALBUM,
+                PlaybackContextType.PLAYLIST,
+                PlaybackContextType.LIKED_SONGS,
+                PlaybackContextType.USER_PLAYLIST,
+                PlaybackContextType.LIBRARY_COLLECTION,
+                PlaybackContextType.LOCAL_MUSIC,
+                PlaybackContextType.DOWNLOADS,
+            )
 
         for (type in excludedTypes) {
             val manager = PlaybackQueueManager(Random(1))
             val ctx = QueuePlaybackContext.create(type = type, initialSeedVideoId = "vid_1")
-            val tracks = listOf(
-                entry("c1", origin = QueueEntryOrigin.COLLECTION),
-                entry("c2", origin = QueueEntryOrigin.COLLECTION),
-            )
+            val tracks =
+                listOf(
+                    entry("c1", origin = QueueEntryOrigin.COLLECTION),
+                    entry("c2", origin = QueueEntryOrigin.COLLECTION),
+                )
             assertTrue(manager.replaceQueue(tracks, startIndex = 0, newContext = ctx))
             assertFalse("$type should not be eligible", manager.playbackContext().isRecommendationEligible)
             assertEquals(0, manager.playableUpcomingForAutoplay())
 
-            val result = manager.insertRecommendations(
-                expectedContextId = ctx.contextId,
-                recommendations = listOf(entry("r1", origin = QueueEntryOrigin.RECOMMENDATION)),
-            )
+            val result =
+                manager.insertRecommendations(
+                    expectedContextId = ctx.contextId,
+                    recommendations = listOf(entry("r1", origin = QueueEntryOrigin.RECOMMENDATION)),
+                )
             assertFalse("$type must reject insertRecommendations", result.applied)
             assertEquals(2, manager.size())
         }
@@ -174,10 +197,11 @@ class QueueRecommendationManagerTest {
         val albumCtx = QueuePlaybackContext.create(PlaybackContextType.ALBUM, sourceId = "alb_1")
         assertTrue(manager.replaceQueue(listOf(entry("a1", origin = QueueEntryOrigin.COLLECTION)), 0, albumCtx))
 
-        val staleInsert = manager.insertRecommendations(
-            expectedContextId = searchCtx.contextId,
-            recommendations = listOf(entry("r1", origin = QueueEntryOrigin.RECOMMENDATION)),
-        )
+        val staleInsert =
+            manager.insertRecommendations(
+                expectedContextId = searchCtx.contextId,
+                recommendations = listOf(entry("r1", origin = QueueEntryOrigin.RECOMMENDATION)),
+            )
         assertFalse(staleInsert.applied)
         assertFalse(staleInsert.contextMatched)
         assertEquals(listOf("a1"), manager.snapshot().entries.map { it.queueId })
@@ -187,11 +211,12 @@ class QueueRecommendationManagerTest {
     fun `local uri overrides eligible context to LOCAL_MUSIC`() {
         val manager = PlaybackQueueManager(Random(1))
         val eligible = QueuePlaybackContext.create(PlaybackContextType.STANDALONE_SONG, initialSeedVideoId = "local")
-        val localTrack = entry(
-            id = "loc1",
-            sourceUrl = "file:///storage/emulated/0/Music/song.mp3",
-            origin = QueueEntryOrigin.DEFAULT,
-        )
+        val localTrack =
+            entry(
+                id = "loc1",
+                sourceUrl = "file:///storage/emulated/0/Music/song.mp3",
+                origin = QueueEntryOrigin.DEFAULT,
+            )
         assertTrue(manager.replaceQueue(listOf(localTrack), startIndex = 0, newContext = eligible))
         assertEquals(PlaybackContextType.LOCAL_MUSIC, manager.playbackContext().type)
         assertFalse(manager.playbackContext().isRecommendationEligible)
@@ -225,12 +250,13 @@ class QueueRecommendationManagerTest {
         assertEquals("m2", manager.next()?.queueId)
         assertEquals(3, manager.playableUpcomingForAutoplay())
 
-        val incoming = listOf(
-            entry("dup_id", mediaId = "vid_m2", title = "Other"), // duplicate mediaId of current
-            entry("dup_sig", mediaId = "vid_new", title = "Track m3", artist = "Artist m3"), // duplicate signature
-            entry("rec_ok_1", mediaId = "vid_rec1", title = "Fresh 1", artist = "Fresh Artist 1"),
-            entry("rec_ok_2", mediaId = "vid_rec2", title = "Fresh 2", artist = "Fresh Artist 2"),
-        )
+        val incoming =
+            listOf(
+                entry("dup_id", mediaId = "vid_m2", title = "Other"), // duplicate mediaId of current
+                entry("dup_sig", mediaId = "vid_new", title = "Track m3", artist = "Artist m3"), // duplicate signature
+                entry("rec_ok_1", mediaId = "vid_rec1", title = "Fresh 1", artist = "Fresh Artist 1"),
+                entry("rec_ok_2", mediaId = "vid_rec2", title = "Fresh 2", artist = "Fresh Artist 2"),
+            )
         val result = manager.insertRecommendations(ctx.contextId, incoming, usedSeedVideoId = "vid_m2")
         assertTrue(result.applied)
         assertEquals(2, result.addedCount)

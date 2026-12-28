@@ -3,14 +3,14 @@ package com.greenbugx.ansimuz.music
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
-import com.greenbugx.ansimuz.home.HomeFeedRepository
-import com.greenbugx.ansimuz.home.HomeOnlineFeed
-import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
-import com.greenbugx.ansimuz.history.RoomHomeFeedStore
-import com.greenbugx.ansimuz.music.catalog.CatalogUnavailableException
-import com.greenbugx.ansimuz.music.catalog.InnerTubeCatalog
 import com.greenbugx.ansimuz.core.network.BackendHttp
 import com.greenbugx.ansimuz.core.network.BackendHttpException
+import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
+import com.greenbugx.ansimuz.history.RoomHomeFeedStore
+import com.greenbugx.ansimuz.home.HomeFeedRepository
+import com.greenbugx.ansimuz.home.HomeOnlineFeed
+import com.greenbugx.ansimuz.music.catalog.CatalogUnavailableException
+import com.greenbugx.ansimuz.music.catalog.InnerTubeCatalog
 import com.greenbugx.ansimuz.music.monochrome.MonochromeDiscovery
 import com.greenbugx.ansimuz.music.recommendation.QueueRecommendationProvider
 import com.greenbugx.ansimuz.music.recommendation.QueueRecommendationRepository
@@ -44,46 +44,54 @@ import java.util.concurrent.atomic.AtomicReference
  * - Cancelling a returned future suppresses result delivery and stale work.
  * - JSON envelopes keep the shapes the existing catalog and search clients parse.
  */
-class MusicBackendClient(context: Context) {
-
+class MusicBackendClient(
+    context: Context,
+) {
     private val appContext: Context = context.applicationContext
     private val threadCounter = AtomicInteger(0)
-    private val executor: ExecutorService = Executors.newFixedThreadPool(BACKEND_POOL_SIZE) { runnable ->
-        Thread(runnable, "$EXECUTOR_THREAD_NAME-${threadCounter.incrementAndGet()}").apply {
-            isDaemon = true
+    private val executor: ExecutorService =
+        Executors.newFixedThreadPool(BACKEND_POOL_SIZE) { runnable ->
+            Thread(runnable, "$EXECUTOR_THREAD_NAME-${threadCounter.incrementAndGet()}").apply {
+                isDaemon = true
+            }
         }
-    }
 
-    private val streamResolveExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "ansimuz-music-stream-resolve").apply { isDaemon = true }
-    }
-    private val prefetchExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "ansimuz-music-prefetch").apply { isDaemon = true }
-    }
+    private val streamResolveExecutor: ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "ansimuz-music-stream-resolve").apply { isDaemon = true }
+        }
+    private val prefetchExecutor: ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "ansimuz-music-prefetch").apply { isDaemon = true }
+        }
 
     private val http = BackendHttp()
     private val catalog = InnerTubeCatalog(http)
     private val streamResolver: AudioStreamResolver = InnerTubeXStreamResolver(http)
 
     /** Room-backed Home feed cache and recommendation coordinator. */
-    val homeFeed: HomeFeedRepository = HomeFeedRepository(
-        store = RoomHomeFeedStore(
-            ListeningHistoryDatabase.getInstance(appContext).listeningHistoryDao(),
-        ),
-        monochrome = MonochromeDiscovery(http),
-        catalog = catalog,
-        metrics = http.metrics,
-    )
+    val homeFeed: HomeFeedRepository =
+        HomeFeedRepository(
+            store =
+                RoomHomeFeedStore(
+                    ListeningHistoryDatabase.getInstance(appContext).listeningHistoryDao(),
+                ),
+            monochrome = MonochromeDiscovery(http),
+            catalog = catalog,
+            metrics = http.metrics,
+        )
 
-    private val queueRecommendationsRepo = QueueRecommendationRepository(
-        store = RoomHomeFeedStore(
-            ListeningHistoryDatabase.getInstance(appContext).listeningHistoryDao(),
-        ),
-        catalog = catalog,
-        http = http,
-        metrics = http.metrics,
-        negativeSignalStore = SharedPrefsNegativeSignalStore(appContext),
-    )
+    private val queueRecommendationsRepo =
+        QueueRecommendationRepository(
+            store =
+                RoomHomeFeedStore(
+                    ListeningHistoryDatabase.getInstance(appContext).listeningHistoryDao(),
+                ),
+            catalog = catalog,
+            http = http,
+            metrics = http.metrics,
+            negativeSignalStore = SharedPrefsNegativeSignalStore(appContext),
+        )
 
     /** Cached, single-flight recommendation provider for playback queue autoplay. */
     val queueRecommendations: QueueRecommendationProvider
@@ -97,32 +105,34 @@ class MusicBackendClient(context: Context) {
      * Redacted aggregate counters for the debug panel. Stream URLs, headers and
      * identity values are never included.
      */
-    fun getDebugMetrics(): CompletableFuture<BackendDebugMetrics> = submit {
-        val feedMetrics = homeFeed.metrics()
-        BackendDebugMetrics(
-            metadataCacheHitsFresh = feedMetrics.cacheHits.get().toInt(),
-            metadataCacheHitsStale = feedMetrics.staleCacheHits.get().toInt(),
-            metadataCacheMisses = feedMetrics.cacheMisses.get().toInt(),
-            metadataSingleFlightJoined = feedMetrics.singleFlightJoined.get().toInt(),
-            metadataTransportRetries = feedMetrics.retryCount.get().toInt(),
-            metadataCooldownActive = http.isCoolingDown("monochrome") || http.isCoolingDown("ytmusic"),
-            streamCacheEntries = streamResolver.cachedStreamCount(),
-            streamCacheHits = streamResolver.streamCacheHits().toInt(),
-            streamCacheMisses = streamResolver.streamCacheMisses().toInt(),
-            streamSingleFlightJoined = streamResolver.streamSingleFlightJoined().toInt(),
-            probeSuccess = streamResolver.streamResolveSuccesses().toInt(),
-            probeFail = streamResolver.streamResolveFailures().toInt(),
-            cooldownStarts = feedMetrics.cooldownCount.get().toInt(),
-            streamCooldownActive = false,
-            endpointSummary = buildString {
-                append("requests=${feedMetrics.requestCount.get()}")
-                append(", failures=${feedMetrics.failureCount.get()}")
-                append(", rateLimited=${feedMetrics.rateLimitCount.get()}")
-                append(", avgLatencyMs=${feedMetrics.averageLatencyMs}")
-                append(", statusCodes=${feedMetrics.statusSummary().ifEmpty { "none" }}")
-            },
-        )
-    }
+    fun getDebugMetrics(): CompletableFuture<BackendDebugMetrics> =
+        submit {
+            val feedMetrics = homeFeed.metrics()
+            BackendDebugMetrics(
+                metadataCacheHitsFresh = feedMetrics.cacheHits.get().toInt(),
+                metadataCacheHitsStale = feedMetrics.staleCacheHits.get().toInt(),
+                metadataCacheMisses = feedMetrics.cacheMisses.get().toInt(),
+                metadataSingleFlightJoined = feedMetrics.singleFlightJoined.get().toInt(),
+                metadataTransportRetries = feedMetrics.retryCount.get().toInt(),
+                metadataCooldownActive = http.isCoolingDown("monochrome") || http.isCoolingDown("ytmusic"),
+                streamCacheEntries = streamResolver.cachedStreamCount(),
+                streamCacheHits = streamResolver.streamCacheHits().toInt(),
+                streamCacheMisses = streamResolver.streamCacheMisses().toInt(),
+                streamSingleFlightJoined = streamResolver.streamSingleFlightJoined().toInt(),
+                probeSuccess = streamResolver.streamResolveSuccesses().toInt(),
+                probeFail = streamResolver.streamResolveFailures().toInt(),
+                cooldownStarts = feedMetrics.cooldownCount.get().toInt(),
+                streamCooldownActive = false,
+                endpointSummary =
+                    buildString {
+                        append("requests=${feedMetrics.requestCount.get()}")
+                        append(", failures=${feedMetrics.failureCount.get()}")
+                        append(", rateLimited=${feedMetrics.rateLimitCount.get()}")
+                        append(", avgLatencyMs=${feedMetrics.averageLatencyMs}")
+                        append(", statusCodes=${feedMetrics.statusSummary().ifEmpty { "none" }}")
+                    },
+            )
+        }
 
     /**
      * Offline check of the native backend: identifier matching, envelope shapes
@@ -130,49 +140,53 @@ class MusicBackendClient(context: Context) {
      * performed here.
      * Playback exercises it on the real device.
      */
-    fun runSelfTest(): CompletableFuture<SelfTestReport> = submit {
-        val startedAt = System.currentTimeMillis()
-        val checks = mutableListOf<String>()
-        val sample = com.greenbugx.ansimuz.music.identity.CatalogCandidate(
-            videoId = "dQw4w9WgXcQ",
-            title = "Sample Song",
-            artistNames = listOf("Sample Artist"),
-            albumTitle = null,
-            durationMs = 200_000L,
-        )
-        val match = com.greenbugx.ansimuz.music.identity.TrackMatcher.bestMatch(
-            title = "Sample Song",
-            artistNames = listOf("Sample Artist"),
-            durationMs = 200_000L,
-            candidates = listOf(sample),
-        )
-        checks.add(if (match != null) "match:ok" else "match:failed")
-        val parsed = com.greenbugx.ansimuz.music.monochrome.MonochromeDiscovery.parseRadio(
-            """{"tracks":[{"trackId":"x:test","title":"T","artistNames":["A"],"duration":1000}]}""",
-        )
-        checks.add(if (parsed.size == 1) "monochrome-parser:ok" else "monochrome-parser:failed")
-        checks.add(
-            if (InnerTubeXStreamResolver.videoIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ") ==
-                "dQw4w9WgXcQ"
-            ) {
-                "video-id:ok"
-            } else {
-                "video-id:failed"
-            },
-        )
-        val passed = checks.none { it.endsWith("failed") }
-        SelfTestReport(
-            ytdlpVersion = "InnerTubeX ${InnerTubeXStreamResolver.LIBRARY_VERSION}",
-            ejsVersion = "n/a (native)",
-            jsRuntime = "quackjs (hosted)",
-            jsRuntimeEngine = "quackjs",
-            jsRuntimeVersion = "0.1.4",
-            jsRuntimePath = null,
-            solverOutput = "${if (passed) "PASS" else "FAIL"} ${checks.joinToString(" ")}",
-            ytdlpBinaryNeeded = false,
-            elapsedMs = System.currentTimeMillis() - startedAt,
-        )
-    }
+    fun runSelfTest(): CompletableFuture<SelfTestReport> =
+        submit {
+            val startedAt = System.currentTimeMillis()
+            val checks = mutableListOf<String>()
+            val sample =
+                com.greenbugx.ansimuz.music.identity.CatalogCandidate(
+                    videoId = "dQw4w9WgXcQ",
+                    title = "Sample Song",
+                    artistNames = listOf("Sample Artist"),
+                    albumTitle = null,
+                    durationMs = 200_000L,
+                )
+            val match =
+                com.greenbugx.ansimuz.music.identity.TrackMatcher.bestMatch(
+                    title = "Sample Song",
+                    artistNames = listOf("Sample Artist"),
+                    durationMs = 200_000L,
+                    candidates = listOf(sample),
+                )
+            checks.add(if (match != null) "match:ok" else "match:failed")
+            val parsed =
+                com.greenbugx.ansimuz.music.monochrome.MonochromeDiscovery.parseRadio(
+                    """{"tracks":[{"trackId":"x:test","title":"T","artistNames":["A"],"duration":1000}]}""",
+                )
+            checks.add(if (parsed.size == 1) "monochrome-parser:ok" else "monochrome-parser:failed")
+            checks.add(
+                if (InnerTubeXStreamResolver.videoIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ") ==
+                    "dQw4w9WgXcQ"
+                ) {
+                    "video-id:ok"
+                } else {
+                    "video-id:failed"
+                },
+            )
+            val passed = checks.none { it.endsWith("failed") }
+            SelfTestReport(
+                ytdlpVersion = "InnerTubeX ${InnerTubeXStreamResolver.LIBRARY_VERSION}",
+                ejsVersion = "n/a (native)",
+                jsRuntime = "quackjs (hosted)",
+                jsRuntimeEngine = "quackjs",
+                jsRuntimeVersion = "0.1.4",
+                jsRuntimePath = null,
+                solverOutput = "${if (passed) "PASS" else "FAIL"} ${checks.joinToString(" ")}",
+                ytdlpBinaryNeeded = false,
+                elapsedMs = System.currentTimeMillis() - startedAt,
+            )
+        }
 
     /**
      * Resolves a YouTube or YouTube Music URL into a playable audio stream plus
@@ -185,36 +199,40 @@ class MusicBackendClient(context: Context) {
     ): CompletableFuture<ResolvedAudioStream> {
         val cancelled = AtomicBoolean(false)
         val jobRef = AtomicReference<kotlinx.coroutines.Job?>(null)
-        val future = object : CompletableFuture<ResolvedAudioStream>() {
-            override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
-                cancelled.set(true)
-                jobRef.get()?.cancel()
-                return super.cancel(mayInterruptIfRunning)
+        val future =
+            object : CompletableFuture<ResolvedAudioStream>() {
+                override fun cancel(mayInterruptIfRunning: Boolean): Boolean {
+                    cancelled.set(true)
+                    jobRef.get()?.cancel()
+                    return super.cancel(mayInterruptIfRunning)
+                }
             }
-        }
         val targetExecutor = if (background) prefetchExecutor else streamResolveExecutor
         targetExecutor.execute {
             if (cancelled.get() || future.isCancelled) return@execute
             try {
-                val videoId = InnerTubeXStreamResolver.videoIdFromUrl(url)
-                    ?: throw MusicBackendException(
-                        MusicBackendErrorType.INVALID_URL,
-                        "The requested item has no valid YouTube video id.",
-                    )
-                val stream = try {
-                    runBlocking {
-                        val deferred = async {
-                            if (forceRefresh) streamResolver.evict(videoId)
-                            streamResolver.resolve(videoId, dataSaver = isMeteredNetwork())
+                val videoId =
+                    InnerTubeXStreamResolver.videoIdFromUrl(url)
+                        ?: throw MusicBackendException(
+                            MusicBackendErrorType.INVALID_URL,
+                            "The requested item has no valid YouTube video id.",
+                        )
+                val stream =
+                    try {
+                        runBlocking {
+                            val deferred =
+                                async {
+                                    if (forceRefresh) streamResolver.evict(videoId)
+                                    streamResolver.resolve(videoId, dataSaver = isMeteredNetwork())
+                                }
+                            jobRef.set(deferred)
+                            if (cancelled.get() || future.isCancelled) deferred.cancel()
+                            deferred.await()
                         }
-                        jobRef.set(deferred)
-                        if (cancelled.get() || future.isCancelled) deferred.cancel()
-                        deferred.await()
+                    } catch (cancelledError: CancellationException) {
+                        future.cancel(true)
+                        return@execute
                     }
-                } catch (cancelledError: CancellationException) {
-                    future.cancel(true)
-                    return@execute
-                }
                 if (!cancelled.get() && !future.isCancelled) {
                     future.complete(stream)
                 }
@@ -243,29 +261,32 @@ class MusicBackendClient(context: Context) {
     ): CompletableFuture<ResolvedAudioStream> =
         resolveYouTubeStream(url = url, background = background, forceRefresh = true)
 
-    private fun isMeteredNetwork(): Boolean = runCatching {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        cm?.isActiveNetworkMetered == true
-    }.getOrDefault(false)
+    private fun isMeteredNetwork(): Boolean =
+        runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.isActiveNetworkMetered == true
+        }.getOrDefault(false)
 
-    private fun resolverStatus(): ResolverStatus = ResolverStatus(
-        initialized = true,
-        pythonVersion = "kotlin-native",
-        sysPlatform = "android/${Build.VERSION.RELEASE}",
-        machine = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown",
-        ytdlpVersion = "InnerTubeX ${InnerTubeXStreamResolver.LIBRARY_VERSION}",
-        ytdlpBundleAge = null,
-        ejsVersion = "n/a (native)",
-        jsRuntime = JsRuntimeStatus(
-            mode = "hosted",
-            engine = "quackjs",
-            version = "0.1.4",
-            path = null,
-            available = true,
-            supported = true,
-            selfTestPassed = false,
-        ),
-    )
+    private fun resolverStatus(): ResolverStatus =
+        ResolverStatus(
+            initialized = true,
+            pythonVersion = "kotlin-native",
+            sysPlatform = "android/${Build.VERSION.RELEASE}",
+            machine = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown",
+            ytdlpVersion = "InnerTubeX ${InnerTubeXStreamResolver.LIBRARY_VERSION}",
+            ytdlpBundleAge = null,
+            ejsVersion = "n/a (native)",
+            jsRuntime =
+                JsRuntimeStatus(
+                    mode = "hosted",
+                    engine = "quackjs",
+                    version = "0.1.4",
+                    path = null,
+                    available = true,
+                    supported = true,
+                    selfTestPassed = false,
+                ),
+        )
 
     // JSON methods consumed by MusicSearchClient and MusicCatalogClient
 
@@ -273,17 +294,19 @@ class MusicBackendClient(context: Context) {
         query: String,
         providerId: String,
         limit: Int,
-    ): CompletableFuture<String> = submitJson {
-        if (providerId.trim().lowercase() != "ytmusic") {
-            errorEnvelope("UnsupportedProviderError", "Only YouTube Music search is supported.")
-        } else {
-            catalog.searchJson(query, limit)
+    ): CompletableFuture<String> =
+        submitJson {
+            if (providerId.trim().lowercase() != "ytmusic") {
+                errorEnvelope("UnsupportedProviderError", "Only YouTube Music search is supported.")
+            } else {
+                catalog.searchJson(query, limit)
+            }
         }
-    }
 
-    internal fun getArtistJson(artistId: String): CompletableFuture<String> = submitJson {
-        catalog.artistJson(artistId)
-    }
+    internal fun getArtistJson(artistId: String): CompletableFuture<String> =
+        submitJson {
+            catalog.artistJson(artistId)
+        }
 
     internal fun getArtistAlbumsJson(
         artistId: String,
@@ -291,17 +314,20 @@ class MusicBackendClient(context: Context) {
         browseId: String?,
         params: String?,
         section: String,
-    ): CompletableFuture<String> = submitJson {
-        catalog.artistAlbumsJson(artistId, limit, browseId, params, section)
-    }
+    ): CompletableFuture<String> =
+        submitJson {
+            catalog.artistAlbumsJson(artistId, limit, browseId, params, section)
+        }
 
-    internal fun getAlbumJson(albumId: String): CompletableFuture<String> = submitJson {
-        homeFeed.getAlbumJson(albumId)
-    }
+    internal fun getAlbumJson(albumId: String): CompletableFuture<String> =
+        submitJson {
+            homeFeed.getAlbumJson(albumId)
+        }
 
-    internal fun getSongAbout(videoId: String): CompletableFuture<SongAboutDetails> = submit {
-        runBlocking { catalog.songAboutDetails(videoId) }
-    }
+    internal fun getSongAbout(videoId: String): CompletableFuture<SongAboutDetails> =
+        submit {
+            runBlocking { catalog.songAboutDetails(videoId) }
+        }
 
     /**
      * Monochrome catalog search for Home mood tabs: one bounded request builds
@@ -312,27 +338,28 @@ class MusicBackendClient(context: Context) {
         query: String,
         limit: Int,
         forceRefresh: Boolean = false,
-    ): CompletableFuture<String> = submitJson {
-        homeFeed.searchMoodFeedJson(query, limit, forceRefresh)
-    }
+    ): CompletableFuture<String> =
+        submitJson {
+            homeFeed.searchMoodFeedJson(query, limit, forceRefresh)
+        }
 
     internal fun getPlaylistJson(
         playlistId: String,
         limit: Int,
         offset: Int,
         forceRefresh: Boolean = false,
-    ): CompletableFuture<String> = submitJson {
-        catalog.playlistJson(playlistId, limit, offset)
-    }
+    ): CompletableFuture<String> =
+        submitJson {
+            catalog.playlistJson(playlistId, limit, offset)
+        }
 
     internal fun getHomeJson(
         limit: Int = 8,
         forceRefresh: Boolean = false,
     ): CompletableFuture<String> = feedJson(forceRefresh, limit) { it.homeJson }
 
-    internal fun getExploreJson(
-        forceRefresh: Boolean = false,
-    ): CompletableFuture<String> = feedJson(forceRefresh, null) { it.exploreJson }
+    internal fun getExploreJson(forceRefresh: Boolean = false): CompletableFuture<String> =
+        feedJson(forceRefresh, null) { it.exploreJson }
 
     internal fun getHomeFeedJson(
         limit: Int = 8,
@@ -362,28 +389,34 @@ class MusicBackendClient(context: Context) {
         }
     }
 
-    internal fun getMetadataCacheStatsJson(): CompletableFuture<String> = getDebugMetrics()
-        .thenApply { metrics ->
-            JSONObject().apply {
-                put("ok", true)
-                put("hitsFresh", metrics.metadataCacheHitsFresh)
-                put("hitsStale", metrics.metadataCacheHitsStale)
-                put("misses", metrics.metadataCacheMisses)
-                put("singleFlightJoined", metrics.metadataSingleFlightJoined)
-                put("cooldownActive", metrics.metadataCooldownActive)
-            }.toString()
-        }
+    internal fun getMetadataCacheStatsJson(): CompletableFuture<String> =
+        getDebugMetrics()
+            .thenApply { metrics ->
+                JSONObject()
+                    .apply {
+                        put("ok", true)
+                        put("hitsFresh", metrics.metadataCacheHitsFresh)
+                        put("hitsStale", metrics.metadataCacheHitsStale)
+                        put("misses", metrics.metadataCacheMisses)
+                        put("singleFlightJoined", metrics.metadataSingleFlightJoined)
+                        put("cooldownActive", metrics.metadataCooldownActive)
+                    }.toString()
+            }
 
     private fun feedJson(
         forceRefresh: Boolean,
         limit: Int?,
         selector: (HomeOnlineFeed) -> String?,
-    ): CompletableFuture<String> = homeFeed.load(forceRefresh).thenApply { feed ->
-        val envelope = selector(feed) ?: emptyFeedEnvelope()
-        if (limit == null) envelope else trimSections(envelope, limit)
-    }
+    ): CompletableFuture<String> =
+        homeFeed.load(forceRefresh).thenApply { feed ->
+            val envelope = selector(feed) ?: emptyFeedEnvelope()
+            if (limit == null) envelope else trimSections(envelope, limit)
+        }
 
-    private fun trimSections(envelope: String, limit: Int): String {
+    private fun trimSections(
+        envelope: String,
+        limit: Int,
+    ): String {
         val bounded = limit.coerceIn(1, MAX_FEED_SECTION_ITEMS)
         return try {
             val root = JSONObject(envelope)
@@ -439,48 +472,57 @@ class MusicBackendClient(context: Context) {
         return future
     }
 
-    private fun submitJson(operation: suspend () -> String): CompletableFuture<String> = submit {
-        try {
-            runBlocking { operation() }
-        } catch (error: BackendHttpException) {
-            throw MusicBackendException(
-                errorType = mapHttpError(error),
-                message = error.message ?: "Music backend request failed.",
-                cause = error,
-            )
-        } catch (error: CatalogUnavailableException) {
-            throw MusicBackendException(
-                errorType = MusicBackendErrorType.TRACK_NOT_FOUND,
-                message = error.message ?: "Catalog item is unavailable.",
-                cause = error,
-            )
+    private fun submitJson(operation: suspend () -> String): CompletableFuture<String> =
+        submit {
+            try {
+                runBlocking { operation() }
+            } catch (error: BackendHttpException) {
+                throw MusicBackendException(
+                    errorType = mapHttpError(error),
+                    message = error.message ?: "Music backend request failed.",
+                    cause = error,
+                )
+            } catch (error: CatalogUnavailableException) {
+                throw MusicBackendException(
+                    errorType = MusicBackendErrorType.TRACK_NOT_FOUND,
+                    message = error.message ?: "Catalog item is unavailable.",
+                    cause = error,
+                )
+            }
         }
-    }
 
-    private fun mapHttpError(error: BackendHttpException): MusicBackendErrorType = when (error.kind) {
-        BackendHttpException.Kind.RATE_LIMITED -> MusicBackendErrorType.RATE_LIMITED
-        BackendHttpException.Kind.NETWORK, BackendHttpException.Kind.TIMEOUT ->
-            MusicBackendErrorType.NETWORK_ERROR
-        BackendHttpException.Kind.NOT_FOUND -> MusicBackendErrorType.TRACK_NOT_FOUND
-        BackendHttpException.Kind.UNAUTHORIZED -> MusicBackendErrorType.AUTHENTICATION_ERROR
-        BackendHttpException.Kind.RESPONSE_TOO_LARGE,
-        BackendHttpException.Kind.MALFORMED,
-        -> MusicBackendErrorType.PROVIDER_ERROR
-        BackendHttpException.Kind.CANCELLED -> MusicBackendErrorType.BRIDGE_ERROR
-        BackendHttpException.Kind.SERVER_ERROR -> MusicBackendErrorType.NETWORK_ERROR
-    }
+    private fun mapHttpError(error: BackendHttpException): MusicBackendErrorType =
+        when (error.kind) {
+            BackendHttpException.Kind.RATE_LIMITED -> MusicBackendErrorType.RATE_LIMITED
+            BackendHttpException.Kind.NETWORK, BackendHttpException.Kind.TIMEOUT ->
+                MusicBackendErrorType.NETWORK_ERROR
+            BackendHttpException.Kind.NOT_FOUND -> MusicBackendErrorType.TRACK_NOT_FOUND
+            BackendHttpException.Kind.UNAUTHORIZED -> MusicBackendErrorType.AUTHENTICATION_ERROR
+            BackendHttpException.Kind.RESPONSE_TOO_LARGE,
+            BackendHttpException.Kind.MALFORMED,
+            -> MusicBackendErrorType.PROVIDER_ERROR
+            BackendHttpException.Kind.CANCELLED -> MusicBackendErrorType.BRIDGE_ERROR
+            BackendHttpException.Kind.SERVER_ERROR -> MusicBackendErrorType.NETWORK_ERROR
+        }
 
-    private fun emptyFeedEnvelope(): String = JSONObject().apply {
-        put("ok", true)
-        put("cacheStatus", "MISS")
-        put("sections", org.json.JSONArray())
-    }.toString()
+    private fun emptyFeedEnvelope(): String =
+        JSONObject()
+            .apply {
+                put("ok", true)
+                put("cacheStatus", "MISS")
+                put("sections", org.json.JSONArray())
+            }.toString()
 
-    private fun errorEnvelope(errorType: String, message: String): String = JSONObject().apply {
-        put("ok", false)
-        put("errorType", errorType)
-        put("error", message)
-    }.toString()
+    private fun errorEnvelope(
+        errorType: String,
+        message: String,
+    ): String =
+        JSONObject()
+            .apply {
+                put("ok", false)
+                put("errorType", errorType)
+                put("error", message)
+            }.toString()
 
     companion object {
         private const val EXECUTOR_THREAD_NAME = "ansimuz-music-backend"
@@ -491,8 +533,9 @@ class MusicBackendClient(context: Context) {
         internal const val FEED_TIMEOUT_SECONDS = 90L
 
         /** Timeout helper kept for callers that block on backend futures. */
-        fun awaitJson(future: CompletableFuture<String>): String? = runCatching {
-            future.get(FEED_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        }.getOrNull()
+        fun awaitJson(future: CompletableFuture<String>): String? =
+            runCatching {
+                future.get(FEED_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }.getOrNull()
     }
 }

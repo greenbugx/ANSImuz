@@ -22,7 +22,6 @@ import com.greenbugx.ansimuz.ui.state.ThemePreference
 import com.greenbugx.ansimuz.ui.theme.AnsimuzTheme
 
 class MainActivity : ComponentActivity() {
-
     private lateinit var viewModel: AnsimuzAppViewModel
     private var warmupScheduled = false
 
@@ -33,11 +32,12 @@ class MainActivity : ComponentActivity() {
         viewModel = ViewModelProvider(this)[AnsimuzAppViewModel::class.java]
 
         setContent {
-            val darkTheme = when (viewModel.settingsState.themePreference) {
-                ThemePreference.SYSTEM -> isSystemInDarkTheme()
-                ThemePreference.LIGHT -> false
-                ThemePreference.DARK -> true
-            }
+            val darkTheme =
+                when (viewModel.settingsState.themePreference) {
+                    ThemePreference.SYSTEM -> isSystemInDarkTheme()
+                    ThemePreference.LIGHT -> false
+                    ThemePreference.DARK -> true
+                }
             val view = LocalView.current
             val lastDarkApplied = remember { arrayOfNulls<Boolean>(1) }
             SideEffect {

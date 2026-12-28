@@ -57,11 +57,6 @@ import com.greenbugx.ansimuz.playback.PlaybackState
 import com.greenbugx.ansimuz.playback.QueueEntry
 import com.greenbugx.ansimuz.ui.navigation.AnsimuzDestination
 import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
-import com.greenbugx.ansimuz.ui.theme.DockOnSurface
-import com.greenbugx.ansimuz.ui.theme.DockOnSurfaceMuted
-import com.greenbugx.ansimuz.ui.theme.DockOutline
-import com.greenbugx.ansimuz.ui.theme.DockSurface
-import com.greenbugx.ansimuz.ui.theme.DockSurfaceElevated
 import com.greenbugx.ansimuz.ui.theme.performSubtleTick
 import com.greenbugx.ansimuz.ui.theme.pressScale
 import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
@@ -107,10 +102,11 @@ fun MorphingBottomDock(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
             AnimatedVisibility(
                 visible = hasActiveTrack,
@@ -174,55 +170,55 @@ private fun MiniPlayerBar(
     val currentOnDragDelta by rememberUpdatedState(onDragDelta)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val title = activeEntry?.title ?: playback.activeStream?.title ?: "Loading track"
-    val subtitle = activeEntry?.artist?.takeIf { it.isNotBlank() }
-        ?: when {
-            isResolving -> "Resolving stream…"
-            playback.state == PlaybackState.BUFFERING -> "Buffering…"
-            playback.state == PlaybackState.ERROR -> playback.lastError?.message ?: "Playback error"
-            playback.state == PlaybackState.PAUSED -> "Paused"
-            else -> "Playing"
-        }
+    val subtitle =
+        activeEntry?.artist?.takeIf { it.isNotBlank() }
+            ?: when {
+                isResolving -> "Resolving stream…"
+                playback.state == PlaybackState.BUFFERING -> "Buffering…"
+                playback.state == PlaybackState.ERROR -> playback.lastError?.message ?: "Playback error"
+                playback.state == PlaybackState.PAUSED -> "Paused"
+                else -> "Playing"
+            }
     val durationMs = playback.durationMs ?: activeEntry?.durationMs ?: 0L
 
     // No outer RoundedCornerShape clip here so the circular control buttons never get clipped.
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("mini_player")
-            .semantics { contentDescription = "Open now playing: $title" }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onOpenFullPlayer,
-            )
-            .pointerInput(Unit) {
-                val velocityTracker = VelocityTracker()
-                var totalDrag = 0f
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        totalDrag = 0f
-                        velocityTracker.resetTracking()
-                    },
-                    onDragEnd = {
-                        val velY = velocityTracker.calculateVelocity().y
-                        val dragEnd = currentOnDragEnd
-                        if (dragEnd != null) {
-                            dragEnd(velY)
-                        } else if (totalDrag < -60f || velY < -600f) {
-                            currentOnOpenFullPlayer()
-                        }
-                    },
-                    onDragCancel = {
-                        currentOnDragEnd?.invoke(0f)
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        totalDrag += dragAmount
-                        currentOnDragDelta?.invoke(dragAmount)
-                    },
-                )
-            }
-            .padding(vertical = 2.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("mini_player")
+                .semantics { contentDescription = "Open now playing: $title" }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenFullPlayer,
+                ).pointerInput(Unit) {
+                    val velocityTracker = VelocityTracker()
+                    var totalDrag = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            totalDrag = 0f
+                            velocityTracker.resetTracking()
+                        },
+                        onDragEnd = {
+                            val velY = velocityTracker.calculateVelocity().y
+                            val dragEnd = currentOnDragEnd
+                            if (dragEnd != null) {
+                                dragEnd(velY)
+                            } else if (totalDrag < -60f || velY < -600f) {
+                                currentOnOpenFullPlayer()
+                            }
+                        },
+                        onDragCancel = {
+                            currentOnDragEnd?.invoke(0f)
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            totalDrag += dragAmount
+                            currentOnDragDelta?.invoke(dragAmount)
+                        },
+                    )
+                }.padding(vertical = 2.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -241,14 +237,14 @@ private fun MiniPlayerBar(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                 crossfade = false,
-                modifier = Modifier
-                    .size(44.dp)
-                    .onPlaced { coords ->
-                        if (coords.isAttached) {
-                            onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
-                        }
-                    }
-                    .graphicsLayer { alpha = artworkAlphaProvider?.invoke() ?: artworkAlpha },
+                modifier =
+                    Modifier
+                        .size(44.dp)
+                        .onPlaced { coords ->
+                            if (coords.isAttached) {
+                                onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
+                            }
+                        }.graphicsLayer { alpha = artworkAlphaProvider?.invoke() ?: artworkAlpha },
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -263,11 +259,12 @@ private fun MiniPlayerBar(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (playback.state == PlaybackState.ERROR) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color =
+                        if (playback.state == PlaybackState.ERROR) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -280,20 +277,20 @@ private fun MiniPlayerBar(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .size(42.dp)
-                    .pressScale(playInteraction, pressedScale = 0.9f)
-                    .semantics {
-                        contentDescription = if (playback.isPlaying) "Pause" else "Play"
-                    }
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = playInteraction,
-                        indication = null,
-                    ) {
-                        haptics.performSubtleTick()
-                        onTogglePlayPause()
-                    },
+                modifier =
+                    Modifier
+                        .size(42.dp)
+                        .pressScale(playInteraction, pressedScale = 0.9f)
+                        .semantics {
+                            contentDescription = if (playback.isPlaying) "Pause" else "Play"
+                        }.clip(CircleShape)
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = null,
+                        ) {
+                            haptics.performSubtleTick()
+                            onTogglePlayPause()
+                        },
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     if (isResolving || playback.state == PlaybackState.BUFFERING) {
@@ -318,17 +315,18 @@ private fun MiniPlayerBar(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .size(42.dp)
-                    .pressScale(nextInteraction, pressedScale = 0.9f)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = nextInteraction,
-                        indication = null,
-                    ) {
-                        haptics.performSubtleTick()
-                        onNext()
-                    },
+                modifier =
+                    Modifier
+                        .size(42.dp)
+                        .pressScale(nextInteraction, pressedScale = 0.9f)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = nextInteraction,
+                            indication = null,
+                        ) {
+                            haptics.performSubtleTick()
+                            onNext()
+                        },
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -343,23 +341,31 @@ private fun MiniPlayerBar(
         Spacer(Modifier.height(10.dp))
         // Clean slim progress bar inside the dock (GPU scaleX transform - zero relayout).
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(3.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color(0xFF2B2B31)),
-        ) {
-            Box(
-                modifier = Modifier
+            modifier =
+                Modifier
                     .fillMaxWidth()
                     .height(3.dp)
-                    .graphicsLayer {
-                        val posMs = positionProvider?.invoke() ?: livePositionMs
-                        val frac = if (durationMs > 0L) (posMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                        transformOrigin = TransformOrigin(0f, 0.5f)
-                        scaleX = frac
-                    }
-                    .background(MaterialTheme.colorScheme.onSurface),
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFF2B2B31)),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .graphicsLayer {
+                            val posMs = positionProvider?.invoke() ?: livePositionMs
+                            val frac =
+                                if (durationMs >
+                                    0L
+                                ) {
+                                    (posMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            scaleX = frac
+                        }.background(MaterialTheme.colorScheme.onSurface),
             )
         }
         Spacer(Modifier.height(2.dp))
@@ -372,10 +378,11 @@ private fun DockNavBar(
     onSelectTab: (AnsimuzDestination) -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("bottom_navbar")
-            .padding(vertical = 2.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("bottom_navbar")
+                .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -428,14 +435,15 @@ private fun DockNavItem(
         color = bgColor,
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .pressScale(interactionSource, pressedScale = 0.94f)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
+        modifier =
+            Modifier
+                .pressScale(interactionSource, pressedScale = 0.94f)
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),

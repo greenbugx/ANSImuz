@@ -7,6 +7,9 @@ lottieCompose = "6.7.1"
 media3 = "1.11.1"
 room = "2.8.5"
 ksp = "2.3.16"
+desugarJdkLibs = "2.1.5"
+detekt = "2.0.0-alpha.8"
+ktlintGradle = "15.0.1"
 # Pinned to the post-v0.14.0 commit containing PR #64 (visionOS connection/visitor recovery)
 # and PR #66 (preserve HTTP status on refused responses with Content-Length). JitPack accepts
 # the full commit SHA as a version coordinate; do not replace with a floating version.
@@ -48,9 +51,12 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
+detekt-cli = { group = "dev.detekt", name = "detekt-cli", version.ref = "detekt" }
+desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 androidx-room = { id = "androidx.room", version.ref = "room" }
+ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradle" }

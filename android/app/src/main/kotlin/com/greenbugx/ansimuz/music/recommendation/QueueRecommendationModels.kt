@@ -48,16 +48,17 @@ data class RecommendedTrackCandidate(
     val baseRankIndex: Int = 0,
     val sourceKind: String = "ytmusic_radio",
 ) {
-    fun toQueueEntry(): QueueEntry = QueueEntry.create(
-        sourceUrl = sourceUrl,
-        mediaId = videoId,
-        title = title,
-        artist = artist.takeIf { it.isNotBlank() },
-        album = album?.takeIf { it.isNotBlank() },
-        durationMs = durationMs?.takeIf { it > 0L },
-        artworkUri = artworkUrl?.takeIf { it.isNotBlank() },
-        origin = QueueEntryOrigin.RECOMMENDATION,
-    )
+    fun toQueueEntry(): QueueEntry =
+        QueueEntry.create(
+            sourceUrl = sourceUrl,
+            mediaId = videoId,
+            title = title,
+            artist = artist.takeIf { it.isNotBlank() },
+            album = album?.takeIf { it.isNotBlank() },
+            durationMs = durationMs?.takeIf { it > 0L },
+            artworkUri = artworkUrl?.takeIf { it.isNotBlank() },
+            origin = QueueEntryOrigin.RECOMMENDATION,
+        )
 }
 
 /**
@@ -106,10 +107,27 @@ enum class NegativeSignalReason {
  * memory while Android production persists across restarts.
  */
 interface NegativeRecommendationSignalStore {
-    fun recordFastSkip(videoId: String?, title: String?, artist: String?)
-    fun recordDislikedOrRemoved(videoId: String?, title: String?, artist: String?)
-    fun clearNegativeSignal(videoId: String?, title: String?, artist: String?)
+    fun recordFastSkip(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    )
+
+    fun recordDislikedOrRemoved(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    )
+
+    fun clearNegativeSignal(
+        videoId: String?,
+        title: String?,
+        artist: String?,
+    )
+
     fun dislikedVideoIds(): Set<String>
+
     fun dislikedSignatures(): Set<String>
+
     fun fastSkippedVideoIds(): Set<String>
 }

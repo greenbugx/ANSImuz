@@ -13,7 +13,6 @@ import com.greenbugx.ansimuz.lyrics.SyncType
  * and strict payload/line/word bounds.
  */
 internal object LyricsfileParser {
-
     internal const val MAX_INPUT_CHARS = 3 * 1024 * 1024
     internal const val MAX_LINES = 5_000
     internal const val MAX_WORDS_PER_LINE = 1_000
@@ -58,7 +57,11 @@ internal object LyricsfileParser {
         fun finishWord() {
             val w = currWord
             currWord = null
-            if (w != null && w.text.isNotEmpty() && currWords.size < MAX_WORDS_PER_LINE && totalWords < MAX_TOTAL_WORDS) {
+            if (w != null &&
+                w.text.isNotEmpty() &&
+                currWords.size < MAX_WORDS_PER_LINE &&
+                totalWords < MAX_TOTAL_WORDS
+            ) {
                 currWords += w
                 totalWords++
             }
@@ -74,39 +77,42 @@ internal object LyricsfileParser {
 
             if (line == null || parsedLines.size >= MAX_LINES) return
 
-            val builtWords: List<LyricWord> = if (collectedWords.isNotEmpty()) {
-                for (i in 0 until collectedWords.size - 1) {
-                    val nextStart = collectedWords[i + 1].startMs
-                    if (collectedWords[i].endMs == null && nextStart != null) {
-                        collectedWords[i].endMs = nextStart
+            val builtWords: List<LyricWord> =
+                if (collectedWords.isNotEmpty()) {
+                    for (i in 0 until collectedWords.size - 1) {
+                        val nextStart = collectedWords[i + 1].startMs
+                        if (collectedWords[i].endMs == null && nextStart != null) {
+                            collectedWords[i].endMs = nextStart
+                        }
                     }
+                    if (collectedWords.last().endMs == null) {
+                        collectedWords.last().endMs = line.endMs
+                    }
+                    collectedWords.map { w ->
+                        LyricWord(
+                            text = w.text,
+                            startMs = w.startMs,
+                            endMs = w.endMs,
+                            syllables = emptyList(),
+                        )
+                    }
+                } else {
+                    line.text
+                        .split(MULTI_WHITESPACE)
+                        .filter { it.isNotEmpty() }
+                        .take(MAX_WORDS_PER_LINE)
+                        .map { tok -> LyricWord(text = tok) }
                 }
-                if (collectedWords.last().endMs == null) {
-                    collectedWords.last().endMs = line.endMs
-                }
-                collectedWords.map { w ->
-                    LyricWord(
-                        text = w.text,
-                        startMs = w.startMs,
-                        endMs = w.endMs,
-                        syllables = emptyList(),
-                    )
-                }
-            } else {
-                line.text.split(MULTI_WHITESPACE)
-                    .filter { it.isNotEmpty() }
-                    .take(MAX_WORDS_PER_LINE)
-                    .map { tok -> LyricWord(text = tok) }
-            }
 
-            parsedLines += LyricLine(
-                text = line.text,
-                startMs = line.startMs,
-                endMs = line.endMs,
-                words = builtWords,
-                isBackground = isParenthesizedBackground(line.text),
-                singer = 0,
-            )
+            parsedLines +=
+                LyricLine(
+                    text = line.text,
+                    startMs = line.startMs,
+                    endMs = line.endMs,
+                    words = builtWords,
+                    isBackground = isParenthesizedBackground(line.text),
+                    singer = 0,
+                )
         }
 
         for (idx in (linesHeaderIdx + 1) until rawLines.size) {
@@ -128,7 +134,8 @@ internal object LyricsfileParser {
                 val kv = splitLeadingKeyValue(afterDash)
                 if (kv != null && kv.first == "text") {
                     val activeLineIndent = lineItemIndent
-                    val isWordEntry = currLine != null && inWords && (activeLineIndent != null && indent > activeLineIndent)
+                    val isWordEntry =
+                        currLine != null && inWords && (activeLineIndent != null && indent > activeLineIndent)
                     if (isWordEntry) {
                         finishWord()
                         val wordText = extractTextValue(kv.second).trim()
@@ -181,17 +188,19 @@ internal object LyricsfileParser {
         if (parsedLines.isEmpty()) return null
 
         parsedLines.sortBy { it.startMs ?: 0L }
-        val finalized = parsedLines.mapIndexed { i, line ->
-            val nextStart = parsedLines.getOrNull(i + 1)?.startMs
-            val filledEnd = if (line.endMs == null && nextStart != null) nextStart else line.endMs
-            if (filledEnd != line.endMs) line.copy(endMs = filledEnd) else line
-        }
+        val finalized =
+            parsedLines.mapIndexed { i, line ->
+                val nextStart = parsedLines.getOrNull(i + 1)?.startMs
+                val filledEnd = if (line.endMs == null && nextStart != null) nextStart else line.endMs
+                if (filledEnd != line.endMs) line.copy(endMs = filledEnd) else line
+            }
 
-        val syncType = when {
-            finalized.any { line -> line.words.any { it.startMs != null } } -> SyncType.WORD
-            finalized.any { it.startMs != null } -> SyncType.LINE
-            else -> return null
-        }
+        val syncType =
+            when {
+                finalized.any { line -> line.words.any { it.startMs != null } } -> SyncType.WORD
+                finalized.any { it.startMs != null } -> SyncType.LINE
+                else -> return null
+            }
         return syncType to finalized
     }
 
@@ -255,11 +264,12 @@ internal object LyricsfileParser {
             }
             // Malformed unclosed quote fallback: strip outer matching pair if any, unescape ''.
             val trimmed = s.trim()
-            val stripped = if (trimmed.length >= 2 && trimmed.startsWith('\'') && trimmed.endsWith('\'')) {
-                trimmed.substring(1, trimmed.length - 1)
-            } else {
-                trimmed
-            }
+            val stripped =
+                if (trimmed.length >= 2 && trimmed.startsWith('\'') && trimmed.endsWith('\'')) {
+                    trimmed.substring(1, trimmed.length - 1)
+                } else {
+                    trimmed
+                }
             return stripped.replace("''", "'")
         }
 
@@ -283,11 +293,12 @@ internal object LyricsfileParser {
                 i++
             }
             val trimmed = s.trim()
-            val stripped = if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-                trimmed.substring(1, trimmed.length - 1)
-            } else {
-                trimmed
-            }
+            val stripped =
+                if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+                    trimmed.substring(1, trimmed.length - 1)
+                } else {
+                    trimmed
+                }
             return stripped.replace("''", "'")
         }
 

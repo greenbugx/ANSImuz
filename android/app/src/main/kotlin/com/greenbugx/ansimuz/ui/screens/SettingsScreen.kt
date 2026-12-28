@@ -62,29 +62,33 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val appVersion = remember(context) {
-        runCatching {
-            val pm = context.packageManager
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageInfo(context.packageName, 0)
-            }
-            info.versionName?.takeIf { it.isNotBlank() }
-        }.getOrNull() ?: "1.0.0"
-    }
+    val appVersion =
+        remember(context) {
+            runCatching {
+                val pm = context.packageManager
+                val info =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(context.packageName, 0)
+                    }
+                info.versionName?.takeIf { it.isNotBlank() }
+            }.getOrNull() ?: "1.0.0"
+        }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 12.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        contentPadding =
+            PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 12.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item(key = "settings_header", contentType = "settings_header") {
@@ -126,14 +130,21 @@ fun SettingsScreen(
 
         item(key = "settings_footer", contentType = "settings_footer") {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "ANSImuz Android - Composed with \uD83D\uDC97 by 0xNA",
+                    text = "ANSImuzic Android",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "Composed with \uD83D\uDC97 by 0xNA",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -158,15 +169,17 @@ fun SettingsAppearanceScreen(
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 12.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        contentPadding =
+            PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 12.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "appearance_header", contentType = "settings_header") {
@@ -202,72 +215,94 @@ fun SettingsAppearanceScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     val reducedMotion = rememberReducedMotion()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ThemePreference.entries.forEach { pref ->
-                            val selected = state.themePreference == pref
-                            val interactionSource = remember { MutableInteractionSource() }
-                            val bgColor by animateColorAsState(
-                                targetValue = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
-                                label = "theme_chip_bg",
-                            )
-                            val fgColor by animateColorAsState(
-                                targetValue = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
-                                label = "theme_chip_fg",
-                            )
-                            val icon = when (pref) {
-                                ThemePreference.SYSTEM -> AnsimuzIcons.ThemeSystem
-                                ThemePreference.LIGHT -> AnsimuzIcons.ThemeLight
-                                ThemePreference.DARK -> AnsimuzIcons.ThemeDark
-                            }
-                            Surface(
-                                color = bgColor,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .pressScale(interactionSource, pressedScale = 0.95f)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(
-                                        interactionSource = interactionSource,
-                                        indication = null,
-                                    ) { onSelectTheme(pref) },
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 11.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = fgColor,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = pref.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = fgColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    AppearanceThemeSelector(
+                        selectedTheme = state.themePreference,
+                        reducedMotion = reducedMotion,
+                        onSelectTheme = onSelectTheme,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceThemeSelector(
+    selectedTheme: ThemePreference,
+    reducedMotion: Boolean,
+    onSelectTheme: (ThemePreference) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ThemePreference.entries.forEach { pref ->
+            val selected = selectedTheme == pref
+            val interactionSource = remember { MutableInteractionSource() }
+            val bgColor by animateColorAsState(
+                targetValue =
+                    if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+                label = "theme_chip_bg",
+            )
+            val fgColor by animateColorAsState(
+                targetValue =
+                    if (selected) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+                label = "theme_chip_fg",
+            )
+            val icon =
+                when (pref) {
+                    ThemePreference.SYSTEM -> AnsimuzIcons.ThemeSystem
+                    ThemePreference.LIGHT -> AnsimuzIcons.ThemeLight
+                    ThemePreference.DARK -> AnsimuzIcons.ThemeDark
+                }
+            Surface(
+                color = bgColor,
+                shape = RoundedCornerShape(16.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .pressScale(interactionSource, pressedScale = 0.95f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                        ) { onSelectTheme(pref) },
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                    horizontalArrangement =
+                        Arrangement.spacedBy(
+                            6.dp,
+                            Alignment.CenterHorizontally,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = fgColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = pref.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = fgColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -284,15 +319,17 @@ fun SettingsPlaybackServiceScreen(
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 12.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        contentPadding =
+            PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 12.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "playback_header", contentType = "settings_header") {
@@ -385,15 +422,17 @@ fun SettingsResolverBackendScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 12.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        contentPadding =
+            PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 12.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "resolver_header", contentType = "settings_header") {
@@ -461,6 +500,7 @@ fun SettingsResolverBackendScreen(
                                 value = "${s.jsRuntime.engine ?: s.jsRuntime.mode} ${s.jsRuntime.version ?: ""}".trim(),
                             )
                         }
+
                         state.statusError != null -> {
                             Text(
                                 text = state.statusError,
@@ -468,6 +508,7 @@ fun SettingsResolverBackendScreen(
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
+
                         else -> {
                             Text(
                                 text = "Initialized lazily on first playback.",
@@ -532,9 +573,10 @@ fun SettingsResolverBackendScreen(
             }
 
             item(key = "endpoints_card", contentType = "settings_card") {
-                val parsedEndpoints = remember(m.endpointSummary) {
-                    parseEndpointSummaryRows(m.endpointSummary)
-                }
+                val parsedEndpoints =
+                    remember(m.endpointSummary) {
+                        parseEndpointSummaryRows(m.endpointSummary)
+                    }
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(22.dp),
@@ -571,10 +613,11 @@ private fun SettingsSubScreenHeader(
     onBack: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(top = 4.dp, bottom = 2.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 4.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -582,10 +625,11 @@ private fun SettingsSubScreenHeader(
             color = MaterialTheme.colorScheme.surface,
             shape = CircleShape,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onBack),
+            modifier =
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onBack),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -650,15 +694,17 @@ private fun SettingsOptionCard(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -712,9 +758,10 @@ private fun SettingsInfoRow(
     icon: ImageVector? = null,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -756,14 +803,15 @@ private fun parseEndpointSummaryRows(summary: String): List<Pair<String, String>
         val rawKey = part.substring(0, idx).trim()
         val rawValue = part.substring(idx + 1).trim()
         if (rawKey.isEmpty() || rawValue.isEmpty()) return@mapNotNull null
-        val label = when (rawKey) {
-            "requests" -> "Requests"
-            "failures" -> "Failures"
-            "rateLimited" -> "Rate limited"
-            "avgLatencyMs" -> "Avg latency"
-            "statusCodes" -> "Status codes"
-            else -> rawKey
-        }
+        val label =
+            when (rawKey) {
+                "requests" -> "Requests"
+                "failures" -> "Failures"
+                "rateLimited" -> "Rate limited"
+                "avgLatencyMs" -> "Avg latency"
+                "statusCodes" -> "Status codes"
+                else -> rawKey
+            }
         val value = if (rawKey == "avgLatencyMs") "$rawValue ms" else rawValue
         label to value
     }

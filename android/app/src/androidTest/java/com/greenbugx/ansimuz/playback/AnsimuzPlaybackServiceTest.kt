@@ -28,7 +28,6 @@ import com.greenbugx.ansimuz.music.ResolvedAudioStream
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -65,7 +64,6 @@ import kotlin.math.abs
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class AnsimuzPlaybackServiceTest {
-
     private val app: AnsimuzApplication
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
 
@@ -119,11 +117,12 @@ class AnsimuzPlaybackServiceTest {
     ): PlaybackSnapshot {
         val matched = AtomicReference<PlaybackSnapshot?>(null)
         val latch = CountDownLatch(1)
-        val listener = PlaybackListener { snap ->
-            if (predicate(snap) && matched.compareAndSet(null, snap)) {
-                latch.countDown()
+        val listener =
+            PlaybackListener { snap ->
+                if (predicate(snap) && matched.compareAndSet(null, snap)) {
+                    latch.countDown()
+                }
             }
-        }
         controller.addListener(listener)
         try {
             val current = mainSnapshot(controller)
@@ -152,22 +151,26 @@ class AnsimuzPlaybackServiceTest {
         videoId: String? = "svc-track-1",
         title: String? = "Service Test Track",
         durationSeconds: Double? = 6.0,
-    ): ResolvedAudioStream = ResolvedAudioStream(
-        url = url,
-        headers = headers,
-        expiresAtEpochSeconds = null,
-        ext = ext,
-        audioCodec = "pcm_s16le",
-        audioBitrateKbps = 256.0,
-        durationSeconds = durationSeconds,
-        videoId = videoId,
-        title = title,
-        ytdlpVersion = "2026.11.23",
-        jsRuntime = "bundled-quickjs",
-        elapsedMs = 1L,
-    )
+    ): ResolvedAudioStream =
+        ResolvedAudioStream(
+            url = url,
+            headers = headers,
+            expiresAtEpochSeconds = null,
+            ext = ext,
+            audioCodec = "pcm_s16le",
+            audioBitrateKbps = 256.0,
+            durationSeconds = durationSeconds,
+            videoId = videoId,
+            title = title,
+            ytdlpVersion = "2026.11.23",
+            jsRuntime = "bundled-quickjs",
+            elapsedMs = 1L,
+        )
 
-    private fun generateSilentWav(durationSeconds: Int = 6, sampleRate: Int = 16_000): ByteArray {
+    private fun generateSilentWav(
+        durationSeconds: Int = 6,
+        sampleRate: Int = 16_000,
+    ): ByteArray {
         val channels = 1
         val bitsPerSample = 16
         val byteRate = sampleRate * channels * (bitsPerSample / 8)
@@ -190,7 +193,9 @@ class AnsimuzPlaybackServiceTest {
         return buf.array()
     }
 
-    private class ByteArrayDataSource(private val data: ByteArray) : BaseDataSource(false) {
+    private class ByteArrayDataSource(
+        private val data: ByteArray,
+    ) : BaseDataSource(false) {
         private var uri: Uri? = null
         private var readPosition = 0
         private var bytesRemaining = 0
@@ -201,17 +206,22 @@ class AnsimuzPlaybackServiceTest {
             transferInitializing(dataSpec)
             val start = dataSpec.position.toInt().coerceIn(0, data.size)
             readPosition = start
-            bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                dataSpec.length.toInt().coerceAtMost(data.size - start)
-            } else {
-                data.size - start
-            }
+            bytesRemaining =
+                if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    dataSpec.length.toInt().coerceAtMost(data.size - start)
+                } else {
+                    data.size - start
+                }
             opened = true
             transferStarted(dataSpec)
             return bytesRemaining.toLong()
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
             if (length == 0) return 0
             if (bytesRemaining == 0) return C.RESULT_END_OF_INPUT
             val toRead = minOf(length, bytesRemaining)
@@ -243,7 +253,11 @@ class AnsimuzPlaybackServiceTest {
             throw failureFactory(dataSpec)
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int = C.RESULT_END_OF_INPUT
 
         override fun getUri(): Uri? = uri
 
@@ -271,9 +285,10 @@ class AnsimuzPlaybackServiceTest {
         }
     }
 
-    private fun peakRssKb(): Long {
-        return try {
-            File("/proc/self/status").readLines()
+    private fun peakRssKb(): Long =
+        try {
+            File("/proc/self/status")
+                .readLines()
                 .firstOrNull { it.startsWith("VmHWM:") }
                 ?.replace(Regex("[^0-9]"), "")
                 ?.toLongOrNull()
@@ -281,16 +296,18 @@ class AnsimuzPlaybackServiceTest {
         } catch (_: Exception) {
             -1L
         }
-    }
 
     private fun logNotificationStatus(label: String) {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val active = nm.activeNotifications
-        val mediaNotif = active.firstOrNull { n ->
-            n.notification.category == Notification.CATEGORY_TRANSPORT ||
-                n.notification.extras.getString(Notification.EXTRA_TEMPLATE)?.contains("MediaStyle") == true ||
-                n.id == 1001
-        }
+        val mediaNotif =
+            active.firstOrNull { n ->
+                n.notification.category == Notification.CATEGORY_TRANSPORT ||
+                    n.notification.extras
+                        .getString(Notification.EXTRA_TEMPLATE)
+                        ?.contains("MediaStyle") == true ||
+                    n.id == 1001
+            }
         Log.i(
             BENCH_TAG,
             "$label notificationsEnabled=${nm.areNotificationsEnabled()} activeCount=${active.size} " +
@@ -371,20 +388,23 @@ class AnsimuzPlaybackServiceTest {
             inspector = inspectorFuture.get(10L, TimeUnit.SECONDS)
 
             // Play stream A with explicit headers and metadata.
-            val streamA = fakeStream(
-                headers = mapOf(
-                    "User-Agent" to "ANSImuz-Service-UA-A",
-                    "Referer" to "https://a.example/",
-                    "X-Token" to "alpha",
-                ),
-                videoId = "svc-a",
-                title = "Track Alpha",
-                durationSeconds = 6.0,
-            )
+            val streamA =
+                fakeStream(
+                    headers =
+                        mapOf(
+                            "User-Agent" to "ANSImuz-Service-UA-A",
+                            "Referer" to "https://a.example/",
+                            "X-Token" to "alpha",
+                        ),
+                    videoId = "svc-a",
+                    title = "Track Alpha",
+                    durationSeconds = 6.0,
+                )
             controller.play(streamA).get(10L, TimeUnit.SECONDS)
-            val playingSnap = awaitSnapshot(controller, description = "service PLAYING track A") {
-                it.activeStream?.videoId == "svc-a" && it.state == PlaybackState.PLAYING
-            }
+            val playingSnap =
+                awaitSnapshot(controller, description = "service PLAYING track A") {
+                    it.activeStream?.videoId == "svc-a" && it.state == PlaybackState.PLAYING
+                }
             assertEquals("Track Alpha", playingSnap.activeStream?.title)
             assertEquals(3, playingSnap.activeStream?.headerCount)
 
@@ -427,12 +447,13 @@ class AnsimuzPlaybackServiceTest {
             }
 
             // Switch to stream B and verify per-track HTTP header isolation & single ExoPlayer reuse.
-            val streamB = fakeStream(
-                headers = mapOf("X-Token" to "beta"),
-                videoId = "svc-b",
-                title = "Track Beta",
-                durationSeconds = 6.0,
-            )
+            val streamB =
+                fakeStream(
+                    headers = mapOf("X-Token" to "beta"),
+                    videoId = "svc-b",
+                    title = "Track Beta",
+                    durationSeconds = 6.0,
+                )
             controller.play(streamB).get(10L, TimeUnit.SECONDS)
             awaitSnapshot(controller, description = "service PLAYING track B") {
                 it.activeStream?.videoId == "svc-b" && it.state == PlaybackState.PLAYING
@@ -452,9 +473,10 @@ class AnsimuzPlaybackServiceTest {
 
             // Stop clears activeStream and returns IDLE.
             controller.stop()
-            val stopped = awaitSnapshot(controller, description = "service stopped IDLE") {
-                it.state == PlaybackState.IDLE && it.activeStream == null
-            }
+            val stopped =
+                awaitSnapshot(controller, description = "service stopped IDLE") {
+                    it.state == PlaybackState.IDLE && it.activeStream == null
+                }
             assertNull(stopped.lastError)
         } finally {
             inspector = null
@@ -475,7 +497,8 @@ class AnsimuzPlaybackServiceTest {
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             controller1.connect().get(10L, TimeUnit.SECONDS)
-            controller1.play(fakeStream(videoId = "persist-1", title = "Persistent Track", durationSeconds = 8.0))
+            controller1
+                .play(fakeStream(videoId = "persist-1", title = "Persistent Track", durationSeconds = 8.0))
                 .get(10L, TimeUnit.SECONDS)
             awaitSnapshot(controller1, description = "initial PLAYING") { it.state == PlaybackState.PLAYING }
             Thread.sleep(500L)
@@ -496,9 +519,10 @@ class AnsimuzPlaybackServiceTest {
             // Reconnect a brand new controller and verify state, metadata, and advancing position.
             controller2 = AnsimuzPlaybackController(app)
             controller2.connect().get(10L, TimeUnit.SECONDS)
-            val reconnected = awaitSnapshot(controller2, description = "reconnected PLAYING") {
-                it.state == PlaybackState.PLAYING && it.activeStream?.videoId == "persist-1"
-            }
+            val reconnected =
+                awaitSnapshot(controller2, description = "reconnected PLAYING") {
+                    it.state == PlaybackState.PLAYING && it.activeStream?.videoId == "persist-1"
+                }
             assertEquals("Persistent Track", reconnected.activeStream?.title)
             assertTrue(
                 "Expected playback to continue during disconnect/recreate: before=$posBeforeDisconnect after=${reconnected.positionMs}",
@@ -517,18 +541,19 @@ class AnsimuzPlaybackServiceTest {
     @Test
     fun sanitizedErrorsPropagateThroughServiceAndSurviveReconnect() {
         val secretUrl = "https://stream.example.com/private?sig=SERVICE_SUPER_SECRET_403"
-        AnsimuzPlaybackService.testDataSourceFactoryProvider = RecordingFactoryProvider {
-            FailingDataSource { spec ->
-                HttpDataSource.InvalidResponseCodeException(
-                    403,
-                    "Forbidden $secretUrl",
-                    null,
-                    mapOf("Set-Cookie" to listOf("SID=$secretUrl")),
-                    spec,
-                    ByteArray(0),
-                )
+        AnsimuzPlaybackService.testDataSourceFactoryProvider =
+            RecordingFactoryProvider {
+                FailingDataSource { spec ->
+                    HttpDataSource.InvalidResponseCodeException(
+                        403,
+                        "Forbidden $secretUrl",
+                        null,
+                        mapOf("Set-Cookie" to listOf("SID=$secretUrl")),
+                        spec,
+                        ByteArray(0),
+                    )
+                }
             }
-        }
 
         val controller1 = AnsimuzPlaybackController(app)
         var controller2: AnsimuzPlaybackController? = null
@@ -537,38 +562,43 @@ class AnsimuzPlaybackServiceTest {
 
             // 1) Pre-ExoPlayer validation error rejects command and sets sanitized ERROR state.
             try {
-                controller1.play(fakeStream(url = "http://insecure.example.com/bad?sig=$secretUrl"))
+                controller1
+                    .play(fakeStream(url = "http://insecure.example.com/bad?sig=$secretUrl"))
                     .get(10L, TimeUnit.SECONDS)
                 fail("Expected invalid URL command to fail")
             } catch (e: ExecutionException) {
                 assertFalse((e.cause?.message ?: "").contains("SERVICE_SUPER_SECRET_403"))
             }
-            val invalidSnap = awaitSnapshot(controller1, description = "invalid URL ERROR") {
-                it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.INVALID_STREAM
-            }
+            val invalidSnap =
+                awaitSnapshot(controller1, description = "invalid URL ERROR") {
+                    it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.INVALID_STREAM
+                }
             assertFalse(invalidSnap.lastError!!.message.contains("SERVICE_SUPER_SECRET_403"))
 
             // 2) HTTP 403 error from DataSource propagates via sessionExtras and survives reconnect.
             controller1.play(fakeStream(url = secretUrl, videoId = "err-403")).get(10L, TimeUnit.SECONDS)
-            val errSnap = awaitSnapshot(controller1, description = "HTTP 403 ERROR") {
-                it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.HTTP_AUTH_ERROR
-            }
+            val errSnap =
+                awaitSnapshot(controller1, description = "HTTP 403 ERROR") {
+                    it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.HTTP_AUTH_ERROR
+                }
             assertEquals(403, errSnap.lastError?.httpStatusCode)
             assertFalse(errSnap.lastError!!.message.contains("SERVICE_SUPER_SECRET_403"))
 
             controller1.release()
             controller2 = AnsimuzPlaybackController(app)
             controller2.connect().get(10L, TimeUnit.SECONDS)
-            val reconnectedErr = awaitSnapshot(controller2, description = "reconnected ERROR") {
-                it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.HTTP_AUTH_ERROR
-            }
+            val reconnectedErr =
+                awaitSnapshot(controller2, description = "reconnected ERROR") {
+                    it.state == PlaybackState.ERROR && it.lastError?.kind == PlaybackErrorKind.HTTP_AUTH_ERROR
+                }
             assertEquals(403, reconnectedErr.lastError?.httpStatusCode)
             assertFalse(reconnectedErr.lastError!!.message.contains("SERVICE_SUPER_SECRET_403"))
 
             controller2.stop()
-            val cleared = awaitSnapshot(controller2, description = "cleared after stop") {
-                it.state == PlaybackState.IDLE && it.lastError == null
-            }
+            val cleared =
+                awaitSnapshot(controller2, description = "cleared after stop") {
+                    it.state == PlaybackState.IDLE && it.lastError == null
+                }
             assertNull(cleared.activeStream)
         } finally {
             controller1.release()
@@ -600,17 +630,27 @@ class AnsimuzPlaybackServiceTest {
             val tSubmitStart = System.nanoTime()
             controller1.play(stream).get(10L, TimeUnit.SECONDS)
 
-            val readySnap = awaitSnapshot(controller1, timeoutMs = 25_000L, description = "liveBg READY/PLAYING") {
-                it.state == PlaybackState.READY || it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
-            }
+            val readySnap =
+                awaitSnapshot(controller1, timeoutMs = 25_000L, description = "liveBg READY/PLAYING") {
+                    it.state == PlaybackState.READY ||
+                        it.state == PlaybackState.PLAYING ||
+                        it.state == PlaybackState.ERROR
+                }
             val timeToReadyMs = (System.nanoTime() - tSubmitStart) / 1_000_000L
-            assertTrue("Live background playback failed before ready: ${readySnap.lastError}", readySnap.state != PlaybackState.ERROR)
+            assertTrue(
+                "Live background playback failed before ready: ${readySnap.lastError}",
+                readySnap.state != PlaybackState.ERROR,
+            )
 
-            val playingSnap = awaitSnapshot(controller1, timeoutMs = 15_000L, description = "liveBg PLAYING") {
-                it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
-            }
+            val playingSnap =
+                awaitSnapshot(controller1, timeoutMs = 15_000L, description = "liveBg PLAYING") {
+                    it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
+                }
             val timeToPlayingMs = (System.nanoTime() - tSubmitStart) / 1_000_000L
-            assertTrue("Live background playback failed before playing: ${playingSnap.lastError}", playingSnap.state == PlaybackState.PLAYING)
+            assertTrue(
+                "Live background playback failed before playing: ${playingSnap.lastError}",
+                playingSnap.state == PlaybackState.PLAYING,
+            )
 
             Log.i(
                 BENCH_TAG,
@@ -640,9 +680,10 @@ class AnsimuzPlaybackServiceTest {
             // Reconnect a new controller and verify state, metadata, and advancing position.
             controller2 = AnsimuzPlaybackController(app)
             controller2.connect().get(10L, TimeUnit.SECONDS)
-            val reconnected = awaitSnapshot(controller2, timeoutMs = 8_000L, description = "liveBg reconnected PLAYING") {
-                it.state == PlaybackState.PLAYING && it.activeStream?.videoId == stream.videoId
-            }
+            val reconnected =
+                awaitSnapshot(controller2, timeoutMs = 8_000L, description = "liveBg reconnected PLAYING") {
+                    it.state == PlaybackState.PLAYING && it.activeStream?.videoId == stream.videoId
+                }
             assertEquals(stream.title, reconnected.activeStream?.title)
             assertTrue(
                 "Expected live playback to continue after controller disconnect: before=$posBeforeDisconnect after=${reconnected.positionMs}",
@@ -676,9 +717,10 @@ class AnsimuzPlaybackServiceTest {
 
             // Stop and verify clean IDLE state.
             controller2.stop()
-            val stopped = awaitSnapshot(controller2, timeoutMs = 5_000L, description = "liveBg IDLE") {
-                it.state == PlaybackState.IDLE && it.activeStream == null
-            }
+            val stopped =
+                awaitSnapshot(controller2, timeoutMs = 5_000L, description = "liveBg IDLE") {
+                    it.state == PlaybackState.IDLE && it.activeStream == null
+                }
             assertNull(stopped.lastError)
             Log.i(BENCH_TAG, "liveBg stopped cleanly vmHwmKb=${peakRssKb()}")
         } finally {

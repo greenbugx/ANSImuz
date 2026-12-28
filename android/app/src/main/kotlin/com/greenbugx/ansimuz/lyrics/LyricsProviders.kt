@@ -6,7 +6,6 @@ import com.greenbugx.ansimuz.lyrics.parsers.LyricsPlusParser
 import com.greenbugx.ansimuz.lyrics.parsers.LyricsfileParser
 import com.greenbugx.ansimuz.lyrics.parsers.QrcParser
 import com.greenbugx.ansimuz.lyrics.parsers.TtmlParser
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
@@ -27,19 +26,22 @@ import kotlin.math.roundToInt
  */
 internal interface LyricsProvider {
     val id: LyricsProviderId
+
     suspend fun fetch(track: LyricsTrack): ProviderAttempt
 }
 
 internal object ProviderHttpSupport {
+    fun encodeParam(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
-    fun encodeParam(value: String): String =
-        URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
-
-    fun buildQueryUrl(base: String, params: List<Pair<String, String?>>): String {
-        val nonEmpty = params.mapNotNull { (k, v) ->
-            val trimmed = v?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            "${encodeParam(k)}=${encodeParam(trimmed)}"
-        }
+    fun buildQueryUrl(
+        base: String,
+        params: List<Pair<String, String?>>,
+    ): String {
+        val nonEmpty =
+            params.mapNotNull { (k, v) ->
+                val trimmed = v?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                "${encodeParam(k)}=${encodeParam(trimmed)}"
+            }
         return if (nonEmpty.isEmpty()) base else "$base?${nonEmpty.joinToString("&")}"
     }
 
@@ -47,36 +49,39 @@ internal object ProviderHttpSupport {
         provider: LyricsProviderId,
         response: LyricsHttpResponse,
         missStatuses: Set<Int> = setOf(404),
-    ): ProviderAttempt {
-        return when (response) {
+    ): ProviderAttempt =
+        when (response) {
             is LyricsHttpResponse.Success -> ProviderAttempt.Miss(provider)
-            is LyricsHttpResponse.HttpError -> when {
-                response.statusCode == 429 -> ProviderAttempt.Failure(
+            is LyricsHttpResponse.HttpError ->
+                when {
+                    response.statusCode == 429 ->
+                        ProviderAttempt.Failure(
+                            provider = provider,
+                            kind = ProviderAttempt.FailureKind.RATE_LIMITED,
+                            statusCode = 429,
+                            retryAfterMs = response.retryAfterMs,
+                        )
+
+                    response.statusCode in 500..599 ->
+                        ProviderAttempt.Failure(
+                            provider = provider,
+                            kind = ProviderAttempt.FailureKind.SERVER_ERROR,
+                            statusCode = response.statusCode,
+                            retryAfterMs = response.retryAfterMs,
+                        )
+
+                    response.statusCode in missStatuses || response.statusCode in 400..499 ->
+                        ProviderAttempt.Miss(provider)
+
+                    else -> ProviderAttempt.Miss(provider)
+                }
+
+            is LyricsHttpResponse.TransportFailure ->
+                ProviderAttempt.Failure(
                     provider = provider,
-                    kind = ProviderAttempt.FailureKind.RATE_LIMITED,
-                    statusCode = 429,
-                    retryAfterMs = response.retryAfterMs,
+                    kind = response.kind,
                 )
-
-                response.statusCode in 500..599 -> ProviderAttempt.Failure(
-                    provider = provider,
-                    kind = ProviderAttempt.FailureKind.SERVER_ERROR,
-                    statusCode = response.statusCode,
-                    retryAfterMs = response.retryAfterMs,
-                )
-
-                response.statusCode in missStatuses || response.statusCode in 400..499 ->
-                    ProviderAttempt.Miss(provider)
-
-                else -> ProviderAttempt.Miss(provider)
-            }
-
-            is LyricsHttpResponse.TransportFailure -> ProviderAttempt.Failure(
-                provider = provider,
-                kind = response.kind,
-            )
         }
-    }
 
     fun buildSuccessResult(
         providerId: LyricsProviderId,
@@ -90,8 +95,8 @@ internal object ProviderHttpSupport {
         matchedIsrc: String? = null,
         matchedDurationSeconds: Double? = null,
         language: String? = null,
-    ): LyricsResult {
-        return LyricsResult(
+    ): LyricsResult =
+        LyricsResult(
             source = sourceName,
             providerId = providerId,
             attribution = providerId.attribution,
@@ -104,27 +109,30 @@ internal object ProviderHttpSupport {
             durationSeconds = matchedDurationSeconds ?: track.durationSeconds(),
             language = language?.takeIf { it.isNotBlank() },
         )
-    }
 
-    val VERSION_CONFLICT_TOKENS = listOf(
-        "remix",
-        "live",
-        "acoustic",
-        "instrumental",
-        "karaoke",
-        "cover",
-        "sped up",
-        "slowed",
-        "reverb",
-        "nightcore",
-        "acapella",
-        "demo",
-        "vip",
-        "mashup",
-        "tribute",
-    )
+    val VERSION_CONFLICT_TOKENS =
+        listOf(
+            "remix",
+            "live",
+            "acoustic",
+            "instrumental",
+            "karaoke",
+            "cover",
+            "sped up",
+            "slowed",
+            "reverb",
+            "nightcore",
+            "acapella",
+            "demo",
+            "vip",
+            "mashup",
+            "tribute",
+        )
 
-    fun hasVersionConflict(expectedTitle: String, candidateTitle: String): Boolean {
+    fun hasVersionConflict(
+        expectedTitle: String,
+        candidateTitle: String,
+    ): Boolean {
         val normExp = " ${LyricsTextNormalizer.normalizeText(expectedTitle)} "
         val normCand = " ${LyricsTextNormalizer.normalizeText(candidateTitle)} "
         for (marker in VERSION_CONFLICT_TOKENS) {
@@ -147,7 +155,6 @@ internal class LrcRedLyricsProvider(
     private val httpClient: LyricsHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) : LyricsProvider {
-
     override val id: LyricsProviderId = LyricsProviderId.LRC_RED
 
     private val jsonHeaders = mapOf("Accept" to "application/json")
@@ -165,7 +172,10 @@ internal class LrcRedLyricsProvider(
         return searchAndFetch(track)
     }
 
-    private suspend fun fetchByIsrc(track: LyricsTrack, isrc: String): ProviderAttempt {
+    private suspend fun fetchByIsrc(
+        track: LyricsTrack,
+        isrc: String,
+    ): ProviderAttempt {
         val encodedIsrc = ProviderHttpSupport.encodeParam(isrc)
         val metaResp = httpClient.get("$baseUrl/s/$encodedIsrc.json", headers = jsonHeaders)
         if (metaResp !is LyricsHttpResponse.Success) {
@@ -177,10 +187,12 @@ internal class LrcRedLyricsProvider(
         val explicitTtml = files?.optString("ttml", "")?.trim()?.takeIf { it.isNotEmpty() }
         val explicitLrc = files?.optString("lrc", "")?.trim()?.takeIf { it.isNotEmpty() }
 
-        val ttmlUrl = explicitTtml?.let(::resolveUrl)
-            ?: if (files == null) "$baseUrl/s/$encodedIsrc.ttml" else null
-        val lrcUrl = explicitLrc?.let(::resolveUrl)
-            ?: if (files == null) "$baseUrl/s/$encodedIsrc.lrc" else null
+        val ttmlUrl =
+            explicitTtml?.let(::resolveUrl)
+                ?: if (files == null) "$baseUrl/s/$encodedIsrc.ttml" else null
+        val lrcUrl =
+            explicitLrc?.let(::resolveUrl)
+                ?: if (files == null) "$baseUrl/s/$encodedIsrc.lrc" else null
 
         val metaTitle = metaJson?.optString("title", "")?.trim()
         val metaArtist = extractArtistText(metaJson)
@@ -224,16 +236,27 @@ internal class LrcRedLyricsProvider(
             val best = selectBestCandidate(track, cleanTitle, candidates) ?: continue
 
             val candIsrc = best.isrc?.takeIf { it.isNotEmpty() }
-            val filesAttempt = fetchLyricFiles(
-                track = track,
-                ttmlUrl = best.ttmlUrl ?: candIsrc?.let { "$baseUrl/s/${ProviderHttpSupport.encodeParam(it)}.ttml" },
-                lrcUrl = best.lrcUrl ?: candIsrc?.let { "$baseUrl/s/${ProviderHttpSupport.encodeParam(it)}.lrc" },
-                matchedTitle = best.title,
-                matchedArtist = best.artist,
-                matchedAlbum = best.album,
-                matchedIsrc = candIsrc,
-                matchedDuration = best.durationSeconds,
-            )
+            val filesAttempt =
+                fetchLyricFiles(
+                    track = track,
+                    ttmlUrl =
+                        best.ttmlUrl ?: candIsrc?.let {
+                            "$baseUrl/s/${ProviderHttpSupport.encodeParam(
+                                it,
+                            )}.ttml"
+                        },
+                    lrcUrl =
+                        best.lrcUrl ?: candIsrc?.let {
+                            "$baseUrl/s/${ProviderHttpSupport.encodeParam(
+                                it,
+                            )}.lrc"
+                        },
+                    matchedTitle = best.title,
+                    matchedArtist = best.artist,
+                    matchedAlbum = best.album,
+                    matchedIsrc = candIsrc,
+                    matchedDuration = best.durationSeconds,
+                )
             if (filesAttempt is ProviderAttempt.Hit || filesAttempt is ProviderAttempt.Failure) {
                 return filesAttempt
             }
@@ -258,17 +281,18 @@ internal class LrcRedLyricsProvider(
                 if (lines.isNotEmpty()) {
                     return ProviderAttempt.Hit(
                         provider = id,
-                        result = ProviderHttpSupport.buildSuccessResult(
-                            providerId = id,
-                            track = track,
-                            syncType = syncType,
-                            lines = lines,
-                            matchedTitle = matchedTitle,
-                            matchedArtist = matchedArtist,
-                            matchedAlbum = matchedAlbum,
-                            matchedIsrc = matchedIsrc,
-                            matchedDurationSeconds = matchedDuration,
-                        ),
+                        result =
+                            ProviderHttpSupport.buildSuccessResult(
+                                providerId = id,
+                                track = track,
+                                syncType = syncType,
+                                lines = lines,
+                                matchedTitle = matchedTitle,
+                                matchedArtist = matchedArtist,
+                                matchedAlbum = matchedAlbum,
+                                matchedIsrc = matchedIsrc,
+                                matchedDurationSeconds = matchedDuration,
+                            ),
                     )
                 }
             } else {
@@ -284,17 +308,18 @@ internal class LrcRedLyricsProvider(
                 if (lines.isNotEmpty()) {
                     return ProviderAttempt.Hit(
                         provider = id,
-                        result = ProviderHttpSupport.buildSuccessResult(
-                            providerId = id,
-                            track = track,
-                            syncType = syncType,
-                            lines = lines,
-                            matchedTitle = matchedTitle,
-                            matchedArtist = matchedArtist,
-                            matchedAlbum = matchedAlbum,
-                            matchedIsrc = matchedIsrc,
-                            matchedDurationSeconds = matchedDuration,
-                        ),
+                        result =
+                            ProviderHttpSupport.buildSuccessResult(
+                                providerId = id,
+                                track = track,
+                                syncType = syncType,
+                                lines = lines,
+                                matchedTitle = matchedTitle,
+                                matchedArtist = matchedArtist,
+                                matchedAlbum = matchedAlbum,
+                                matchedIsrc = matchedIsrc,
+                                matchedDurationSeconds = matchedDuration,
+                            ),
                     )
                 }
             } else {
@@ -319,17 +344,18 @@ internal class LrcRedLyricsProvider(
 
     private fun parseSearchCandidates(rawJson: String): List<JSONObject> {
         val trimmed = rawJson.trim()
-        val array = runCatching {
-            if (trimmed.startsWith("[")) {
-                JSONArray(trimmed)
-            } else {
-                val obj = JSONObject(trimmed)
-                obj.optJSONArray("results")
-                    ?: obj.optJSONArray("items")
-                    ?: obj.optJSONArray("tracks")
-                    ?: obj.optJSONArray("data")
-            }
-        }.getOrNull() ?: return emptyList()
+        val array =
+            runCatching {
+                if (trimmed.startsWith("[")) {
+                    JSONArray(trimmed)
+                } else {
+                    val obj = JSONObject(trimmed)
+                    obj.optJSONArray("results")
+                        ?: obj.optJSONArray("items")
+                        ?: obj.optJSONArray("tracks")
+                        ?: obj.optJSONArray("data")
+                }
+            }.getOrNull() ?: return emptyList()
 
         return buildList(array.length()) {
             for (i in 0 until array.length()) {
@@ -356,36 +382,44 @@ internal class LrcRedLyricsProvider(
             val candArtist = extractArtistText(item)
             val candAlbum = item.optString("album", "").trim()
             val candIsrc = item.optString("isrc", "").trim().takeIf { it.isNotEmpty() }
-            val candDur = item.optDouble("duration", -1.0).takeIf { it > 0.0 }
-                ?: item.optLong("durationMs", -1L).takeIf { it > 0L }?.let { it / 1000.0 }
+            val candDur =
+                item.optDouble("duration", -1.0).takeIf { it > 0.0 }
+                    ?: item.optLong("durationMs", -1L).takeIf { it > 0L }?.let { it / 1000.0 }
 
             if (ProviderHttpSupport.hasVersionConflict(expectedTitle, candTitle)) continue
 
             val files = item.optJSONObject("files")
-            val ttmlUrl = (files?.optString("ttml", "")?.takeIf { it.isNotBlank() }
-                ?: item.optString("ttmlUrl", "").takeIf { it.isNotBlank() })
-                ?.let(::resolveUrl)
-            val lrcUrl = (files?.optString("lrc", "")?.takeIf { it.isNotBlank() }
-                ?: item.optString("lrcUrl", "").takeIf { it.isNotBlank() })
-                ?.let(::resolveUrl)
+            val ttmlUrl =
+                (
+                    files?.optString("ttml", "")?.takeIf { it.isNotBlank() }
+                        ?: item.optString("ttmlUrl", "").takeIf { it.isNotBlank() }
+                )?.let(::resolveUrl)
+            val lrcUrl =
+                (
+                    files?.optString("lrc", "")?.takeIf { it.isNotBlank() }
+                        ?: item.optString("lrcUrl", "").takeIf { it.isNotBlank() }
+                )?.let(::resolveUrl)
 
             if (ttmlUrl == null && lrcUrl == null && candIsrc == null) continue
 
             val isrcExact = expectedIsrc != null && candIsrc != null && expectedIsrc.equals(candIsrc, ignoreCase = true)
-            val titleScore = maxOf(
-                LyricsTextNormalizer.computeSimilarity(expectedTitle, candTitle),
-                LyricsTextNormalizer.computeSimilarity(track.title, candTitle),
-            )
-            val artistScore = if (expectedArtist.isEmpty()) {
-                1.0
-            } else {
-                LyricsTextNormalizer.computeSimilarity(expectedArtist, candArtist)
-            }
-            val albumScore = if (expectedAlbum.isNotEmpty() && candAlbum.isNotEmpty()) {
-                LyricsTextNormalizer.computeSimilarity(expectedAlbum, candAlbum)
-            } else {
-                0.0
-            }
+            val titleScore =
+                maxOf(
+                    LyricsTextNormalizer.computeSimilarity(expectedTitle, candTitle),
+                    LyricsTextNormalizer.computeSimilarity(track.title, candTitle),
+                )
+            val artistScore =
+                if (expectedArtist.isEmpty()) {
+                    1.0
+                } else {
+                    LyricsTextNormalizer.computeSimilarity(expectedArtist, candArtist)
+                }
+            val albumScore =
+                if (expectedAlbum.isNotEmpty() && candAlbum.isNotEmpty()) {
+                    LyricsTextNormalizer.computeSimilarity(expectedAlbum, candAlbum)
+                } else {
+                    0.0
+                }
 
             if (!isrcExact) {
                 if (titleScore < 0.50) continue
@@ -400,35 +434,37 @@ internal class LrcRedLyricsProvider(
                 durScore = (1.0 - diff / 10.0).coerceIn(0.0, 1.0)
             }
 
-            val composite = if (isrcExact) {
-                1.0
-            } else {
-                var weightTotal = 0.42 + 0.33
-                var weighted = 0.42 * titleScore + 0.33 * artistScore
-                if (expectedAlbum.isNotEmpty() && candAlbum.isNotEmpty()) {
-                    weighted += 0.10 * albumScore
-                    weightTotal += 0.10
+            val composite =
+                if (isrcExact) {
+                    1.0
+                } else {
+                    var weightTotal = 0.42 + 0.33
+                    var weighted = 0.42 * titleScore + 0.33 * artistScore
+                    if (expectedAlbum.isNotEmpty() && candAlbum.isNotEmpty()) {
+                        weighted += 0.10 * albumScore
+                        weightTotal += 0.10
+                    }
+                    if (expectedDur != null && candDur != null) {
+                        weighted += 0.15 * durScore
+                        weightTotal += 0.15
+                    }
+                    (weighted / weightTotal).coerceIn(0.0, 1.0)
                 }
-                if (expectedDur != null && candDur != null) {
-                    weighted += 0.15 * durScore
-                    weightTotal += 0.15
-                }
-                (weighted / weightTotal).coerceIn(0.0, 1.0)
-            }
 
             if (composite < 0.60) continue
 
             if (best == null || composite > best.score) {
-                best = Candidate(
-                    title = candTitle,
-                    artist = candArtist,
-                    album = candAlbum,
-                    isrc = candIsrc,
-                    durationSeconds = candDur,
-                    ttmlUrl = ttmlUrl,
-                    lrcUrl = lrcUrl,
-                    score = composite,
-                )
+                best =
+                    Candidate(
+                        title = candTitle,
+                        artist = candArtist,
+                        album = candAlbum,
+                        isrc = candIsrc,
+                        durationSeconds = candDur,
+                        ttmlUrl = ttmlUrl,
+                        lrcUrl = lrcUrl,
+                        score = composite,
+                    )
             }
         }
         return best
@@ -442,11 +478,12 @@ internal class LrcRedLyricsProvider(
         return buildList(arr.length()) {
             for (i in 0 until arr.length()) {
                 val elem = arr.opt(i)
-                val name = when (elem) {
-                    is JSONObject -> elem.optString("name", "").trim()
-                    is String -> elem.trim()
-                    else -> ""
-                }
+                val name =
+                    when (elem) {
+                        is JSONObject -> elem.optString("name", "").trim()
+                        is String -> elem.trim()
+                        else -> ""
+                    }
                 if (name.isNotEmpty()) add(name)
             }
         }.joinToString(", ")
@@ -472,7 +509,6 @@ internal class LyricsPlusLyricsProvider(
     private val mirrorHosts: List<String> = DEFAULT_MIRRORS,
     private val mirrorStaggerMs: Long = DEFAULT_MIRROR_STAGGER_MS,
 ) : LyricsProvider {
-
     override val id: LyricsProviderId = LyricsProviderId.LYRICS_PLUS
 
     @Volatile
@@ -481,12 +517,19 @@ internal class LyricsPlusLyricsProvider(
     override suspend fun fetch(track: LyricsTrack): ProviderAttempt {
         if (mirrorHosts.isEmpty()) return ProviderAttempt.Miss(id)
 
-        val cleanTitle = LyricsTextNormalizer.cleanTitleForSearch(track.title)
-            .ifEmpty { track.title.trim() }
+        val cleanTitle =
+            LyricsTextNormalizer
+                .cleanTitleForSearch(track.title)
+                .ifEmpty { track.title.trim() }
         val artist = track.primaryArtist().trim()
         if (cleanTitle.isEmpty()) return ProviderAttempt.Miss(id)
 
-        val durationSec = track.durationSeconds()?.roundToInt()?.takeIf { it > 0 }?.toString()
+        val durationSec =
+            track
+                .durationSeconds()
+                ?.roundToInt()
+                ?.takeIf { it > 0 }
+                ?.toString()
         val orderedIndices = buildOrderedMirrorIndices()
 
         return coroutineScope {
@@ -500,17 +543,19 @@ internal class LyricsPlusLyricsProvider(
                 if (nextToLaunch >= orderedIndices.size) return
                 val mirrorIdx = orderedIndices[nextToLaunch++]
                 val host = mirrorHosts[mirrorIdx]
-                val job = launch {
-                    val outcome = queryMirror(
-                        host = host,
-                        mirrorIndex = mirrorIdx,
-                        track = track,
-                        title = cleanTitle,
-                        artist = artist,
-                        durationSec = durationSec,
-                    )
-                    channel.send(outcome)
-                }
+                val job =
+                    launch {
+                        val outcome =
+                            queryMirror(
+                                host = host,
+                                mirrorIndex = mirrorIdx,
+                                track = track,
+                                title = cleanTitle,
+                                artist = artist,
+                                durationSec = durationSec,
+                            )
+                        channel.send(outcome)
+                    }
                 activeJobs += job
             }
 
@@ -522,11 +567,12 @@ internal class LyricsPlusLyricsProvider(
 
                 while (completed < totalMirrors) {
                     val canLaunchMore = nextToLaunch < totalMirrors
-                    val outcome = if (canLaunchMore && mirrorStaggerMs > 0L) {
-                        withTimeoutOrNull(mirrorStaggerMs) { channel.receive() }
-                    } else {
-                        channel.receive()
-                    }
+                    val outcome =
+                        if (canLaunchMore && mirrorStaggerMs > 0L) {
+                            withTimeoutOrNull(mirrorStaggerMs) { channel.receive() }
+                        } else {
+                            channel.receive()
+                        }
 
                     if (outcome == null) {
                         // Mirror stagger elapsed with no answer yet -> start next mirror.
@@ -584,13 +630,14 @@ internal class LyricsPlusLyricsProvider(
         }
     }
 
-    private fun failurePriority(kind: ProviderAttempt.FailureKind): Int = when (kind) {
-        ProviderAttempt.FailureKind.RATE_LIMITED -> 4
-        ProviderAttempt.FailureKind.SERVER_ERROR -> 3
-        ProviderAttempt.FailureKind.TIMEOUT -> 2
-        ProviderAttempt.FailureKind.CONNECTION -> 1
-        ProviderAttempt.FailureKind.UNEXPECTED -> 0
-    }
+    private fun failurePriority(kind: ProviderAttempt.FailureKind): Int =
+        when (kind) {
+            ProviderAttempt.FailureKind.RATE_LIMITED -> 4
+            ProviderAttempt.FailureKind.SERVER_ERROR -> 3
+            ProviderAttempt.FailureKind.TIMEOUT -> 2
+            ProviderAttempt.FailureKind.CONNECTION -> 1
+            ProviderAttempt.FailureKind.UNEXPECTED -> 0
+        }
 
     private data class MirrorOutcome(
         val mirrorIndex: Int,
@@ -605,70 +652,80 @@ internal class LyricsPlusLyricsProvider(
         artist: String,
         durationSec: String?,
     ): MirrorOutcome {
-        val url = ProviderHttpSupport.buildQueryUrl(
-            "${host.trimEnd('/')}/v2/lyrics/get",
-            listOf(
-                "title" to title,
-                "artist" to artist,
-                "duration" to durationSec,
-                "album" to track.album,
-                "isrc" to track.isrc,
-            ),
-        )
+        val url =
+            ProviderHttpSupport.buildQueryUrl(
+                "${host.trimEnd('/')}/v2/lyrics/get",
+                listOf(
+                    "title" to title,
+                    "artist" to artist,
+                    "duration" to durationSec,
+                    "album" to track.album,
+                    "isrc" to track.isrc,
+                ),
+            )
         val resp = httpClient.get(url, headers = mapOf("Accept" to "application/json"))
         if (resp !is LyricsHttpResponse.Success) {
             return MirrorOutcome(mirrorIndex, ProviderHttpSupport.toFailureOrMiss(id, resp))
         }
 
-        val json = runCatching { JSONObject(resp.body) }.getOrNull()
-            ?: return MirrorOutcome(mirrorIndex, ProviderAttempt.Miss(id))
+        val json =
+            runCatching { JSONObject(resp.body) }.getOrNull()
+                ?: return MirrorOutcome(mirrorIndex, ProviderAttempt.Miss(id))
         val (syncType, lines) = LyricsPlusParser.parse(json)
         if (lines.isEmpty()) {
             return MirrorOutcome(mirrorIndex, ProviderAttempt.Miss(id))
         }
 
         val meta = json.optJSONObject("metadata")
-        val matchedTitle = meta?.optString("title", "")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: json.optString("title", "").trim().takeIf { it.isNotEmpty() }
-        val matchedArtist = meta?.optString("artist", "")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: json.optString("artist", "").trim().takeIf { it.isNotEmpty() }
+        val matchedTitle =
+            meta?.optString("title", "")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: json.optString("title", "").trim().takeIf { it.isNotEmpty() }
+        val matchedArtist =
+            meta?.optString("artist", "")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: json.optString("artist", "").trim().takeIf { it.isNotEmpty() }
         if (matchedTitle != null &&
             LyricsTextNormalizer.computeSimilarity(title, matchedTitle) < 0.40
         ) {
             return MirrorOutcome(mirrorIndex, ProviderAttempt.Miss(id))
         }
 
-        val lang = meta?.optString("language", "")?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: json.optString("language", "").trim().takeIf { it.isNotEmpty() }
+        val lang =
+            meta
+                ?.optString("language", "")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: json.optString("language", "").trim().takeIf { it.isNotEmpty() }
 
         return MirrorOutcome(
             mirrorIndex = mirrorIndex,
-            attempt = ProviderAttempt.Hit(
-                provider = id,
-                result = ProviderHttpSupport.buildSuccessResult(
-                    providerId = id,
-                    track = track,
-                    syncType = syncType,
-                    lines = lines,
-                    matchedTitle = matchedTitle,
-                    matchedArtist = matchedArtist,
-                    language = lang,
+            attempt =
+                ProviderAttempt.Hit(
+                    provider = id,
+                    result =
+                        ProviderHttpSupport.buildSuccessResult(
+                            providerId = id,
+                            track = track,
+                            syncType = syncType,
+                            lines = lines,
+                            matchedTitle = matchedTitle,
+                            matchedArtist = matchedArtist,
+                            language = lang,
+                        ),
                 ),
-            ),
         )
     }
 
     companion object {
         const val DEFAULT_MIRROR_STAGGER_MS = 1_500L
-        val DEFAULT_MIRRORS = listOf(
-            "https://lyricsplus.prjktla.my.id",
-            "https://lyricsplus.atomix.one",
-            "https://lyricsplus.binimum.org",
-            "https://lyricsplus.prjktla.workers.dev",
-            "https://lyricsplus-seven.vercel.app",
-            "https://lyrics-plus-backend.vercel.app",
-        )
+        val DEFAULT_MIRRORS =
+            listOf(
+                "https://lyricsplus.prjktla.my.id",
+                "https://lyricsplus.atomix.one",
+                "https://lyricsplus.binimum.org",
+                "https://lyricsplus.prjktla.workers.dev",
+                "https://lyricsplus-seven.vercel.app",
+                "https://lyrics-plus-backend.vercel.app",
+            )
     }
 }
 
@@ -681,27 +738,34 @@ internal class LrclibLyricsProvider(
     private val httpClient: LyricsHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) : LyricsProvider {
-
     override val id: LyricsProviderId = LyricsProviderId.LRCLIB
 
     private val headers = mapOf("Accept" to "application/json")
 
     override suspend fun fetch(track: LyricsTrack): ProviderAttempt {
-        val cleanTitle = LyricsTextNormalizer.cleanTitleForSearch(track.title)
-            .ifEmpty { track.title.trim() }
+        val cleanTitle =
+            LyricsTextNormalizer
+                .cleanTitleForSearch(track.title)
+                .ifEmpty { track.title.trim() }
         val artist = track.primaryArtist().trim()
         if (cleanTitle.isEmpty()) return ProviderAttempt.Miss(id)
 
-        val roundedDuration = track.durationSeconds()?.roundToInt()?.takeIf { it > 0 }?.toString()
-        val exactUrl = ProviderHttpSupport.buildQueryUrl(
-            "$baseUrl/api/get",
-            listOf(
-                "track_name" to cleanTitle,
-                "artist_name" to artist,
-                "album_name" to track.album,
-                "duration" to roundedDuration,
-            ),
-        )
+        val roundedDuration =
+            track
+                .durationSeconds()
+                ?.roundToInt()
+                ?.takeIf { it > 0 }
+                ?.toString()
+        val exactUrl =
+            ProviderHttpSupport.buildQueryUrl(
+                "$baseUrl/api/get",
+                listOf(
+                    "track_name" to cleanTitle,
+                    "artist_name" to artist,
+                    "album_name" to track.album,
+                    "duration" to roundedDuration,
+                ),
+            )
 
         val exactResp = httpClient.get(exactUrl, headers = headers)
         if (exactResp is LyricsHttpResponse.Success) {
@@ -714,24 +778,28 @@ internal class LrclibLyricsProvider(
             if (mapped is ProviderAttempt.Failure) return mapped
         }
 
-        val searchUrl = ProviderHttpSupport.buildQueryUrl(
-            "$baseUrl/api/search",
-            listOf(
-                "track_name" to cleanTitle,
-                "artist_name" to artist,
-            ),
-        )
+        val searchUrl =
+            ProviderHttpSupport.buildQueryUrl(
+                "$baseUrl/api/search",
+                listOf(
+                    "track_name" to cleanTitle,
+                    "artist_name" to artist,
+                ),
+            )
         val searchResp = httpClient.get(searchUrl, headers = headers)
         if (searchResp !is LyricsHttpResponse.Success) {
             return ProviderHttpSupport.toFailureOrMiss(id, searchResp)
         }
 
-        val array = runCatching { JSONArray(searchResp.body) }.getOrNull()
-            ?: return ProviderAttempt.Miss(id)
-        val best = selectBestSearchMatch(track, cleanTitle, artist, array)
-            ?: return ProviderAttempt.Miss(id)
-        val parsed = parseCandidateObject(track, best)
-            ?: return ProviderAttempt.Miss(id)
+        val array =
+            runCatching { JSONArray(searchResp.body) }.getOrNull()
+                ?: return ProviderAttempt.Miss(id)
+        val best =
+            selectBestSearchMatch(track, cleanTitle, artist, array)
+                ?: return ProviderAttempt.Miss(id)
+        val parsed =
+            parseCandidateObject(track, best)
+                ?: return ProviderAttempt.Miss(id)
         return ProviderAttempt.Hit(id, parsed)
     }
 
@@ -756,38 +824,43 @@ internal class LrclibLyricsProvider(
             val hasLyricsfileWordSync = hasWordSync && !rawLyricsfile.isNullOrBlank()
             if (!hasLyricsfileWordSync && synced == null && plain == null) continue
 
-            val candTitle = cand.optNonBlankString("trackName")
-                ?: cand.optNonBlankString("name")
-                ?: continue
+            val candTitle =
+                cand.optNonBlankString("trackName")
+                    ?: cand.optNonBlankString("name")
+                    ?: continue
             val candArtist = cand.optNonBlankString("artistName").orEmpty()
 
-            val titleScore = maxOf(
-                LyricsTextNormalizer.computeSimilarity(expectedTitle, candTitle),
-                LyricsTextNormalizer.computeSimilarity(track.title, candTitle),
-            )
+            val titleScore =
+                maxOf(
+                    LyricsTextNormalizer.computeSimilarity(expectedTitle, candTitle),
+                    LyricsTextNormalizer.computeSimilarity(track.title, candTitle),
+                )
             if (titleScore < 0.50) continue
 
-            val artistScore = if (expectedArtist.isEmpty()) {
-                1.0
-            } else {
-                LyricsTextNormalizer.computeSimilarity(expectedArtist, candArtist)
-            }
+            val artistScore =
+                if (expectedArtist.isEmpty()) {
+                    1.0
+                } else {
+                    LyricsTextNormalizer.computeSimilarity(expectedArtist, candArtist)
+                }
             if (expectedArtist.isNotEmpty() && artistScore < 0.40) continue
 
             val candDur = cand.optDouble("duration", -1.0).takeIf { it > 0.0 }
-            val durScore = if (expectedDur != null && candDur != null) {
-                val diff = abs(expectedDur - candDur)
-                if (diff > 20.0) continue
-                (1.0 - diff / 10.0).coerceIn(0.0, 1.0)
-            } else {
-                0.5
-            }
+            val durScore =
+                if (expectedDur != null && candDur != null) {
+                    val diff = abs(expectedDur - candDur)
+                    if (diff > 20.0) continue
+                    (1.0 - diff / 10.0).coerceIn(0.0, 1.0)
+                } else {
+                    0.5
+                }
 
-            val syncBonus = when {
-                hasLyricsfileWordSync -> 0.05
-                synced != null -> 0.02
-                else -> 0.0
-            }
+            val syncBonus =
+                when {
+                    hasLyricsfileWordSync -> 0.05
+                    synced != null -> 0.02
+                    else -> 0.0
+                }
             val score = titleScore * 0.50 + artistScore * 0.30 + durScore * 0.20 + syncBonus
             if (score >= 0.60 && score > bestScore) {
                 bestScore = score
@@ -797,7 +870,10 @@ internal class LrclibLyricsProvider(
         return bestObj
     }
 
-    private fun parseCandidateObject(track: LyricsTrack, obj: JSONObject): LyricsResult? {
+    private fun parseCandidateObject(
+        track: LyricsTrack,
+        obj: JSONObject,
+    ): LyricsResult? {
         val hasWordSync = obj.optBoolean("hasWordSync", false)
         val rawLyricsfile = obj.optRawString("lyricsfile")
         val synced = obj.optNonBlankString("syncedLyrics")
@@ -878,25 +954,32 @@ internal class BetterLyricsProvider(
     private val httpClient: LyricsHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) : LyricsProvider {
-
     override val id: LyricsProviderId = LyricsProviderId.BETTER_LYRICS
 
     private val headers = mapOf("Accept" to "application/json")
     private val missStatuses = setOf(401, 404)
 
     override suspend fun fetch(track: LyricsTrack): ProviderAttempt {
-        val cleanTitle = LyricsTextNormalizer.cleanTitleForSearch(track.title)
-            .ifEmpty { track.title.trim() }
+        val cleanTitle =
+            LyricsTextNormalizer
+                .cleanTitleForSearch(track.title)
+                .ifEmpty { track.title.trim() }
         val artist = track.primaryArtist().trim()
         if (cleanTitle.isEmpty()) return ProviderAttempt.Miss(id)
 
-        val durSec = track.durationSeconds()?.roundToInt()?.takeIf { it > 0 }?.toString()
-        val params = listOf(
-            "s" to cleanTitle,
-            "a" to artist,
-            "d" to durSec,
-            "al" to track.album,
-        )
+        val durSec =
+            track
+                .durationSeconds()
+                ?.roundToInt()
+                ?.takeIf { it > 0 }
+                ?.toString()
+        val params =
+            listOf(
+                "s" to cleanTitle,
+                "a" to artist,
+                "d" to durSec,
+                "al" to track.album,
+            )
 
         val primaryUrl = ProviderHttpSupport.buildQueryUrl("$baseUrl/getLyrics", params)
         val primaryResp = httpClient.get(primaryUrl, headers = headers)
@@ -906,13 +989,14 @@ internal class BetterLyricsProvider(
                 if (lines.isNotEmpty()) {
                     return ProviderAttempt.Hit(
                         provider = id,
-                        result = ProviderHttpSupport.buildSuccessResult(
-                            providerId = id,
-                            sourceName = id.displayName,
-                            track = track,
-                            syncType = syncType,
-                            lines = lines,
-                        ),
+                        result =
+                            ProviderHttpSupport.buildSuccessResult(
+                                providerId = id,
+                                sourceName = id.displayName,
+                                track = track,
+                                syncType = syncType,
+                                lines = lines,
+                            ),
                     )
                 }
             }
@@ -933,13 +1017,14 @@ internal class BetterLyricsProvider(
 
         return ProviderAttempt.Hit(
             provider = id,
-            result = ProviderHttpSupport.buildSuccessResult(
-                providerId = id,
-                sourceName = "BetterLyrics (QQ)",
-                track = track,
-                syncType = syncType,
-                lines = lines,
-            ),
+            result =
+                ProviderHttpSupport.buildSuccessResult(
+                    providerId = id,
+                    sourceName = "BetterLyrics (QQ)",
+                    track = track,
+                    syncType = syncType,
+                    lines = lines,
+                ),
         )
     }
 
@@ -947,7 +1032,8 @@ internal class BetterLyricsProvider(
         val trimmed = body.trim()
         if (trimmed.startsWith("<")) return trimmed
         val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
-        return obj.optString("ttml", "")
+        return obj
+            .optString("ttml", "")
             .ifBlank { obj.optString("lyrics", "") }
             .ifBlank { obj.optString("data", "") }
             .trim()
@@ -958,7 +1044,8 @@ internal class BetterLyricsProvider(
         val trimmed = body.trim()
         if (trimmed.startsWith("<") || trimmed.startsWith("[")) return trimmed
         val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
-        return obj.optString("lyrics", "")
+        return obj
+            .optString("lyrics", "")
             .ifBlank { obj.optString("qrc", "") }
             .ifBlank { obj.optString("lyric", "") }
             .ifBlank { obj.optString("data", "") }
@@ -979,31 +1066,38 @@ internal class MegalobizLyricsProvider(
     private val httpClient: LyricsHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) : LyricsProvider {
-
     override val id: LyricsProviderId = LyricsProviderId.MEGALOBIZ
 
     private val headers = mapOf("Accept" to "application/json")
 
     override suspend fun fetch(track: LyricsTrack): ProviderAttempt {
-        val cleanTitle = LyricsTextNormalizer.cleanTitleForSearch(track.title)
-            .ifEmpty { track.title.trim() }
+        val cleanTitle =
+            LyricsTextNormalizer
+                .cleanTitleForSearch(track.title)
+                .ifEmpty { track.title.trim() }
         val artist = track.primaryArtist().trim()
         if (cleanTitle.isEmpty()) return ProviderAttempt.Miss(id)
 
-        val durSec = track.durationSeconds()?.roundToInt()?.takeIf { it > 0 }?.toString()
-        val searchParams = if (artist.isNotEmpty()) {
-            listOf(
-                "limit" to "10",
-                "title" to cleanTitle,
-                "artist" to artist,
-                "duration" to durSec,
-            )
-        } else {
-            listOf(
-                "limit" to "10",
-                "q" to cleanTitle,
-            )
-        }
+        val durSec =
+            track
+                .durationSeconds()
+                ?.roundToInt()
+                ?.takeIf { it > 0 }
+                ?.toString()
+        val searchParams =
+            if (artist.isNotEmpty()) {
+                listOf(
+                    "limit" to "10",
+                    "title" to cleanTitle,
+                    "artist" to artist,
+                    "duration" to durSec,
+                )
+            } else {
+                listOf(
+                    "limit" to "10",
+                    "q" to cleanTitle,
+                )
+            }
 
         val searchUrl = ProviderHttpSupport.buildQueryUrl("$baseUrl/search", searchParams)
         val searchResp = httpClient.get(searchUrl, headers = headers)
@@ -1012,38 +1106,51 @@ internal class MegalobizLyricsProvider(
         }
 
         val items = parseResults(searchResp.body)
-        val winner = selectBestCandidate(track, cleanTitle, artist, items)
-            ?: return ProviderAttempt.Miss(id)
+        val winner =
+            selectBestCandidate(track, cleanTitle, artist, items)
+                ?: return ProviderAttempt.Miss(id)
 
-        val songId = winner.optString("id", "").trim()
-            .ifEmpty { winner.optLong("id", -1L).takeIf { it > 0L }?.toString().orEmpty() }
+        val songId =
+            winner
+                .optString("id", "")
+                .trim()
+                .ifEmpty {
+                    winner
+                        .optLong("id", -1L)
+                        .takeIf { it > 0L }
+                        ?.toString()
+                        .orEmpty()
+                }
         if (songId.isEmpty()) return ProviderAttempt.Miss(id)
 
-        val lrcResp = httpClient.get(
-            "$baseUrl/lrc/${ProviderHttpSupport.encodeParam(songId)}",
-            headers = headers,
-        )
+        val lrcResp =
+            httpClient.get(
+                "$baseUrl/lrc/${ProviderHttpSupport.encodeParam(songId)}",
+                headers = headers,
+            )
         if (lrcResp !is LyricsHttpResponse.Success) {
             return ProviderHttpSupport.toFailureOrMiss(id, lrcResp)
         }
 
-        val parsed = parseLrcResponse(track, winner, lrcResp.body)
-            ?: return ProviderAttempt.Miss(id)
+        val parsed =
+            parseLrcResponse(track, winner, lrcResp.body)
+                ?: return ProviderAttempt.Miss(id)
         return ProviderAttempt.Hit(id, parsed)
     }
 
     private fun parseResults(raw: String): List<JSONObject> {
         val trimmed = raw.trim()
-        val arr = runCatching {
-            if (trimmed.startsWith("[")) {
-                JSONArray(trimmed)
-            } else {
-                val obj = JSONObject(trimmed)
-                obj.optJSONArray("results")
-                    ?: obj.optJSONArray("items")
-                    ?: obj.optJSONArray("data")
-            }
-        }.getOrNull() ?: return emptyList()
+        val arr =
+            runCatching {
+                if (trimmed.startsWith("[")) {
+                    JSONArray(trimmed)
+                } else {
+                    val obj = JSONObject(trimmed)
+                    obj.optJSONArray("results")
+                        ?: obj.optJSONArray("items")
+                        ?: obj.optJSONArray("data")
+                }
+            }.getOrNull() ?: return emptyList()
         return buildList(arr.length()) {
             for (i in 0 until arr.length()) {
                 arr.optJSONObject(i)?.let(::add)
@@ -1067,42 +1174,47 @@ internal class MegalobizLyricsProvider(
             val candArtist = cand.optString("artist", cand.optString("artistName", "")).trim()
             if (candTitle.isEmpty()) continue
 
-            val titleSim = maxOf(
-                LyricsTextNormalizer.computeSimilarity(expectedTitle, candTitle),
-                LyricsTextNormalizer.computeSimilarity(track.title, candTitle),
-            )
+            val titleSim =
+                maxOf(
+                    LyricsTextNormalizer.computeSimilarity(expectedTitle, candTitle),
+                    LyricsTextNormalizer.computeSimilarity(track.title, candTitle),
+                )
             if (titleSim < 0.45) continue
 
-            val artistSim = if (expectedArtist.isEmpty()) {
-                1.0
-            } else {
-                LyricsTextNormalizer.computeSimilarity(expectedArtist, candArtist)
-            }
+            val artistSim =
+                if (expectedArtist.isEmpty()) {
+                    1.0
+                } else {
+                    LyricsTextNormalizer.computeSimilarity(expectedArtist, candArtist)
+                }
 
             val apiScoreRaw = cand.optDouble("score", -1.0)
-            val baseScore = if (apiScoreRaw >= 0.0) {
-                if (apiScoreRaw < 0.50) continue
-                apiScoreRaw.coerceIn(0.0, 1.0)
-            } else {
-                (titleSim * 0.6 + artistSim * 0.4).coerceIn(0.0, 1.0)
-            }
+            val baseScore =
+                if (apiScoreRaw >= 0.0) {
+                    if (apiScoreRaw < 0.50) continue
+                    apiScoreRaw.coerceIn(0.0, 1.0)
+                } else {
+                    (titleSim * 0.6 + artistSim * 0.4).coerceIn(0.0, 1.0)
+                }
 
             val candDur = cand.optDouble("duration", -1.0).takeIf { it > 0.0 }
-            val durScore = if (expectedDur != null && candDur != null) {
-                val diff = abs(expectedDur - candDur)
-                if (diff > 25.0) continue
-                (1.0 - diff / 15.0).coerceIn(0.0, 1.0)
-            } else {
-                0.5
-            }
+            val durScore =
+                if (expectedDur != null && candDur != null) {
+                    val diff = abs(expectedDur - candDur)
+                    if (diff > 25.0) continue
+                    (1.0 - diff / 15.0).coerceIn(0.0, 1.0)
+                } else {
+                    0.5
+                }
 
-            val exactTitleBonus = if (normExpectedTitle.isNotEmpty() &&
-                normExpectedTitle == LyricsTextNormalizer.normalizeText(candTitle)
-            ) {
-                0.15
-            } else {
-                0.0
-            }
+            val exactTitleBonus =
+                if (normExpectedTitle.isNotEmpty() &&
+                    normExpectedTitle == LyricsTextNormalizer.normalizeText(candTitle)
+                ) {
+                    0.15
+                } else {
+                    0.0
+                }
 
             var penalty = 0.0
             if (ProviderHttpSupport.hasVersionConflict(expectedTitle, candTitle)) {
@@ -1128,19 +1240,23 @@ internal class MegalobizLyricsProvider(
         val matchedDur = winner.optDouble("duration", -1.0).takeIf { it > 0.0 }
 
         val obj = runCatching { JSONObject(body) }.getOrNull()
-        val rawLrc = obj?.let {
-            it.optString("lrc", "")
-                .ifBlank { it.optString("lyrics", "") }
-                .ifBlank { it.optString("content", "") }
-                .ifBlank { it.optString("data", "") }
-        } ?: body
+        val rawLrc =
+            obj?.let {
+                it
+                    .optString("lrc", "")
+                    .ifBlank { it.optString("lyrics", "") }
+                    .ifBlank { it.optString("content", "") }
+                    .ifBlank { it.optString("data", "") }
+            } ?: body
 
         if (rawLrc.isNotBlank()) {
-            val unescaped = QrcParser.decodeEntities(
-                rawLrc.replace("<br/>", "\n")
-                    .replace("<br />", "\n")
-                    .replace("<br>", "\n"),
-            )
+            val unescaped =
+                QrcParser.decodeEntities(
+                    rawLrc
+                        .replace("<br/>", "\n")
+                        .replace("<br />", "\n")
+                        .replace("<br>", "\n"),
+                )
             val (syncType, lines) = LrcParser.parse(unescaped)
             if (lines.isNotEmpty()) {
                 return ProviderHttpSupport.buildSuccessResult(
@@ -1161,18 +1277,23 @@ internal class MegalobizLyricsProvider(
             val lineObj = linesArray.optJSONObject(i) ?: continue
             val text = QrcParser.decodeEntities(lineObj.optString("text", "")).trim()
             if (text.isEmpty()) continue
-            val startMs = when {
-                lineObj.has("startMs") && !lineObj.isNull("startMs") -> lineObj.optLong("startMs", -1L).takeIf { it >= 0L }
-                lineObj.has("time") && !lineObj.isNull("time") -> {
-                    val t = lineObj.opt("time")
-                    when (t) {
-                        is Number -> LyricsTimestamps.parseTimestampMs(t.toDouble())
-                        is String -> LyricsTimestamps.parseTimestampMs(t)
-                        else -> null
+            val startMs =
+                when {
+                    lineObj.has("startMs") && !lineObj.isNull("startMs") ->
+                        lineObj.optLong("startMs", -1L).takeIf {
+                            it >=
+                                0L
+                        }
+                    lineObj.has("time") && !lineObj.isNull("time") -> {
+                        val t = lineObj.opt("time")
+                        when (t) {
+                            is Number -> LyricsTimestamps.parseTimestampMs(t.toDouble())
+                            is String -> LyricsTimestamps.parseTimestampMs(t)
+                            else -> null
+                        }
                     }
+                    else -> null
                 }
-                else -> null
-            }
             parsedLines += LyricLine(text = text, startMs = startMs)
         }
         if (parsedLines.isEmpty()) return null
@@ -1202,36 +1323,41 @@ internal class GeniusLyricsProvider(
     private val httpClient: LyricsHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) : LyricsProvider {
-
     override val id: LyricsProviderId = LyricsProviderId.GENIUS
 
-    private val searchHeaders = mapOf(
-        "Accept" to "application/json,text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language" to "en-US,en;q=0.9",
-    )
-    private val pageHeaders = mapOf(
-        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
-        "Accept-Language" to "en-US,en;q=0.9",
-    )
+    private val searchHeaders =
+        mapOf(
+            "Accept" to "application/json,text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+        )
+    private val pageHeaders =
+        mapOf(
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+        )
 
     override suspend fun fetch(track: LyricsTrack): ProviderAttempt {
         val queries = buildSearchQueries(track)
         if (queries.isEmpty()) return ProviderAttempt.Miss(id)
 
-        val expectedTitle = LyricsTextNormalizer.cleanTitleForSearch(track.title)
-            .ifEmpty { track.title.trim() }
+        val expectedTitle =
+            LyricsTextNormalizer
+                .cleanTitleForSearch(track.title)
+                .ifEmpty { track.title.trim() }
         val expectedArtist = track.primaryArtist().trim()
 
         for (query in queries) {
-            val searchUrl = ProviderHttpSupport.buildQueryUrl(
-                "$baseUrl/api/search/multi",
-                listOf("q" to query),
-            )
-            val searchResp = httpClient.get(
-                url = searchUrl,
-                headers = searchHeaders,
-                userAgent = GENIUS_USER_AGENT,
-            )
+            val searchUrl =
+                ProviderHttpSupport.buildQueryUrl(
+                    "$baseUrl/api/search/multi",
+                    listOf("q" to query),
+                )
+            val searchResp =
+                httpClient.get(
+                    url = searchUrl,
+                    headers = searchHeaders,
+                    userAgent = GENIUS_USER_AGENT,
+                )
             if (searchResp !is LyricsHttpResponse.Success) {
                 val mapped = ProviderHttpSupport.toFailureOrMiss(id, searchResp)
                 if (mapped is ProviderAttempt.Failure) return mapped
@@ -1241,11 +1367,12 @@ internal class GeniusLyricsProvider(
             val winner = pickBestSongHit(expectedTitle, expectedArtist, searchResp.body) ?: continue
             val songUrl = resolveSongUrl(winner) ?: continue
 
-            val pageResp = httpClient.get(
-                url = songUrl,
-                headers = pageHeaders,
-                userAgent = GENIUS_USER_AGENT,
-            )
+            val pageResp =
+                httpClient.get(
+                    url = songUrl,
+                    headers = pageHeaders,
+                    userAgent = GENIUS_USER_AGENT,
+                )
             if (pageResp !is LyricsHttpResponse.Success) {
                 val mapped = ProviderHttpSupport.toFailureOrMiss(id, pageResp)
                 if (mapped is ProviderAttempt.Failure) return mapped
@@ -1256,20 +1383,25 @@ internal class GeniusLyricsProvider(
             if (lines.none { it.text.isNotBlank() }) continue
 
             val matchedTitle = winner.optString("title", "").trim()
-            val matchedArtist = winner.optJSONObject("primary_artist")?.optString("name", "")?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: winner.optString("artist_names", "").trim()
+            val matchedArtist =
+                winner
+                    .optJSONObject("primary_artist")
+                    ?.optString("name", "")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: winner.optString("artist_names", "").trim()
 
             return ProviderAttempt.Hit(
                 provider = id,
-                result = ProviderHttpSupport.buildSuccessResult(
-                    providerId = id,
-                    track = track,
-                    syncType = SyncType.PLAIN,
-                    lines = lines,
-                    matchedTitle = matchedTitle,
-                    matchedArtist = matchedArtist,
-                ),
+                result =
+                    ProviderHttpSupport.buildSuccessResult(
+                        providerId = id,
+                        track = track,
+                        syncType = SyncType.PLAIN,
+                        lines = lines,
+                        matchedTitle = matchedTitle,
+                        matchedArtist = matchedArtist,
+                    ),
             )
         }
         return ProviderAttempt.Miss(id)
@@ -1281,7 +1413,12 @@ internal class GeniusLyricsProvider(
         val artist = track.primaryArtist().trim()
         if (cleanTitle.isEmpty()) return emptyList()
 
-        val splitTitle = SEPARATOR_SPLIT.split(cleanTitle).firstOrNull()?.trim().orEmpty()
+        val splitTitle =
+            SEPARATOR_SPLIT
+                .split(cleanTitle)
+                .firstOrNull()
+                ?.trim()
+                .orEmpty()
         val out = LinkedHashSet<String>()
         if (artist.isNotEmpty()) {
             out += "$cleanTitle $artist"
@@ -1327,21 +1464,26 @@ internal class GeniusLyricsProvider(
             val candTitle = res.optString("title", "").trim()
             val candUrl = res.optString("url", "").trim()
             if (candTitle.isEmpty()) continue
-            val candArtist = res.optJSONObject("primary_artist")?.optString("name", "")?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: res.optString("artist_names", "").trim()
+            val candArtist =
+                res
+                    .optJSONObject("primary_artist")
+                    ?.optString("name", "")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: res.optString("artist_names", "").trim()
 
             val titleSim = LyricsTextNormalizer.computeSimilarity(expectedTitle, candTitle)
             if (titleSim < 0.45) continue
 
-            val artistSim = if (normExpArtist.isEmpty()) {
-                1.0
-            } else {
-                maxOf(
-                    LyricsTextNormalizer.computeSimilarity(expectedArtist, candArtist),
-                    LyricsTextNormalizer.computeSimilarity(expectedArtist, res.optString("artist_names", "")),
-                )
-            }
+            val artistSim =
+                if (normExpArtist.isEmpty()) {
+                    1.0
+                } else {
+                    maxOf(
+                        LyricsTextNormalizer.computeSimilarity(expectedArtist, candArtist),
+                        LyricsTextNormalizer.computeSimilarity(expectedArtist, res.optString("artist_names", "")),
+                    )
+                }
             if (normExpArtist.isNotEmpty() && artistSim < 0.40) continue
 
             var score = 0
@@ -1395,16 +1537,17 @@ internal class GeniusLyricsProvider(
         const val DEFAULT_BASE_URL = "https://genius.com"
         const val GENIUS_USER_AGENT = "ANSImuz"
         private val SEPARATOR_SPLIT = Regex("""\s+(?:/|\||-)\s+""")
-        private val JUNK_PAGE_TOKENS = listOf(
-            "translation",
-            "traduction",
-            "traduccion",
-            "tracklist",
-            "album art",
-            "cover art",
-            "review",
-            "interview",
-            "romanized",
-        )
+        private val JUNK_PAGE_TOKENS =
+            listOf(
+                "translation",
+                "traduction",
+                "traduccion",
+                "tracklist",
+                "album art",
+                "cover art",
+                "review",
+                "interview",
+                "romanized",
+            )
     }
 }

@@ -10,10 +10,10 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 class MusicCatalogArtistSanitizationTest {
-
     @Test
     fun albumTracksStripPlayCountsAndFallbackToAlbumArtists() {
-        val json = """
+        val json =
+            """
             {
               "ok": true,
               "album": {
@@ -40,14 +40,15 @@ class MusicCatalogArtistSanitizationTest {
                 ]
               }
             }
-        """.trimIndent()
+            """.trimIndent()
 
-        val client = MusicCatalogClient(
-            artistInvoker = { CompletableFuture.completedFuture("{}") },
-            artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture("{}") },
-            albumInvoker = { CompletableFuture.completedFuture(json) },
-            playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture("{}") },
-        )
+        val client =
+            MusicCatalogClient(
+                artistInvoker = { CompletableFuture.completedFuture("{}") },
+                artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture("{}") },
+                albumInvoker = { CompletableFuture.completedFuture(json) },
+                playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture("{}") },
+            )
 
         val response = client.getAlbum("MPREb_test").get(5L, TimeUnit.SECONDS)
         val album = response.data
@@ -65,25 +66,29 @@ class MusicCatalogArtistSanitizationTest {
         assertEquals("12M", albumAbout.rows.first { it.label == "Total listening" }.value)
         assertFalse(albumAbout.rows.any { it.label.contains("ID", ignoreCase = true) })
 
-        val playlistAbout = playlistAboutInfo(
-            MusicPlaylist(
-                provider = MusicProvider.YOUTUBE_MUSIC,
-                playlistId = "VLPL_secret_id",
-                title = "Sample Playlist",
-                owner = "Tester",
-                description = "Should not be shown",
-                trackCount = 42,
-            ),
-        )
+        val playlistAbout =
+            playlistAboutInfo(
+                MusicPlaylist(
+                    provider = MusicProvider.YOUTUBE_MUSIC,
+                    playlistId = "VLPL_secret_id",
+                    title = "Sample Playlist",
+                    owner = "Tester",
+                    description = "Should not be shown",
+                    trackCount = 42,
+                ),
+            )
         assertEquals(listOf("Owner", "Tracks"), playlistAbout.rows.map { it.label })
         assertEquals("42", playlistAbout.rows.first { it.label == "Tracks" }.value)
-        assertFalse(playlistAbout.rows.any { it.label.contains("ID", ignoreCase = true) || it.value == "VLPL_secret_id" })
+        assertFalse(
+            playlistAbout.rows.any { it.label.contains("ID", ignoreCase = true) || it.value == "VLPL_secret_id" },
+        )
         assertFalse(playlistAbout.rows.any { it.label.equals("Description", ignoreCase = true) })
     }
 
     @Test
     fun albumTracksStripLocalizedIndianPlayCountLabelsAndFallbackToAlbumArtists() {
-        val json = """
+        val json =
+            """
             {
               "ok": true,
               "album": {
@@ -116,14 +121,15 @@ class MusicCatalogArtistSanitizationTest {
                 ]
               }
             }
-        """.trimIndent()
+            """.trimIndent()
 
-        val client = MusicCatalogClient(
-            artistInvoker = { CompletableFuture.completedFuture("{}") },
-            artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture("{}") },
-            albumInvoker = { CompletableFuture.completedFuture(json) },
-            playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture("{}") },
-        )
+        val client =
+            MusicCatalogClient(
+                artistInvoker = { CompletableFuture.completedFuture("{}") },
+                artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture("{}") },
+                albumInvoker = { CompletableFuture.completedFuture(json) },
+                playlistInvoker = { _, _, _ -> CompletableFuture.completedFuture("{}") },
+            )
 
         val album = client.getAlbum("MPREb_localized").get(5L, TimeUnit.SECONDS).data
         assertNotNull(album)

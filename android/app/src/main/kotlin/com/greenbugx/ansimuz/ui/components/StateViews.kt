@@ -40,9 +40,7 @@ import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
  * full-screen loading states on catalog/search screens.
  */
 @Composable
-fun BrandedLottieLoader(
-    modifier: Modifier = Modifier,
-) {
+fun BrandedLottieLoader(modifier: Modifier = Modifier) {
     val reducedMotion = rememberReducedMotion()
     val loaderComposition by rememberLottieComposition(
         LottieCompositionSpec.Asset("animations/loader.json"),
@@ -82,9 +80,10 @@ fun LoadingStateView(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -106,9 +105,10 @@ fun EmptyStateView(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(32.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -144,9 +144,10 @@ fun ErrorStateView(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(32.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -168,10 +169,11 @@ fun ErrorStateView(
             Button(
                 onClick = onRetry,
                 shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
             ) {
                 Text("Retry")
             }
@@ -187,10 +189,11 @@ fun StatusPill(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(containerColor)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+        modifier =
+            modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(containerColor)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = text,

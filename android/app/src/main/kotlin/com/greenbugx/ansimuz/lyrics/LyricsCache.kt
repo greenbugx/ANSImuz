@@ -14,7 +14,9 @@ import java.io.FileOutputStream
  */
 internal sealed interface LyricsCacheLookup {
     /** Valid positive entry (cached lyrics within TTL). */
-    data class Hit(val lyrics: LyricsResult) : LyricsCacheLookup
+    data class Hit(
+        val lyrics: LyricsResult,
+    ) : LyricsCacheLookup
 
     /** Valid negative entry (all providers previously had a clean miss within 12h). */
     data object NegativeHit : LyricsCacheLookup
@@ -58,92 +60,100 @@ internal class LyricsCache(
         ) : MemoryEntry
     }
 
-    private val lruEntries = object : LinkedHashMap<String, MemoryEntry>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MemoryEntry>?): Boolean =
-            size > maxMemoryEntries
-    }
-
-    private val videoAliasMemory = object : LinkedHashMap<String, String>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
-            size > maxMemoryEntries * 2
-    }
-
-    suspend fun get(track: LyricsTrack): LyricsCacheLookup = withContext(Dispatchers.IO) {
-        val canonicalKey = LyricsTextNormalizer.buildCanonicalTrackKey(track)
-        val videoId = normalizedVideoId(track)
-        val now = clockMs()
-
-        // 1. Check Layer 1 (memory LRU) under canonical key or videoId alias.
-        val memKeyToCheck = resolveMemoryKey(canonicalKey, videoId)
-        val memHit = synchronized(memoryLock) {
-            val entry = lruEntries[memKeyToCheck]
-            if (entry != null && now < entry.expiresAtMs) {
-                if (videoId != null) videoAliasMemory[videoId] = memKeyToCheck
-                entry
-            } else {
-                if (entry != null) lruEntries.remove(memKeyToCheck)
-                null
-            }
-        }
-        if (memHit != null) {
-            return@withContext when (memHit) {
-                is MemoryEntry.Positive -> LyricsCacheLookup.Hit(memHit.lyrics)
-                is MemoryEntry.Negative -> LyricsCacheLookup.NegativeHit
-            }
+    private val lruEntries =
+        object : LinkedHashMap<String, MemoryEntry>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MemoryEntry>?): Boolean =
+                size > maxMemoryEntries
         }
 
-        // 2. Check Layer 2 (atomic disk files) guarded by Mutex.
-        diskMutex.withLock {
-            var resolvedKey = canonicalKey
-            var diskFile = entryFile(resolvedKey)
-            if (!diskFile.exists() && videoId != null) {
-                val aliasTarget = readAliasFileLocked(videoId)
-                if (aliasTarget != null) {
-                    val aliasFile = entryFile(aliasTarget)
-                    if (aliasFile.exists()) {
-                        resolvedKey = aliasTarget
-                        diskFile = aliasFile
-                    }
-                }
-            }
-            if (!diskFile.exists()) {
-                return@withContext LyricsCacheLookup.Miss
-            }
-
-            val parsed = parseDiskFileLocked(diskFile, now)
-            if (parsed == null) {
-                // Corrupt, incompatible schema, or expired -> delete cleanly.
-                safeDeleteFile(diskFile)
-                return@withContext LyricsCacheLookup.Miss
-            }
-
-            synchronized(memoryLock) {
-                lruEntries[resolvedKey] = parsed
-                if (videoId != null) {
-                    videoAliasMemory[videoId] = resolvedKey
-                }
-            }
-
-            if (videoId != null && resolvedKey != canonicalKey) {
-                writeAliasFileLocked(videoId, resolvedKey)
-            }
-
-            when (parsed) {
-                is MemoryEntry.Positive -> LyricsCacheLookup.Hit(parsed.lyrics)
-                is MemoryEntry.Negative -> LyricsCacheLookup.NegativeHit
-            }
+    private val videoAliasMemory =
+        object : LinkedHashMap<String, String>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > maxMemoryEntries * 2
         }
-    }
 
-    suspend fun putHit(track: LyricsTrack, result: LyricsResult) {
+    suspend fun get(track: LyricsTrack): LyricsCacheLookup =
         withContext(Dispatchers.IO) {
             val canonicalKey = LyricsTextNormalizer.buildCanonicalTrackKey(track)
             val videoId = normalizedVideoId(track)
             val now = clockMs()
-            val ttl = when (result.syncType) {
-                SyncType.WORD, SyncType.LINE -> SYNCED_TTL_MS
-                SyncType.PLAIN -> PLAIN_TTL_MS
+
+            // 1. Check Layer 1 (memory LRU) under canonical key or videoId alias.
+            val memKeyToCheck = resolveMemoryKey(canonicalKey, videoId)
+            val memHit =
+                synchronized(memoryLock) {
+                    val entry = lruEntries[memKeyToCheck]
+                    if (entry != null && now < entry.expiresAtMs) {
+                        if (videoId != null) videoAliasMemory[videoId] = memKeyToCheck
+                        entry
+                    } else {
+                        if (entry != null) lruEntries.remove(memKeyToCheck)
+                        null
+                    }
+                }
+            if (memHit != null) {
+                return@withContext when (memHit) {
+                    is MemoryEntry.Positive -> LyricsCacheLookup.Hit(memHit.lyrics)
+                    is MemoryEntry.Negative -> LyricsCacheLookup.NegativeHit
+                }
             }
+
+            // 2. Check Layer 2 (atomic disk files) guarded by Mutex.
+            diskMutex.withLock {
+                var resolvedKey = canonicalKey
+                var diskFile = entryFile(resolvedKey)
+                if (!diskFile.exists() && videoId != null) {
+                    val aliasTarget = readAliasFileLocked(videoId)
+                    if (aliasTarget != null) {
+                        val aliasFile = entryFile(aliasTarget)
+                        if (aliasFile.exists()) {
+                            resolvedKey = aliasTarget
+                            diskFile = aliasFile
+                        }
+                    }
+                }
+                if (!diskFile.exists()) {
+                    return@withContext LyricsCacheLookup.Miss
+                }
+
+                val parsed = parseDiskFileLocked(diskFile, now)
+                if (parsed == null) {
+                    // Corrupt, incompatible schema, or expired -> delete cleanly.
+                    safeDeleteFile(diskFile)
+                    return@withContext LyricsCacheLookup.Miss
+                }
+
+                synchronized(memoryLock) {
+                    lruEntries[resolvedKey] = parsed
+                    if (videoId != null) {
+                        videoAliasMemory[videoId] = resolvedKey
+                    }
+                }
+
+                if (videoId != null && resolvedKey != canonicalKey) {
+                    writeAliasFileLocked(videoId, resolvedKey)
+                }
+
+                when (parsed) {
+                    is MemoryEntry.Positive -> LyricsCacheLookup.Hit(parsed.lyrics)
+                    is MemoryEntry.Negative -> LyricsCacheLookup.NegativeHit
+                }
+            }
+        }
+
+    suspend fun putHit(
+        track: LyricsTrack,
+        result: LyricsResult,
+    ) {
+        withContext(Dispatchers.IO) {
+            val canonicalKey = LyricsTextNormalizer.buildCanonicalTrackKey(track)
+            val videoId = normalizedVideoId(track)
+            val now = clockMs()
+            val ttl =
+                when (result.syncType) {
+                    SyncType.WORD, SyncType.LINE -> SYNCED_TTL_MS
+                    SyncType.PLAIN -> PLAIN_TTL_MS
+                }
             val expiresAt = now + ttl
             val entry = MemoryEntry.Positive(result, expiresAt)
 
@@ -156,12 +166,13 @@ internal class LyricsCache(
 
             diskMutex.withLock {
                 ensureDirLocked()
-                val json = encodePositiveJson(
-                    key = canonicalKey,
-                    result = result,
-                    createdAtMs = now,
-                    expiresAtMs = expiresAt,
-                )
+                val json =
+                    encodePositiveJson(
+                        key = canonicalKey,
+                        result = result,
+                        createdAtMs = now,
+                        expiresAtMs = expiresAt,
+                    )
                 atomicWriteLocked(entryFile(canonicalKey), json.toString())
                 if (videoId != null) {
                     writeAliasFileLocked(videoId, canonicalKey)
@@ -188,13 +199,14 @@ internal class LyricsCache(
 
             diskMutex.withLock {
                 ensureDirLocked()
-                val json = JSONObject().apply {
-                    put("schemaVersion", SCHEMA_VERSION)
-                    put("type", "negative")
-                    put("canonicalKey", canonicalKey)
-                    put("createdAtMs", now)
-                    put("expiresAtMs", expiresAt)
-                }
+                val json =
+                    JSONObject().apply {
+                        put("schemaVersion", SCHEMA_VERSION)
+                        put("type", "negative")
+                        put("canonicalKey", canonicalKey)
+                        put("createdAtMs", now)
+                        put("expiresAtMs", expiresAt)
+                    }
                 atomicWriteLocked(entryFile(canonicalKey), json.toString())
                 if (videoId != null) {
                     writeAliasFileLocked(videoId, canonicalKey)
@@ -220,7 +232,10 @@ internal class LyricsCache(
         }
     }
 
-    private fun resolveMemoryKey(canonicalKey: String, videoId: String?): String {
+    private fun resolveMemoryKey(
+        canonicalKey: String,
+        videoId: String?,
+    ): String {
         synchronized(memoryLock) {
             if (lruEntries.containsKey(canonicalKey)) return canonicalKey
             if (videoId != null) {
@@ -233,8 +248,7 @@ internal class LyricsCache(
         }
     }
 
-    private fun normalizedVideoId(track: LyricsTrack): String? =
-        track.videoId?.trim()?.takeIf { it.isNotEmpty() }
+    private fun normalizedVideoId(track: LyricsTrack): String? = track.videoId?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun entryFile(canonicalKey: String): File = File(storageDir, "$canonicalKey.json")
 
@@ -272,12 +286,18 @@ internal class LyricsCache(
         }
     }
 
-    private fun writeAliasFileLocked(videoId: String, canonicalKey: String) {
+    private fun writeAliasFileLocked(
+        videoId: String,
+        canonicalKey: String,
+    ) {
         ensureDirLocked()
         atomicWriteLocked(aliasFile(videoId), canonicalKey)
     }
 
-    private fun atomicWriteLocked(target: File, content: String) {
+    private fun atomicWriteLocked(
+        target: File,
+        content: String,
+    ) {
         val temp = File(target.parentFile, "${target.name}.tmp")
         try {
             FileOutputStream(temp).use { fos ->
@@ -304,7 +324,10 @@ internal class LyricsCache(
         }
     }
 
-    private fun parseDiskFileLocked(file: File, nowMs: Long): MemoryEntry? {
+    private fun parseDiskFileLocked(
+        file: File,
+        nowMs: Long,
+    ): MemoryEntry? {
         return runCatching {
             val obj = JSONObject(file.readText(Charsets.UTF_8))
             if (obj.optInt("schemaVersion", -1) != SCHEMA_VERSION) return@runCatching null
@@ -323,10 +346,12 @@ internal class LyricsCache(
     }
 
     private fun evictDiskIfNeededLocked(protectedKeys: Set<String>) {
-        val allFiles = storageDir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".tmp") }
-            ?.toMutableList()
-            ?: return
+        val allFiles =
+            storageDir
+                .listFiles()
+                ?.filter { it.isFile && !it.name.endsWith(".tmp") }
+                ?.toMutableList()
+                ?: return
 
         var totalBytes = allFiles.sumOf { it.length() }
         var totalCount = allFiles.size
@@ -352,8 +377,8 @@ internal class LyricsCache(
         result: LyricsResult,
         createdAtMs: Long,
         expiresAtMs: Long,
-    ): JSONObject {
-        return JSONObject().apply {
+    ): JSONObject =
+        JSONObject().apply {
             put("schemaVersion", SCHEMA_VERSION)
             put("type", "positive")
             put("canonicalKey", key)
@@ -361,7 +386,6 @@ internal class LyricsCache(
             put("expiresAtMs", expiresAtMs)
             put("lyrics", encodeLyricsResult(result))
         }
-    }
 
     private fun encodeLyricsResult(result: LyricsResult): JSONObject {
         val linesArray = JSONArray()
@@ -385,7 +409,10 @@ internal class LyricsCache(
         }
     }
 
-    private fun encodeLine(line: LyricLine, allowBackground: Boolean): JSONObject {
+    private fun encodeLine(
+        line: LyricLine,
+        allowBackground: Boolean,
+    ): JSONObject {
         val wordsArray = JSONArray()
         for (word in line.words) {
             val sylArray = JSONArray()
@@ -448,47 +475,53 @@ internal class LyricsCache(
         )
     }
 
-    private fun decodeLine(lObj: JSONObject, allowBackground: Boolean): LyricLine {
+    private fun decodeLine(
+        lObj: JSONObject,
+        allowBackground: Boolean,
+    ): LyricLine {
         val wordsArray = lObj.optJSONArray("words")
-        val words = if (wordsArray != null) {
-            buildList(wordsArray.length()) {
-                for (j in 0 until wordsArray.length()) {
-                    val wObj = wordsArray.getJSONObject(j)
-                    val sylArray = wObj.optJSONArray("syllables")
-                    val syllables = if (sylArray != null) {
-                        buildList(sylArray.length()) {
-                            for (k in 0 until sylArray.length()) {
-                                val sObj = sylArray.getJSONObject(k)
-                                add(
-                                    LyricSyllable(
-                                        text = sObj.getString("text"),
-                                        startMs = sObj.optLong("startMs", -1L).takeIf { it >= 0L },
-                                        endMs = sObj.optLong("endMs", -1L).takeIf { it >= 0L },
-                                    ),
-                                )
+        val words =
+            if (wordsArray != null) {
+                buildList(wordsArray.length()) {
+                    for (j in 0 until wordsArray.length()) {
+                        val wObj = wordsArray.getJSONObject(j)
+                        val sylArray = wObj.optJSONArray("syllables")
+                        val syllables =
+                            if (sylArray != null) {
+                                buildList(sylArray.length()) {
+                                    for (k in 0 until sylArray.length()) {
+                                        val sObj = sylArray.getJSONObject(k)
+                                        add(
+                                            LyricSyllable(
+                                                text = sObj.getString("text"),
+                                                startMs = sObj.optLong("startMs", -1L).takeIf { it >= 0L },
+                                                endMs = sObj.optLong("endMs", -1L).takeIf { it >= 0L },
+                                            ),
+                                        )
+                                    }
+                                }
+                            } else {
+                                emptyList()
                             }
-                        }
-                    } else {
-                        emptyList()
+                        add(
+                            LyricWord(
+                                text = wObj.getString("text"),
+                                startMs = wObj.optLong("startMs", -1L).takeIf { it >= 0L },
+                                endMs = wObj.optLong("endMs", -1L).takeIf { it >= 0L },
+                                syllables = syllables,
+                            ),
+                        )
                     }
-                    add(
-                        LyricWord(
-                            text = wObj.getString("text"),
-                            startMs = wObj.optLong("startMs", -1L).takeIf { it >= 0L },
-                            endMs = wObj.optLong("endMs", -1L).takeIf { it >= 0L },
-                            syllables = syllables,
-                        ),
-                    )
                 }
+            } else {
+                emptyList()
             }
-        } else {
-            emptyList()
-        }
-        val nestedBg = if (allowBackground) {
-            lObj.optJSONObject("background")?.let { decodeLine(it, allowBackground = false) }
-        } else {
-            null
-        }
+        val nestedBg =
+            if (allowBackground) {
+                lObj.optJSONObject("background")?.let { decodeLine(it, allowBackground = false) }
+            } else {
+                null
+            }
         return LyricLine(
             text = lObj.getString("text"),
             startMs = lObj.optLong("startMs", -1L).takeIf { it >= 0L },

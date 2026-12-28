@@ -7,12 +7,22 @@ import com.greenbugx.ansimuz.music.ResolvedAudioStream
  * boundary, and stream URLs/headers stay memory-only behind it.
  */
 interface AudioStreamResolver {
-    suspend fun resolve(videoId: String, dataSaver: Boolean = false): ResolvedAudioStream
+    suspend fun resolve(
+        videoId: String,
+        dataSaver: Boolean = false,
+    ): ResolvedAudioStream
+
     fun evict(videoId: String)
+
     fun cachedStreamCount(): Int
+
     fun streamCacheHits(): Long
+
     fun streamCacheMisses(): Long
+
     fun streamSingleFlightJoined(): Long = 0L
+
     fun streamResolveSuccesses(): Long = 0L
+
     fun streamResolveFailures(): Long = 0L
 }

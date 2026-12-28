@@ -18,8 +18,9 @@ internal data class AppPermissionSnapshot(
     val batteryOptimizationIgnored: Boolean,
 ) {
     val allGranted: Boolean
-        get() = (!requiresNotificationPermission || notificationsGranted) &&
-            (!requiresBatteryExemption || batteryOptimizationIgnored)
+        get() =
+            (!requiresNotificationPermission || notificationsGranted) &&
+                (!requiresBatteryExemption || batteryOptimizationIgnored)
 }
 
 internal object AppPermissions {
@@ -31,22 +32,24 @@ internal object AppPermissions {
         sdkInt: Int = Build.VERSION.SDK_INT,
     ): AppPermissionSnapshot {
         val requiresNotifications = sdkInt >= Build.VERSION_CODES.TIRAMISU
-        val notificationsGranted = if (!requiresNotifications) {
-            true
-        } else {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        }
+        val notificationsGranted =
+            if (!requiresNotifications) {
+                true
+            } else {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
 
         val requiresBattery = sdkInt >= Build.VERSION_CODES.M
-        val batteryIgnored = if (!requiresBattery) {
-            true
-        } else {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
-        }
+        val batteryIgnored =
+            if (!requiresBattery) {
+                true
+            } else {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+            }
 
         return AppPermissionSnapshot(
             requiresNotificationPermission = requiresNotifications,
@@ -70,11 +73,13 @@ internal object AppPermissions {
     }
 
     fun hasCompletedOnboarding(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_PERMISSIONS_ONBOARDING_DONE, false)
 
     fun markOnboardingCompleted(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_PERMISSIONS_ONBOARDING_DONE, true)
             .apply()

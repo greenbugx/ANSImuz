@@ -14,24 +14,25 @@ import java.io.File
  * dependency in the Home feed or Monochrome layers.
  */
 class BackendBoundaryAuditTest {
-
-    private val appDir: File = run {
-        val cwd = File(System.getProperty("user.dir") ?: ".").absoluteFile
-        var candidate: File? = cwd
-        while (candidate != null) {
-            if (File(candidate, "src/main/kotlin").isDirectory) return@run candidate
-            if (File(candidate, "app/src/main/kotlin").isDirectory) {
-                return@run File(candidate, "app")
+    private val appDir: File =
+        run {
+            val cwd = File(System.getProperty("user.dir") ?: ".").absoluteFile
+            var candidate: File? = cwd
+            while (candidate != null) {
+                if (File(candidate, "src/main/kotlin").isDirectory) return@run candidate
+                if (File(candidate, "app/src/main/kotlin").isDirectory) {
+                    return@run File(candidate, "app")
+                }
+                candidate = candidate.parentFile
             }
-            candidate = candidate.parentFile
+            error("Could not locate Android app module from $cwd")
         }
-        error("Could not locate Android app module from $cwd")
-    }
 
     private fun kotlinSources(relativeDir: String): List<File> {
         val root = File(appDir, relativeDir)
         if (!root.exists()) return emptyList()
-        return root.walkTopDown()
+        return root
+            .walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .toList()
     }
@@ -81,7 +82,13 @@ class BackendBoundaryAuditTest {
             }
             if (inChar) {
                 out.append(c)
-                if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == '\'') inChar = false
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '\'') {
+                    inChar = false
+                }
                 i++
                 continue
             }
@@ -120,36 +127,43 @@ class BackendBoundaryAuditTest {
 
     @Test
     fun androidProductionDoesNotShipLegacyPythonChaquopyOrQuickJsArtifacts() {
-        val forbiddenPaths = listOf(
-            "src/main/python",
-            "src/test/python",
-            "src/main/jniLibs",
-            "scripts",
-            "third_party/quickjs-ng",
-        )
+        val forbiddenPaths =
+            listOf(
+                "src/main/python",
+                "src/test/python",
+                "src/main/jniLibs",
+                "scripts",
+                "third_party/quickjs-ng",
+            )
         for (path in forbiddenPaths) {
             assertFalse("Legacy artifact directory must stay removed: $path", File(appDir, path).exists())
         }
         val mainTree = File(appDir, "src/main")
-        val strayFiles = mainTree.walkTopDown().filter { it.isFile }.map { it.name.lowercase() }.toList()
+        val strayFiles =
+            mainTree
+                .walkTopDown()
+                .filter { it.isFile }
+                .map { it.name.lowercase() }
+                .toList()
         assertTrue("No Python sources in Android main", strayFiles.none { it.endsWith(".py") })
         assertTrue("No QuickJS native binary in Android main", strayFiles.none { it.contains("qjs") })
     }
 
     @Test
     fun androidProductionCodeHasNoPythonBridgeChaquopyOrYtDlpRuntimeCalls() {
-        val forbiddenTokens = listOf(
-            "com.chaquo",
-            "chaquopy",
-            "python.getinstance",
-            "libqjs",
-            "quickjs",
-            "yt_dlp",
-            "ansimuz.music.bridge",
-            "backend/bridge",
-            "getmodule(",
-            "callattr(",
-        )
+        val forbiddenTokens =
+            listOf(
+                "com.chaquo",
+                "chaquopy",
+                "python.getinstance",
+                "libqjs",
+                "quickjs",
+                "yt_dlp",
+                "ansimuz.music.bridge",
+                "backend/bridge",
+                "getmodule(",
+                "callattr(",
+            )
         for ((file, code) in allProductionCode()) {
             val lower = code.lowercase()
             for (token in forbiddenTokens) {
@@ -163,14 +177,15 @@ class BackendBoundaryAuditTest {
 
     @Test
     fun buildConfigurationUsesPinnedNativeDependenciesOnly() {
-        val gradleFiles = listOf(
-            File(appDir, "build.gradle.kts"),
-            File(appDir, "proguard-rules.pro"),
-            File(appDir, "src/main/AndroidManifest.xml"),
-            File(appDir.parentFile, "gradle/libs.versions.toml"),
-            File(appDir.parentFile, "settings.gradle.kts"),
-            File(appDir.parentFile, "gradle.properties"),
-        )
+        val gradleFiles =
+            listOf(
+                File(appDir, "build.gradle.kts"),
+                File(appDir, "proguard-rules.pro"),
+                File(appDir, "src/main/AndroidManifest.xml"),
+                File(appDir.parentFile, "gradle/libs.versions.toml"),
+                File(appDir.parentFile, "settings.gradle.kts"),
+                File(appDir.parentFile, "gradle.properties"),
+            )
         val forbidden = listOf("chaquopy", "com.chaquo", "quickjs", "yt-dlp", "yt_dlp", "libqjs", "python")
         for (file in gradleFiles) {
             assertTrue("Expected build file ${file.path}", file.isFile)
@@ -201,14 +216,15 @@ class BackendBoundaryAuditTest {
             kotlinSources("src/main/kotlin/com/greenbugx/ansimuz/home") +
                 kotlinSources("src/main/kotlin/com/greenbugx/ansimuz/music/monochrome")
         assertTrue(homeAndMonochrome.isNotEmpty())
-        val forbidden = listOf(
-            "audiostreamresolver",
-            "innertubexstreamresolver",
-            "resolveyoutubestream",
-            "refreshyoutubestream",
-            "streamresolver",
-            "lyrics",
-        )
+        val forbidden =
+            listOf(
+                "audiostreamresolver",
+                "innertubexstreamresolver",
+                "resolveyoutubestream",
+                "refreshyoutubestream",
+                "streamresolver",
+                "lyrics",
+            )
         for (file in homeAndMonochrome) {
             val code = stripKotlinComments(file.readText(Charsets.UTF_8)).lowercase()
             for (token in forbidden) {
@@ -222,11 +238,12 @@ class BackendBoundaryAuditTest {
 
     @Test
     fun onlyPlaybackServiceCallsStreamResolutionAndBackendHasNoLyricsCode() {
-        val resolutionFiles = allProductionCode()
-            .filterValues { it.contains("resolveYouTubeStream") || it.contains("refreshYouTubeStream") }
-            .keys
-            .map { it.relativeTo(appDir).invariantSeparatorsPath }
-            .sorted()
+        val resolutionFiles =
+            allProductionCode()
+                .filterValues { it.contains("resolveYouTubeStream") || it.contains("refreshYouTubeStream") }
+                .keys
+                .map { it.relativeTo(appDir).invariantSeparatorsPath }
+                .sorted()
         assertTrue(resolutionFiles.contains("src/main/kotlin/com/greenbugx/ansimuz/music/MusicBackendClient.kt"))
         assertTrue(resolutionFiles.contains("src/main/kotlin/com/greenbugx/ansimuz/playback/AnsimuzPlaybackService.kt"))
         for (path in resolutionFiles) {
@@ -236,12 +253,13 @@ class BackendBoundaryAuditTest {
                     path == "src/main/kotlin/com/greenbugx/ansimuz/playback/AnsimuzPlaybackService.kt",
             )
         }
-        val backendPackages = listOf(
-            "src/main/kotlin/com/greenbugx/ansimuz/music",
-            "src/main/kotlin/com/greenbugx/ansimuz/home",
-            "src/main/kotlin/com/greenbugx/ansimuz/history",
-            "src/main/kotlin/com/greenbugx/ansimuz/playback",
-        )
+        val backendPackages =
+            listOf(
+                "src/main/kotlin/com/greenbugx/ansimuz/music",
+                "src/main/kotlin/com/greenbugx/ansimuz/home",
+                "src/main/kotlin/com/greenbugx/ansimuz/history",
+                "src/main/kotlin/com/greenbugx/ansimuz/playback",
+            )
         for (packageDir in backendPackages) {
             for (file in kotlinSources(packageDir)) {
                 val code = stripKotlinComments(file.readText(Charsets.UTF_8)).lowercase()
@@ -255,14 +273,20 @@ class BackendBoundaryAuditTest {
 
     @Test
     fun homeFeedDoesNotCallStreamResolutionFromFeedEntryPoints() {
-        val client = stripKotlinComments(
-            File(appDir, "src/main/kotlin/com/greenbugx/ansimuz/music/MusicBackendClient.kt")
-                .readText(Charsets.UTF_8),
-        )
+        val client =
+            stripKotlinComments(
+                File(appDir, "src/main/kotlin/com/greenbugx/ansimuz/music/MusicBackendClient.kt")
+                    .readText(Charsets.UTF_8),
+            )
         val feedMarker = client.indexOf("private fun feedJson(")
         assertTrue("feedJson must exist", feedMarker >= 0)
-        val feedBody = client.substring(feedMarker, client.indexOf("@Suppress(\"UNUSED_PARAMETER\")", feedMarker)
-            .takeIf { it > feedMarker } ?: (feedMarker + 1200).coerceAtMost(client.length))
+        val feedBody =
+            client.substring(
+                feedMarker,
+                client
+                    .indexOf("@Suppress(\"UNUSED_PARAMETER\")", feedMarker)
+                    .takeIf { it > feedMarker } ?: (feedMarker + 1200).coerceAtMost(client.length),
+            )
         assertFalse("Home/Explore feed loading must not resolve streams", feedBody.contains("streamResolver"))
         assertFalse("Home/Explore feed loading must not call InnerTubeX", feedBody.contains("InnerTubeX"))
     }

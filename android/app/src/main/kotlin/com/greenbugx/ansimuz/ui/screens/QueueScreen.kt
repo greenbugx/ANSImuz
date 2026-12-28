@@ -41,8 +41,8 @@ import com.greenbugx.ansimuz.playback.QueueEntry
 import com.greenbugx.ansimuz.playback.QueueSnapshot
 import com.greenbugx.ansimuz.playback.RepeatMode
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
-import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
+import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.EmptyStateView
 import com.greenbugx.ansimuz.ui.components.StatusPill
 import com.greenbugx.ansimuz.ui.components.displayEntries
@@ -65,9 +65,10 @@ fun QueueScreen(
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberReducedMotion()
-    val displayEntries = remember(queue.entries, queue.currentIndex) {
-        queue.displayEntries()
-    }
+    val displayEntries =
+        remember(queue.entries, queue.currentIndex) {
+            queue.displayEntries()
+        }
     val activeQueueId = queue.currentEntry?.queueId
     val listState = rememberLazyListState()
     val previousActiveQueueId = remember { mutableStateOf(activeQueueId) }
@@ -80,14 +81,16 @@ fun QueueScreen(
         }
     }
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
@@ -117,9 +120,10 @@ fun QueueScreen(
         }
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 6.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             ToggleModeChip(
@@ -128,11 +132,12 @@ fun QueueScreen(
                 onClick = onToggleShuffle,
             )
             ToggleModeChip(
-                label = when (queue.repeatMode) {
-                    RepeatMode.OFF -> "Repeat off"
-                    RepeatMode.ALL -> "Repeat all"
-                    RepeatMode.ONE -> "Repeat one"
-                },
+                label =
+                    when (queue.repeatMode) {
+                        RepeatMode.OFF -> "Repeat off"
+                        RepeatMode.ALL -> "Repeat all"
+                        RepeatMode.ONE -> "Repeat one"
+                    },
                 active = queue.repeatMode != RepeatMode.OFF,
                 onClick = onCycleRepeat,
             )
@@ -150,12 +155,13 @@ fun QueueScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 4.dp,
-                    bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                ),
+                contentPadding =
+                    PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 itemsIndexed(
@@ -176,15 +182,16 @@ fun QueueScreen(
                         onMoveUp = { onMove(index, displayEntries.getOrNull(position - 1)?.index ?: (index - 1)) },
                         onMoveDown = { onMove(index, displayEntries.getOrNull(position + 1)?.index ?: (index + 1)) },
                         onRemove = { onRemove(entry.queueId) },
-                        modifier = if (reducedMotion) {
-                            Modifier
-                        } else {
-                            Modifier.animateItem(
-                                fadeInSpec = AnsimuzMotion.standardTween(200),
-                                placementSpec = AnsimuzMotion.sizeChangeSpring(),
-                                fadeOutSpec = AnsimuzMotion.exitTween(160),
-                            )
-                        },
+                        modifier =
+                            if (reducedMotion) {
+                                Modifier
+                            } else {
+                                Modifier.animateItem(
+                                    fadeInSpec = AnsimuzMotion.standardTween(200),
+                                    placementSpec = AnsimuzMotion.sizeChangeSpring(),
+                                    fadeOutSpec = AnsimuzMotion.exitTween(160),
+                                )
+                            },
                     )
                 }
             }
@@ -213,10 +220,11 @@ private fun ToggleModeChip(
         text = label,
         containerColor = containerColor,
         contentColor = contentColor,
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
     )
 }
 
@@ -240,12 +248,13 @@ private fun QueueEntryRow(
         label = "queue_entry_bg",
     )
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(bg)
-            .clickable(onClick = onPlay)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(bg)
+                .clickable(onClick = onPlay)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.size(46.dp)) {
@@ -258,11 +267,12 @@ private fun QueueEntryRow(
             )
             if (isCurrent) {
                 Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -284,10 +294,11 @@ private fun QueueEntryRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
-            val meta = listOfNotNull(
-                entry.artist?.takeIf { it.isNotBlank() },
-                entry.durationMs?.let { formatDurationMs(it) },
-            ).joinToString(" · ")
+            val meta =
+                listOfNotNull(
+                    entry.artist?.takeIf { it.isNotBlank() },
+                    entry.durationMs?.let { formatDurationMs(it) },
+                ).joinToString(" · ")
             if (meta.isNotBlank()) {
                 Text(
                     text = meta,
@@ -310,7 +321,12 @@ private fun QueueEntryRow(
             Icon(
                 imageVector = AnsimuzIcons.ArrowDown,
                 contentDescription = "Move down",
-                tint = if (canMoveDown) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outline,
+                tint =
+                    if (canMoveDown) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
                 modifier = Modifier.size(16.dp),
             )
         }

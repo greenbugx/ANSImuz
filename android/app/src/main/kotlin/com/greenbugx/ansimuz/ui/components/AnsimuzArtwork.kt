@@ -56,15 +56,17 @@ fun AnsimuzArtwork(
     onLoadedDimensions: ((widthPx: Int, heightPx: Int) -> Unit)? = null,
     crossfade: Boolean = true,
 ) {
-    val resolvedUrl = remember(url, sizeTier) {
-        resolveArtworkData(url, sizeTier)
-    }
+    val resolvedUrl =
+        remember(url, sizeTier) {
+            resolveArtworkData(url, sizeTier)
+        }
     var loadFailed by remember(resolvedUrl) { mutableStateOf(false) }
 
     Box(
-        modifier = modifier
-            .clip(shape)
-            .background(containerColor),
+        modifier =
+            modifier
+                .clip(shape)
+                .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -75,19 +77,21 @@ fun AnsimuzArtwork(
         )
         if (resolvedUrl != null && !loadFailed) {
             val context = LocalContext.current
-            val request = remember(resolvedUrl, sizeTier, contentScale, crossfade) {
-                ImageRequest.Builder(context)
-                    .data(resolvedUrl)
-                    .memoryCacheKey(resolvedUrl)
-                    .diskCacheKey(resolvedUrl)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(Size(sizeTier.targetPx, sizeTier.targetPx))
-                    .precision(Precision.INEXACT)
-                    .scale(if (contentScale == ContentScale.Fit) Scale.FIT else Scale.FILL)
-                    .crossfade(crossfade)
-                    .build()
-            }
+            val request =
+                remember(resolvedUrl, sizeTier, contentScale, crossfade) {
+                    ImageRequest
+                        .Builder(context)
+                        .data(resolvedUrl)
+                        .memoryCacheKey(resolvedUrl)
+                        .diskCacheKey(resolvedUrl)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .size(Size(sizeTier.targetPx, sizeTier.targetPx))
+                        .precision(Precision.INEXACT)
+                        .scale(if (contentScale == ContentScale.Fit) Scale.FIT else Scale.FILL)
+                        .crossfade(crossfade)
+                        .build()
+                }
             AsyncImage(
                 model = request,
                 contentDescription = contentDescription,
@@ -105,7 +109,10 @@ fun AnsimuzArtwork(
     }
 }
 
-private fun resolveArtworkData(rawUrl: String?, sizeTier: ArtworkSizeTier): String? {
+private fun resolveArtworkData(
+    rawUrl: String?,
+    sizeTier: ArtworkSizeTier,
+): String? {
     val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     if (trimmed.startsWith("file://", ignoreCase = true) ||
         trimmed.startsWith("content://", ignoreCase = true)

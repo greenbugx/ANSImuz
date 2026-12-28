@@ -54,7 +54,6 @@ import kotlin.math.abs
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class Media3PlaybackEngineTest {
-
     private val app: AnsimuzApplication
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
 
@@ -69,14 +68,18 @@ class Media3PlaybackEngineTest {
     private fun createTestPlayer(): ExoPlayer {
         var player: ExoPlayer? = null
         runOnMain {
-            val attrs = AudioAttributes.Builder()
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .setUsage(C.USAGE_MEDIA)
-                .build()
-            player = ExoPlayer.Builder(app)
-                .setLooper(Looper.getMainLooper())
-                .setAudioAttributes(attrs, true)
-                .build()
+            val attrs =
+                AudioAttributes
+                    .Builder()
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setUsage(C.USAGE_MEDIA)
+                    .build()
+            player =
+                ExoPlayer
+                    .Builder(app)
+                    .setLooper(Looper.getMainLooper())
+                    .setAudioAttributes(attrs, true)
+                    .build()
         }
         return player!!
     }
@@ -119,11 +122,12 @@ class Media3PlaybackEngineTest {
     ): PlaybackSnapshot {
         val matched = AtomicReference<PlaybackSnapshot?>(null)
         val latch = CountDownLatch(1)
-        val listener = PlaybackListener { snap ->
-            if (predicate(snap) && matched.compareAndSet(null, snap)) {
-                latch.countDown()
+        val listener =
+            PlaybackListener { snap ->
+                if (predicate(snap) && matched.compareAndSet(null, snap)) {
+                    latch.countDown()
+                }
             }
-        }
         engine.addListener(listener)
         try {
             val current = engine.snapshot()
@@ -154,22 +158,26 @@ class Media3PlaybackEngineTest {
         videoId: String? = "test-id",
         title: String? = "Test Tone",
         audioCodec: String? = "pcm_s16le",
-    ): ResolvedAudioStream = ResolvedAudioStream(
-        url = url,
-        headers = headers,
-        expiresAtEpochSeconds = null,
-        ext = ext,
-        audioCodec = audioCodec,
-        audioBitrateKbps = 256.0,
-        durationSeconds = 4.0,
-        videoId = videoId,
-        title = title,
-        ytdlpVersion = "2026.11.23",
-        jsRuntime = "bundled-quickjs",
-        elapsedMs = 1L,
-    )
+    ): ResolvedAudioStream =
+        ResolvedAudioStream(
+            url = url,
+            headers = headers,
+            expiresAtEpochSeconds = null,
+            ext = ext,
+            audioCodec = audioCodec,
+            audioBitrateKbps = 256.0,
+            durationSeconds = 4.0,
+            videoId = videoId,
+            title = title,
+            ytdlpVersion = "2026.11.23",
+            jsRuntime = "bundled-quickjs",
+            elapsedMs = 1L,
+        )
 
-    private fun generateSilentWav(durationSeconds: Int = 4, sampleRate: Int = 16_000): ByteArray {
+    private fun generateSilentWav(
+        durationSeconds: Int = 4,
+        sampleRate: Int = 16_000,
+    ): ByteArray {
         val channels = 1
         val bitsPerSample = 16
         val byteRate = sampleRate * channels * (bitsPerSample / 8)
@@ -192,7 +200,9 @@ class Media3PlaybackEngineTest {
         return buf.array()
     }
 
-    private class ByteArrayDataSource(private val data: ByteArray) : BaseDataSource(false) {
+    private class ByteArrayDataSource(
+        private val data: ByteArray,
+    ) : BaseDataSource(false) {
         private var uri: Uri? = null
         private var readPosition = 0
         private var bytesRemaining = 0
@@ -203,17 +213,22 @@ class Media3PlaybackEngineTest {
             transferInitializing(dataSpec)
             val start = dataSpec.position.toInt().coerceIn(0, data.size)
             readPosition = start
-            bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                dataSpec.length.toInt().coerceAtMost(data.size - start)
-            } else {
-                data.size - start
-            }
+            bytesRemaining =
+                if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    dataSpec.length.toInt().coerceAtMost(data.size - start)
+                } else {
+                    data.size - start
+                }
             opened = true
             transferStarted(dataSpec)
             return bytesRemaining.toLong()
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
             if (length == 0) return 0
             if (bytesRemaining == 0) return C.RESULT_END_OF_INPUT
             val toRead = minOf(length, bytesRemaining)
@@ -245,7 +260,11 @@ class Media3PlaybackEngineTest {
             throw failureFactory(dataSpec)
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int = C.RESULT_END_OF_INPUT
 
         override fun getUri(): Uri? = uri
 
@@ -273,9 +292,10 @@ class Media3PlaybackEngineTest {
         }
     }
 
-    private fun peakRssKb(): Long {
-        return try {
-            File("/proc/self/status").readLines()
+    private fun peakRssKb(): Long =
+        try {
+            File("/proc/self/status")
+                .readLines()
                 .firstOrNull { it.startsWith("VmHWM:") }
                 ?.replace(Regex("[^0-9]"), "")
                 ?.toLongOrNull()
@@ -283,17 +303,17 @@ class Media3PlaybackEngineTest {
         } catch (_: Exception) {
             -1L
         }
-    }
 
     @Test
     fun initialStateIsIdleAndListenersReceiveUpdatesOnLooper() {
         withEngine { _, engine ->
             val callbackOnMain = AtomicBoolean(false)
-            val listener = PlaybackListener {
-                if (Looper.myLooper() == engine.looper) {
-                    callbackOnMain.set(true)
+            val listener =
+                PlaybackListener {
+                    if (Looper.myLooper() == engine.looper) {
+                        callbackOnMain.set(true)
+                    }
                 }
-            }
             try {
                 val initial = engine.snapshot()
                 assertEquals(PlaybackState.IDLE, initial.state)
@@ -304,9 +324,10 @@ class Media3PlaybackEngineTest {
 
                 engine.addListener(listener)
                 runOnMain { engine.play(fakeStream(url = "http://insecure.example.com/audio.mp3")) }
-                val errSnap = awaitSnapshot(engine, description = "INVALID_STREAM error") {
-                    it.state == PlaybackState.ERROR
-                }
+                val errSnap =
+                    awaitSnapshot(engine, description = "INVALID_STREAM error") {
+                        it.state == PlaybackState.ERROR
+                    }
                 assertTrue("Listener must fire on player Looper", callbackOnMain.get())
                 assertEquals(PlaybackErrorKind.INVALID_STREAM, errSnap.lastError?.kind)
             } finally {
@@ -319,22 +340,24 @@ class Media3PlaybackEngineTest {
     fun rejectsInvalidUrlsAndRedactsSecretsInErrors() {
         withEngine { _, engine ->
             val secretToken = "TOP_SECRET_SIG_987654"
-            val badUrls = listOf(
-                "",
-                "   ",
-                "http://example.com/audio.m4a?sig=$secretToken",
-                "file:///data/local/tmp/$secretToken.mp3",
-                "https://user:$secretToken@example.com/audio.m4a",
-                "https://example.com/audio $secretToken.m4a",
-                "https://example.com/audio\n$secretToken",
-                "not a url $secretToken",
-            )
+            val badUrls =
+                listOf(
+                    "",
+                    "   ",
+                    "http://example.com/audio.m4a?sig=$secretToken",
+                    "file:///data/local/tmp/$secretToken.mp3",
+                    "https://user:$secretToken@example.com/audio.m4a",
+                    "https://example.com/audio $secretToken.m4a",
+                    "https://example.com/audio\n$secretToken",
+                    "not a url $secretToken",
+                )
             for (bad in badUrls) {
                 val expectedGen = engine.snapshot().streamGeneration + 1L
                 runOnMain { engine.play(fakeStream(url = bad)) }
-                val snap = awaitSnapshot(engine, description = "invalid URL rejection") {
-                    it.streamGeneration >= expectedGen && it.state == PlaybackState.ERROR
-                }
+                val snap =
+                    awaitSnapshot(engine, description = "invalid URL rejection") {
+                        it.streamGeneration >= expectedGen && it.state == PlaybackState.ERROR
+                    }
                 assertEquals("Expected INVALID_STREAM", PlaybackErrorKind.INVALID_STREAM, snap.lastError?.kind)
                 assertFalse("Error message leaked secret", snap.lastError!!.message.contains(secretToken))
                 assertFalse("Cause summary leaked secret", (snap.lastError.causeSummary ?: "").contains(secretToken))
@@ -347,21 +370,23 @@ class Media3PlaybackEngineTest {
     fun rejectsInvalidAndDuplicateHeadersAndRedactsSecrets() {
         withEngine { _, engine ->
             val secret = "COOKIE_SECRET_XYZ_123"
-            val badHeaderMaps = listOf(
-                mapOf("" to secret),
-                mapOf("Bad Header" to secret),
-                mapOf("X-Bad\r\nInject" to secret),
-                mapOf("X-Test" to "ok\r\nInjected: $secret"),
-                mapOf("X-Test" to "ok\u0000$secret"),
-                linkedMapOf("User-Agent" to "UA1-$secret", "user-agent" to "UA2-$secret"),
-                linkedMapOf("X-Custom" to "v1-$secret", "x-custom" to "v2-$secret"),
-            )
+            val badHeaderMaps =
+                listOf(
+                    mapOf("" to secret),
+                    mapOf("Bad Header" to secret),
+                    mapOf("X-Bad\r\nInject" to secret),
+                    mapOf("X-Test" to "ok\r\nInjected: $secret"),
+                    mapOf("X-Test" to "ok\u0000$secret"),
+                    linkedMapOf("User-Agent" to "UA1-$secret", "user-agent" to "UA2-$secret"),
+                    linkedMapOf("X-Custom" to "v1-$secret", "x-custom" to "v2-$secret"),
+                )
             for (headers in badHeaderMaps) {
                 val expectedGen = engine.snapshot().streamGeneration + 1L
                 runOnMain { engine.play(fakeStream(headers = headers)) }
-                val snap = awaitSnapshot(engine, description = "invalid headers rejection") {
-                    it.streamGeneration >= expectedGen && it.state == PlaybackState.ERROR
-                }
+                val snap =
+                    awaitSnapshot(engine, description = "invalid headers rejection") {
+                        it.streamGeneration >= expectedGen && it.state == PlaybackState.ERROR
+                    }
                 assertEquals(PlaybackErrorKind.INVALID_STREAM, snap.lastError?.kind)
                 assertFalse("Error message leaked header secret", snap.lastError!!.message.contains(secret))
                 assertFalse("Cause leaked header secret", (snap.lastError.causeSummary ?: "").contains(secret))
@@ -374,11 +399,12 @@ class Media3PlaybackEngineTest {
         val wav = generateSilentWav(durationSeconds = 2)
         val provider = RecordingFactoryProvider { ByteArrayDataSource(wav) }
         withEngine(provider) { _, engine ->
-            val headersA = hashMapOf(
-                "User-Agent" to "ANSImuz-Test-Agent-A",
-                "X-Stream-Token" to "token-A",
-                "Referer" to "https://a.example/",
-            )
+            val headersA =
+                hashMapOf(
+                    "User-Agent" to "ANSImuz-Test-Agent-A",
+                    "X-Stream-Token" to "token-A",
+                    "Referer" to "https://a.example/",
+                )
             runOnMain { engine.play(fakeStream(headers = headersA, videoId = "track-a")) }
             headersA["X-Stream-Token"] = "MUTATED"
             headersA["X-Leaked"] = "should-not-appear"
@@ -410,9 +436,10 @@ class Media3PlaybackEngineTest {
             assertFalse(capB.requestHeaders.containsKey("Referer"))
 
             runOnMain { engine.play(fakeStream(url = "http://invalid.example.com/bad")) }
-            val errSnap = awaitSnapshot(engine, description = "invalid third play") {
-                it.state == PlaybackState.ERROR
-            }
+            val errSnap =
+                awaitSnapshot(engine, description = "invalid third play") {
+                    it.state == PlaybackState.ERROR
+                }
             assertNull(errSnap.activeStream)
             assertEquals(PlaybackErrorKind.INVALID_STREAM, errSnap.lastError?.kind)
             assertEquals(3L, errSnap.streamGeneration)
@@ -426,9 +453,10 @@ class Media3PlaybackEngineTest {
         val provider = RecordingFactoryProvider { ByteArrayDataSource(wav) }
         withEngine(provider) { _, engine ->
             runOnMain { engine.play(fakeStream(videoId = "wav-1", ext = "wav")) }
-            val playingSnap = awaitSnapshot(engine, description = "WAV playing") {
-                it.state == PlaybackState.PLAYING
-            }
+            val playingSnap =
+                awaitSnapshot(engine, description = "WAV playing") {
+                    it.state == PlaybackState.PLAYING
+                }
             assertEquals(MimeTypes.AUDIO_WAV, playingSnap.activeStream?.mimeTypeHint)
             assertNotNull(playingSnap.durationMs)
             assertTrue("Expected duration around 4000ms", playingSnap.durationMs!! in 3500L..4500L)
@@ -455,7 +483,10 @@ class Media3PlaybackEngineTest {
             val resumedPos1 = mainSnapshot(engine).positionMs
             Thread.sleep(450L)
             val resumedPos2 = mainSnapshot(engine).positionMs
-            assertTrue("Expected resumed position to advance: r1=$resumedPos1 r2=$resumedPos2", resumedPos2 > resumedPos1)
+            assertTrue(
+                "Expected resumed position to advance: r1=$resumedPos1 r2=$resumedPos2",
+                resumedPos2 > resumedPos1,
+            )
 
             runOnMain { engine.seekTo(-500L) }
             assertEquals(0L, mainSnapshot(engine).positionMs)
@@ -466,9 +497,10 @@ class Media3PlaybackEngineTest {
             }
 
             runOnMain { engine.seekTo(3_850L) }
-            val ended = awaitSnapshot(engine, timeoutMs = 4_000L, description = "WAV ended") {
-                it.state == PlaybackState.ENDED
-            }
+            val ended =
+                awaitSnapshot(engine, timeoutMs = 4_000L, description = "WAV ended") {
+                    it.state == PlaybackState.ENDED
+                }
             assertEquals(PlaybackState.ENDED, ended.state)
             assertFalse(ended.isPlaying)
 
@@ -556,11 +588,12 @@ class Media3PlaybackEngineTest {
         val engine = Media3PlaybackEngine(player, provider)
         val eventsAfterRelease = AtomicInteger(0)
         val releasedSeen = AtomicBoolean(false)
-        val listener = PlaybackListener {
-            if (releasedSeen.get()) {
-                eventsAfterRelease.incrementAndGet()
+        val listener =
+            PlaybackListener {
+                if (releasedSeen.get()) {
+                    eventsAfterRelease.incrementAndGet()
+                }
             }
-        }
         try {
             engine.addListener(listener)
             assertTrue(Looper.myLooper() != Looper.getMainLooper())
@@ -643,25 +676,35 @@ class Media3PlaybackEngineTest {
             val tPlayStart = System.nanoTime()
             runOnMain { engine.play(stream) }
 
-            val readySnap = awaitSnapshot(
-                engine,
-                timeoutMs = 25_000L,
-                description = "live READY/PLAYING",
-            ) {
-                it.state == PlaybackState.READY || it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
-            }
+            val readySnap =
+                awaitSnapshot(
+                    engine,
+                    timeoutMs = 25_000L,
+                    description = "live READY/PLAYING",
+                ) {
+                    it.state == PlaybackState.READY ||
+                        it.state == PlaybackState.PLAYING ||
+                        it.state == PlaybackState.ERROR
+                }
             val timeToReadyMs = (System.nanoTime() - tPlayStart) / 1_000_000L
-            assertTrue("Live playback failed before ready: ${readySnap.lastError}", readySnap.state != PlaybackState.ERROR)
+            assertTrue(
+                "Live playback failed before ready: ${readySnap.lastError}",
+                readySnap.state != PlaybackState.ERROR,
+            )
 
-            val playingSnap = awaitSnapshot(
-                engine,
-                timeoutMs = 15_000L,
-                description = "live PLAYING",
-            ) {
-                it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
-            }
+            val playingSnap =
+                awaitSnapshot(
+                    engine,
+                    timeoutMs = 15_000L,
+                    description = "live PLAYING",
+                ) {
+                    it.state == PlaybackState.PLAYING || it.state == PlaybackState.ERROR
+                }
             val timeToPlayingMs = (System.nanoTime() - tPlayStart) / 1_000_000L
-            assertTrue("Live playback failed before playing: ${playingSnap.lastError}", playingSnap.state == PlaybackState.PLAYING)
+            assertTrue(
+                "Live playback failed before playing: ${playingSnap.lastError}",
+                playingSnap.state == PlaybackState.PLAYING,
+            )
 
             Log.i(
                 BENCH_TAG,
@@ -708,9 +751,10 @@ class Media3PlaybackEngineTest {
             }
 
             runOnMain { engine.stop() }
-            val stopped = awaitSnapshot(engine, timeoutMs = 5_000L, description = "live IDLE after stop") {
-                it.state == PlaybackState.IDLE
-            }
+            val stopped =
+                awaitSnapshot(engine, timeoutMs = 5_000L, description = "live IDLE after stop") {
+                    it.state == PlaybackState.IDLE
+                }
             assertNull(stopped.activeStream)
         }
     }
@@ -722,59 +766,66 @@ class Media3PlaybackEngineTest {
         val chunkSize = 64 * 1024L
         val openedRanges = CopyOnWriteArrayList<Pair<Long, Long>>()
 
-        val recordingUpstream = DataSource.Factory {
-            object : BaseDataSource(false) {
-                private var uri: Uri? = null
-                private var pos = 0
-                private var rem = 0
-                private var opened = false
+        val recordingUpstream =
+            DataSource.Factory {
+                object : BaseDataSource(false) {
+                    private var uri: Uri? = null
+                    private var pos = 0
+                    private var rem = 0
+                    private var opened = false
 
-                override fun open(dataSpec: DataSpec): Long {
-                    uri = dataSpec.uri
-                    transferInitializing(dataSpec)
-                    openedRanges.add(dataSpec.position to dataSpec.length)
-                    pos = dataSpec.position.toInt().coerceIn(0, payload.size)
-                    rem = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                        dataSpec.length.toInt().coerceAtMost(payload.size - pos)
-                    } else {
-                        payload.size - pos
+                    override fun open(dataSpec: DataSpec): Long {
+                        uri = dataSpec.uri
+                        transferInitializing(dataSpec)
+                        openedRanges.add(dataSpec.position to dataSpec.length)
+                        pos = dataSpec.position.toInt().coerceIn(0, payload.size)
+                        rem =
+                            if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                                dataSpec.length.toInt().coerceAtMost(payload.size - pos)
+                            } else {
+                                payload.size - pos
+                            }
+                        opened = true
+                        transferStarted(dataSpec)
+                        return rem.toLong()
                     }
-                    opened = true
-                    transferStarted(dataSpec)
-                    return rem.toLong()
-                }
 
-                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                    if (length == 0) return 0
-                    if (rem <= 0) return C.RESULT_END_OF_INPUT
-                    val n = minOf(length, rem)
-                    System.arraycopy(payload, pos, buffer, offset, n)
-                    pos += n
-                    rem -= n
-                    bytesTransferred(n)
-                    return n
-                }
+                    override fun read(
+                        buffer: ByteArray,
+                        offset: Int,
+                        length: Int,
+                    ): Int {
+                        if (length == 0) return 0
+                        if (rem <= 0) return C.RESULT_END_OF_INPUT
+                        val n = minOf(length, rem)
+                        System.arraycopy(payload, pos, buffer, offset, n)
+                        pos += n
+                        rem -= n
+                        bytesTransferred(n)
+                        return n
+                    }
 
-                override fun getUri(): Uri? = uri
+                    override fun getUri(): Uri? = uri
 
-                override fun close() {
-                    uri = null
-                    if (opened) {
-                        opened = false
-                        transferEnded()
+                    override fun close() {
+                        uri = null
+                        if (opened) {
+                            opened = false
+                            transferEnded()
+                        }
                     }
                 }
             }
-        }
 
         // 1) Without head cache: open() + read() splits into <= chunkSize range windows.
         val headCache = StreamHeadCache(maxEntries = 2)
-        val rangedFactory = BoundedRangeDataSource.Factory(
-            upstreamFactory = recordingUpstream,
-            contentLengthHint = totalSize.toLong(),
-            chunkBytesHint = chunkSize,
-            headCache = headCache,
-        )
+        val rangedFactory =
+            BoundedRangeDataSource.Factory(
+                upstreamFactory = recordingUpstream,
+                contentLengthHint = totalSize.toLong(),
+                chunkBytesHint = chunkSize,
+                headCache = headCache,
+            )
         val streamUrl = "https://rr1---sn-test.googlevideo.com/videoplayback?c=ANDROID_VR&clen=$totalSize"
         val ds1 = rangedFactory.createDataSource()
         val out1 = ByteArray(totalSize)
@@ -793,7 +844,13 @@ class Media3PlaybackEngineTest {
             ds1.close()
         }
         assertEquals(4, openedRanges.size)
-        assertTrue("Every upstream request must be bounded to <= chunkSize", openedRanges.all { it.second in 1L..chunkSize })
+        assertTrue(
+            "Every upstream request must be bounded to <= chunkSize",
+            openedRanges.all {
+                it.second in
+                    1L..chunkSize
+            },
+        )
         assertEquals(0L to chunkSize, openedRanges[0])
         assertEquals(chunkSize to chunkSize, openedRanges[1])
         assertEquals((chunkSize * 2) to chunkSize, openedRanges[2])

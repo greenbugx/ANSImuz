@@ -1,0 +1,342 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:AnsimuzAppShell.kt:reducedMotion || startRect == null || rawP &lt;= 0.002f || rawP >= 0.998f</ID>
+    <ID>ComplexCondition:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$!force &amp;&amp; albumState.albumId == albumId &amp;&amp; (albumState.album != null || albumState.isLoading)</ID>
+    <ID>ComplexCondition:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$!force &amp;&amp; artistState.artistId == artistId &amp;&amp; (artistState.artist != null || artistState.isLoading)</ID>
+    <ID>ComplexCondition:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$!force &amp;&amp; playlistState.playlistId == playlistId &amp;&amp; (playlistState.playlist != null || playlistState.isLoading)</ID>
+    <ID>ComplexCondition:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$!moodChanged &amp;&amp; homeLoadedOnce &amp;&amp; !force &amp;&amp; mood == homeState.selectedMood</ID>
+    <ID>ComplexCondition:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$!page.hasMore || next == null || page.tracks.isEmpty() || next &lt;= nextOffset</ID>
+    <ID>ComplexCondition:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$cachedMood != null &amp;&amp; mood != HomeMood.ALL &amp;&amp; cachedMood.hasContent &amp;&amp; cachedMood.isFresh(System.currentTimeMillis())</ID>
+    <ID>ComplexCondition:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$err != null || resp == null || !resp.isSuccess || resp.data == null</ID>
+    <ID>ComplexCondition:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$playbackSnapshot.isPlaying || queueSnapshot.isResolving || (playbackSnapshot.playWhenReady &amp;&amp; playbackSnapshot.state.name == "BUFFERING")</ID>
+    <ID>ComplexCondition:AnsimuzLyricsPane.kt:allowDistantBlur &amp;&amp; !isActive &amp;&amp; !bgSweepActive &amp;&amp; !breakDue &amp;&amp; blurDp > 0.2f</ID>
+    <ID>ComplexCondition:AnsimuzLyricsPane.kt:repository == null || currentTrack == null || !shouldLoad || !isLifecycleStarted</ID>
+    <ID>ComplexCondition:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$desiredPlayWhenReady || engineSnap?.isPlaying == true || engineSnap?.activeStream != null || queueManager.snapshot().isResolving</ID>
+    <ID>ComplexCondition:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$isDestroyed || future.isCancelled || throwable != null || result == null</ID>
+    <ID>ComplexCondition:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$playbackSnap.activeStream == null &amp;&amp; queueSnap.currentEntry != null &amp;&amp; queueSnap.currentEntry?.queueId == pendingResumeQueueId &amp;&amp; pendingResumePositionMs > 0L</ID>
+    <ID>ComplexCondition:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$session == null || (!session.player.playWhenReady &amp;&amp; !queueManager.snapshot().isResolving) || session.player.mediaItemCount == 0 || session.player.playbackState == Player.STATE_ENDED</ID>
+    <ID>ComplexCondition:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$snapshot.state == PlaybackState.ENDED &amp;&amp; snapshot.streamGeneration != lastHandledEndedGeneration &amp;&amp; !queueManager.snapshot().isResolving &amp;&amp; queueManager.currentEntry() != null</ID>
+    <ID>ComplexCondition:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$snapshot.state == PlaybackState.PLAYING &amp;&amp; snapshot.activeStream != null &amp;&amp; !queueManager.snapshot().isResolving &amp;&amp; resolutionError == null</ID>
+    <ID>ComplexCondition:BackendHttp.kt:BackendHttp$error.kind == BackendHttpException.Kind.RATE_LIMITED || error.kind == BackendHttpException.Kind.RESPONSE_TOO_LARGE || error.kind == BackendHttpException.Kind.NOT_FOUND || error.kind == BackendHttpException.Kind.UNAUTHORIZED || error.kind == BackendHttpException.Kind.MALFORMED</ID>
+    <ID>ComplexCondition:FullPlayerScreen.kt:bounds.width > 0f &amp;&amp; bounds.height > 0f &amp;&amp; bounds.top &lt;= 4f &amp;&amp; lastReportedHeroBounds != bounds</ID>
+    <ID>ComplexCondition:HomeFeedRepository.kt:HomeFeedRepository$!forceRefresh &amp;&amp; snapshot != null &amp;&amp; snapshot.expiresAtEpochMs > now &amp;&amp; snapshot.seedFingerprint == fingerprint</ID>
+    <ID>ComplexCondition:HomeFeedRepository.kt:HomeFeedRepository$clean.isEmpty() || clean.length > MAX_ALBUM_ID_LENGTH || clean.any { it.code &lt;= 0x20 || it.code == 0x7F || it in "/\\?#" }</ID>
+    <ID>ComplexCondition:HomeScreen.kt:showAddToPlaylist &amp;&amp; item.kind == HomeItemKind.SONG &amp;&amp; onAddToCustomPlaylist != null &amp;&amp; onCreateCustomPlaylist != null</ID>
+    <ID>ComplexCondition:LyricsPlusParser.kt:LyricsPlusParser$(trimmed.startsWith('(') &amp;&amp; trimmed.endsWith(')')) || (trimmed.startsWith('（') &amp;&amp; trimmed.endsWith('）'))</ID>
+    <ID>ComplexCondition:LyricsPlusParser.kt:LyricsPlusParser$line.isBackground &amp;&amp; line.background == null &amp;&amp; prevLead != null &amp;&amp; overlapsPrevLead</ID>
+    <ID>ComplexCondition:LyricsfileParser.kt:LyricsfileParser$key.isEmpty() || key.any { it == '\'' || it == '"' || it == '#' }</ID>
+    <ID>ComplexCondition:LyricsfileParser.kt:LyricsfileParser$w != null &amp;&amp; w.text.isNotEmpty() &amp;&amp; currWords.size &lt; MAX_WORDS_PER_LINE &amp;&amp; totalWords &lt; MAX_TOTAL_WORDS</ID>
+    <ID>ComplexCondition:MonochromeDiscovery.kt:MonochromeDiscovery.Companion$ch.isLetterOrDigit() || ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == ':'</ID>
+    <ID>ComplexCondition:MusicCatalogClient.kt:MusicCatalogClient$id.isEmpty() || id.length > MAX_ID_LENGTH || id.any { it.code &lt;= 0x20 || it.code == 0x7F || it in "/\\?#" }</ID>
+    <ID>ComplexCondition:QrcParser.kt:QrcParser$isBg &amp;&amp; !(tTrim.startsWith('(') &amp;&amp; tTrim.endsWith(')')) &amp;&amp; !(tTrim.startsWith('（') &amp;&amp; tTrim.endsWith('）'))</ID>
+    <ID>ComplexCondition:TrackMatcher.kt:TrackMatcher$expected == null || actual == null || expected &lt;= 0L || actual &lt;= 0L</ID>
+    <ID>ComplexCondition:TtmlParser.kt:TtmlParser$paragraphBeginMs != null &amp;&amp; rawParagraphBeginMs != null &amp;&amp; parsed &lt; rawParagraphBeginMs &amp;&amp; parsed &lt; paragraphBeginMs</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzAppShell.kt:@Composable fun AnsimuzAppShell</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzAppShell.kt:@Composable private fun FullPlayerOverlay</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$private fun parseHomeFeedSections: List&lt;HomeFeedSection></ID>
+    <ID>CyclomaticComplexMethod:AnsimuzLyricsPane.kt:@Composable private fun LyricsLoadedViewport</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzLyricsPane.kt:@Composable private fun SyncedLyricLineItem</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzLyricsPane.kt:private fun Modifier.lyricWaveDrawCache: Modifier</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzLyricsPane.kt:private fun buildLineDrawGeometryCache: LineDrawGeometryCache</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$private fun handlePlaybackSnapshot</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$private fun maybeReplenishRecommendations</ID>
+    <ID>CyclomaticComplexMethod:AnsimuzPlaybackService.kt:AnsimuzPlaybackService.AnsimuzSessionCallback$override fun onCustomCommand: ListenableFuture&lt;SessionResult></ID>
+    <ID>CyclomaticComplexMethod:ArtistScreen.kt:@Composable fun ArtistScreen</ID>
+    <ID>CyclomaticComplexMethod:BackendBoundaryAuditTest.kt:BackendBoundaryAuditTest$private fun stripKotlinComments: String</ID>
+    <ID>CyclomaticComplexMethod:BackendHttp.kt:BackendHttp$private suspend fun request: String</ID>
+    <ID>CyclomaticComplexMethod:BoundedRangeDataSource.kt:StreamHeadPrefetcher$fun prefetchHead: Boolean</ID>
+    <ID>CyclomaticComplexMethod:FullPlayerScreen.kt:@Composable fun FullPlayerScreen</ID>
+    <ID>CyclomaticComplexMethod:FullPlayerScreen.kt:@Composable private fun ControlsCard</ID>
+    <ID>CyclomaticComplexMethod:GeniusHtmlParser.kt:GeniusHtmlParser$private fun extractContainerText: String</ID>
+    <ID>CyclomaticComplexMethod:HomeFeedRepository.kt:HomeFeedRepository$private fun artistSection: BuiltSection?</ID>
+    <ID>CyclomaticComplexMethod:HomeFeedRepository.kt:HomeFeedRepository$private fun parseHomeSections: List&lt;BuiltSection></ID>
+    <ID>CyclomaticComplexMethod:HomeFeedRepository.kt:HomeFeedRepository$private fun watchQueueSection: BuiltSection?</ID>
+    <ID>CyclomaticComplexMethod:HomeFeedRepository.kt:HomeFeedRepository$private suspend fun buildAndPersist: HomeOnlineFeed</ID>
+    <ID>CyclomaticComplexMethod:HomeFeedRepository.kt:HomeFeedRepository$private suspend fun buildMoodAlbumSection: BuiltSection?</ID>
+    <ID>CyclomaticComplexMethod:HomeFeedRepository.kt:HomeFeedRepository$private suspend fun buildMoodSongSection: BuiltSection?</ID>
+    <ID>CyclomaticComplexMethod:HomeScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun HomeScreen</ID>
+    <ID>CyclomaticComplexMethod:InnerTubeCatalog.kt:InnerTubeCatalog$suspend fun songAboutDetails: SongAboutDetails</ID>
+    <ID>CyclomaticComplexMethod:LrcParser.kt:LrcParser$fun parse: Pair&lt;SyncType, List&lt;LyricLine>></ID>
+    <ID>CyclomaticComplexMethod:LyricsPlusParser.kt:LyricsPlusParser$fun parse: Pair&lt;SyncType, List&lt;LyricLine>></ID>
+    <ID>CyclomaticComplexMethod:LyricsProviders.kt:GeniusLyricsProvider$private fun pickBestSongHit: JSONObject?</ID>
+    <ID>CyclomaticComplexMethod:LyricsProviders.kt:LrcRedLyricsProvider$private fun selectBestCandidate: Candidate?</ID>
+    <ID>CyclomaticComplexMethod:LyricsProviders.kt:LrclibLyricsProvider$private fun selectBestSearchMatch: JSONObject?</ID>
+    <ID>CyclomaticComplexMethod:LyricsSyncMath.kt:private fun buildSingleRenderLine: LyricsRenderLine</ID>
+    <ID>CyclomaticComplexMethod:LyricsTimestamps.kt:LyricsTimestamps$fun parseTimestampMs: Long?</ID>
+    <ID>CyclomaticComplexMethod:LyricsfileParser.kt:LyricsfileParser$fun parse: Pair&lt;SyncType, List&lt;LyricLine>>?</ID>
+    <ID>CyclomaticComplexMethod:LyricsfileParser.kt:LyricsfileParser$internal fun extractTextValue: String</ID>
+    <ID>CyclomaticComplexMethod:PermissionsOnboardingDialog.kt:@Composable fun PermissionsOnboardingDialog</ID>
+    <ID>CyclomaticComplexMethod:PlaybackQueueManager.kt:PlaybackQueueManager$fun insertRecommendations: InsertRecommendationsResult</ID>
+    <ID>CyclomaticComplexMethod:PlaybackQueueManager.kt:PlaybackQueueManager$fun peekUpcoming: List&lt;QueueEntry></ID>
+    <ID>CyclomaticComplexMethod:PlaybackQueuePersistence.kt:AtomicJsonQueueStore$internal fun decodeAndValidate: PersistedPlaybackSnapshot</ID>
+    <ID>CyclomaticComplexMethod:PlaylistScreen.kt:@Composable fun PlaylistScreen</ID>
+    <ID>CyclomaticComplexMethod:QrcParser.kt:QrcParser$fun parse: Pair&lt;SyncType, List&lt;LyricLine>></ID>
+    <ID>CyclomaticComplexMethod:QueueRecommendationRepository.kt:QueueRecommendationRepository$private suspend fun executeRecommendationRequest: QueueRecommendationBatchResult</ID>
+    <ID>CyclomaticComplexMethod:RecommendationRanker.kt:RecommendationRanker$fun selectBatch: List&lt;RecommendedTrackCandidate></ID>
+    <ID>CyclomaticComplexMethod:TtmlParser.kt:TtmlParser$private fun buildLine: LyricLine?</ID>
+    <ID>CyclomaticComplexMethod:TtmlParser.kt:TtmlParser$private fun parseFromPullParser: Pair&lt;SyncType, List&lt;LyricLine>></ID>
+    <ID>EmptyFunctionBlock:AnsimuzUiTest.kt:AnsimuzUiTest.&lt;no name provided>${}</ID>
+    <ID>EmptyFunctionBlock:QueueRecommendationRepositoryTest.kt:QueueRecommendationRepositoryTest.FakeHomeFeedStore${}</ID>
+    <ID>EmptyFunctionBlock:TtmlParser.kt:TtmlParser.DomXmlPullParser${}</ID>
+    <ID>ExplicitItLambdaMultipleParameters:ArtistScreen.kt:{ idx, it -> "${it.albumId ?: it.title}:$idx" }</ID>
+    <ID>LargeClass:AnsimuzAppViewModel.kt:AnsimuzAppViewModel : AndroidViewModel</ID>
+    <ID>LargeClass:HomeFeedRepository.kt:HomeFeedRepository</ID>
+    <ID>LargeClass:HomeFeedRepositoryTest.kt:HomeFeedRepositoryTest</ID>
+    <ID>LongMethod:AlbumScreen.kt:@Composable fun AlbumScreen</ID>
+    <ID>LongMethod:AnsimuzAppShell.kt:@Composable fun AnsimuzAppShell</ID>
+    <ID>LongMethod:AnsimuzAppShell.kt:@Composable private fun FullPlayerOverlay</ID>
+    <ID>LongMethod:AnsimuzLyricsPane.kt:@Composable private fun LyricsLoadedViewport</ID>
+    <ID>LongMethod:AnsimuzLyricsPane.kt:@Composable private fun SyncedLyricLineItem</ID>
+    <ID>LongMethod:AnsimuzLyricsPane.kt:private fun Modifier.lyricWaveDrawCache: Modifier</ID>
+    <ID>LongMethod:AnsimuzLyricsPane.kt:private fun buildLineDrawGeometryCache: LineDrawGeometryCache</ID>
+    <ID>LongMethod:AnsimuzPlaybackService.kt:AnsimuzPlaybackService.AnsimuzSessionCallback$override fun onCustomCommand: ListenableFuture&lt;SessionResult></ID>
+    <ID>LongMethod:ArtistScreen.kt:@Composable fun ArtistScreen</ID>
+    <ID>LongMethod:FullPlayerScreen.kt:@Composable fun FullPlayerScreen</ID>
+    <ID>LongMethod:FullPlayerScreen.kt:@Composable private fun ControlsCard</ID>
+    <ID>LongMethod:FullPlayerScreen.kt:@Composable private fun InlineQueueCard</ID>
+    <ID>LongMethod:HomeFeedRepository.kt:HomeFeedRepository$private suspend fun buildAndPersist: HomeOnlineFeed</ID>
+    <ID>LongMethod:HomeScreen.kt:@Composable private fun HomeShimmerPlaceholder</ID>
+    <ID>LongMethod:HomeScreen.kt:@Composable private fun ProfileMenuPopup</ID>
+    <ID>LongMethod:HomeScreen.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun HomeScreen</ID>
+    <ID>LongMethod:LibraryScreen.kt:@Composable fun LibraryScreen</ID>
+    <ID>LongMethod:LyricsPlusParser.kt:LyricsPlusParser$fun parse: Pair&lt;SyncType, List&lt;LyricLine>></ID>
+    <ID>LongMethod:LyricsSyncMathTest.kt:LyricsSyncMathTest$@Test fun introDotsProgressUntilFirstLyricAndMidSongInstrumentalNotePopsAndCollapses</ID>
+    <ID>LongMethod:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$internal fun mapPlaybackError: PlaybackError</ID>
+    <ID>LongMethod:MorphingBottomDock.kt:@Composable private fun MiniPlayerBar</ID>
+    <ID>LongMethod:PermissionsOnboardingDialog.kt:@Composable fun PermissionsOnboardingDialog</ID>
+    <ID>LongMethod:PlaybackQueuePersistence.kt:AtomicJsonQueueStore$internal fun decodeAndValidate: PersistedPlaybackSnapshot</ID>
+    <ID>LongMethod:PlaylistComponents.kt:@Composable fun AddToPlaylistDialog</ID>
+    <ID>LongMethod:PlaylistComponents.kt:@Composable fun CreatePlaylistDialog</ID>
+    <ID>LongMethod:PlaylistScreen.kt:@Composable fun PlaylistScreen</ID>
+    <ID>LongMethod:QueueRecommendationRepository.kt:QueueRecommendationRepository$private suspend fun executeRecommendationRequest: QueueRecommendationBatchResult</ID>
+    <ID>LongMethod:QueueScreen.kt:@Composable fun QueueScreen</ID>
+    <ID>LongMethod:SearchScreen.kt:@Composable fun SearchScreen</ID>
+    <ID>LongMethod:SettingsScreen.kt:@Composable fun SettingsResolverBackendScreen</ID>
+    <ID>LongMethod:TtmlParser.kt:TtmlParser$private fun parseFromPullParser: Pair&lt;SyncType, List&lt;LyricLine>></ID>
+    <ID>LoopWithTooManyJumpStatements:AnsimuzAppShell.kt:while</ID>
+    <ID>LoopWithTooManyJumpStatements:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$for</ID>
+    <ID>LoopWithTooManyJumpStatements:AnsimuzLyricsPane.kt:for</ID>
+    <ID>LoopWithTooManyJumpStatements:AnsimuzPlaybackController.kt:AnsimuzPlaybackController$for</ID>
+    <ID>LoopWithTooManyJumpStatements:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$for</ID>
+    <ID>LoopWithTooManyJumpStatements:BackendBoundaryAuditTest.kt:BackendBoundaryAuditTest$while</ID>
+    <ID>LoopWithTooManyJumpStatements:BackendHttp.kt:BackendHttp$while</ID>
+    <ID>LoopWithTooManyJumpStatements:GeniusHtmlParser.kt:GeniusHtmlParser$while</ID>
+    <ID>LoopWithTooManyJumpStatements:HomeFeedRepository.kt:HomeFeedRepository$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LrcParser.kt:LrcParser$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsCache.kt:LyricsCache$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsHttpClient.kt:LyricsHttpClient$while</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsPlusParser.kt:LyricsPlusParser$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsProviders.kt:GeniusLyricsProvider$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsProviders.kt:LrcRedLyricsProvider$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsProviders.kt:LrclibLyricsProvider$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsProviders.kt:MegalobizLyricsProvider$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsSettingsStore.kt:SharedPreferencesLyricsSettingsStore$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsSyncMath.kt:for</ID>
+    <ID>LoopWithTooManyJumpStatements:LyricsfileParser.kt:LyricsfileParser$for</ID>
+    <ID>LoopWithTooManyJumpStatements:Media3PlaybackEngine.kt:Media3PlaybackEngine$for</ID>
+    <ID>LoopWithTooManyJumpStatements:MonochromeDiscovery.kt:MonochromeDiscovery.Companion$for</ID>
+    <ID>LoopWithTooManyJumpStatements:MusicCatalogClient.kt:MusicCatalogClient$for</ID>
+    <ID>LoopWithTooManyJumpStatements:MusicSearchClient.kt:MusicSearchClient$for</ID>
+    <ID>LoopWithTooManyJumpStatements:PlaybackQueueManager.kt:PlaybackQueueManager$for</ID>
+    <ID>LoopWithTooManyJumpStatements:PlaybackQueuePersistence.kt:AtomicJsonQueueStore$for</ID>
+    <ID>LoopWithTooManyJumpStatements:QrcParser.kt:QrcParser$for</ID>
+    <ID>LoopWithTooManyJumpStatements:QueueRecommendationRepository.kt:QueueRecommendationRepository$for</ID>
+    <ID>LoopWithTooManyJumpStatements:RecommendationRanker.kt:RecommendationRanker$for</ID>
+    <ID>LoopWithTooManyJumpStatements:SongAboutParser.kt:SongAboutParser$for</ID>
+    <ID>LoopWithTooManyJumpStatements:TtmlParser.kt:TtmlParser$for</ID>
+    <ID>MagicNumber:AnsimuzApplication.kt:AnsimuzApplication$150</ID>
+    <ID>MagicNumber:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$4</ID>
+    <ID>MagicNumber:AnsimuzPlaybackService.kt:AnsimuzPlaybackService$400L</ID>
+    <ID>MagicNumber:ArtworkBackend.kt:ArtworkBackend$1_000_000L</ID>
+    <ID>MagicNumber:ArtworkDownloader.kt:HttpArtworkDownloader$200</ID>
+    <ID>MagicNumber:ArtworkDownloader.kt:HttpArtworkDownloader$299</ID>
+    <ID>MagicNumber:ArtworkModels.kt:0x7F</ID>
+    <ID>MagicNumber:ArtworkModels.kt:0xFF</ID>
+    <ID>MagicNumber:ArtworkModels.kt:16</ID>
+    <ID>MagicNumber:ArtworkModels.kt:16_777_619</ID>
+    <ID>MagicNumber:ArtworkModels.kt:8</ID>
+    <ID>MagicNumber:ArtworkModels.kt:RgbColor$0xFF</ID>
+    <ID>MagicNumber:ArtworkModels.kt:RgbColor$16</ID>
+    <ID>MagicNumber:ArtworkModels.kt:RgbColor$24</ID>
+    <ID>MagicNumber:ArtworkModels.kt:RgbColor$8</ID>
+    <ID>MagicNumber:ArtworkProcessor.kt:ArtworkProcessor$0xFF</ID>
+    <ID>MagicNumber:ArtworkProcessor.kt:ArtworkProcessor$16</ID>
+    <ID>MagicNumber:ArtworkProcessor.kt:ArtworkProcessor$255</ID>
+    <ID>MagicNumber:ArtworkProcessor.kt:ArtworkProcessor$4L</ID>
+    <ID>MagicNumber:ArtworkProcessor.kt:ArtworkProcessor$8</ID>
+    <ID>MagicNumber:ArtworkProcessor.kt:ArtworkProcessor$90f</ID>
+    <ID>MagicNumber:BackendHttp.kt:BackendHttp$1000L</ID>
+    <ID>MagicNumber:BackendHttp.kt:BackendHttp$200</ID>
+    <ID>MagicNumber:BackendHttp.kt:BackendHttp$299</ID>
+    <ID>MagicNumber:BackendHttp.kt:BackendHttp$500</ID>
+    <ID>MagicNumber:BackendHttp.kt:BackendHttpMetrics$100</ID>
+    <ID>MagicNumber:BackendHttp.kt:BackendHttpMetrics$599</ID>
+    <ID>MagicNumber:BoundedRangeDataSource.kt:StreamHeadCache$1000L</ID>
+    <ID>MagicNumber:GeniusHtmlParser.kt:GeniusHtmlParser$3</ID>
+    <ID>MagicNumber:HomeFeedRepository.kt:HomeFeedRepository$0x20</ID>
+    <ID>MagicNumber:HomeFeedRepository.kt:HomeFeedRepository$0x7F</ID>
+    <ID>MagicNumber:InnerTubeCatalog.kt:InnerTubeCatalog$1000L</ID>
+    <ID>MagicNumber:InnerTubeXStreamResolver.kt:InnerTubeXStreamResolver$1000.0</ID>
+    <ID>MagicNumber:InnerTubeXStreamResolver.kt:InnerTubeXStreamResolver$1000L</ID>
+    <ID>MagicNumber:LibraryRepository.kt:LibraryRepository.Companion$4</ID>
+    <ID>MagicNumber:LrcParser.kt:LrcParser$3</ID>
+    <ID>MagicNumber:LyricsCache.kt:LyricsCache$64</ID>
+    <ID>MagicNumber:LyricsHttpClient.kt:LyricsHttpClient$200</ID>
+    <ID>MagicNumber:LyricsHttpClient.kt:LyricsHttpClient$256</ID>
+    <ID>MagicNumber:LyricsHttpClient.kt:LyricsHttpClient$299</ID>
+    <ID>MagicNumber:LyricsHttpClient.kt:LyricsHttpClient.Companion$1000L</ID>
+    <ID>MagicNumber:LyricsModels.kt:LyricsTrack$1000.0</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$0.40</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$0.45</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$0.65</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$0.70</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$20</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$25</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$40</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$50</ID>
+    <ID>MagicNumber:LyricsProviders.kt:GeniusLyricsProvider$60</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LrcRedLyricsProvider$0.40</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LrcRedLyricsProvider$0.50</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LrcRedLyricsProvider$0.60</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LrcRedLyricsProvider$10.0</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LrclibLyricsProvider$0.40</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LrclibLyricsProvider$0.50</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LrclibLyricsProvider$0.60</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LyricsPlusLyricsProvider$0.40</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LyricsPlusLyricsProvider$3</ID>
+    <ID>MagicNumber:LyricsProviders.kt:LyricsPlusLyricsProvider$4</ID>
+    <ID>MagicNumber:LyricsProviders.kt:MegalobizLyricsProvider$0.25</ID>
+    <ID>MagicNumber:LyricsProviders.kt:MegalobizLyricsProvider$0.45</ID>
+    <ID>MagicNumber:LyricsProviders.kt:MegalobizLyricsProvider$0.50</ID>
+    <ID>MagicNumber:LyricsProviders.kt:ProviderHttpSupport$400</ID>
+    <ID>MagicNumber:LyricsProviders.kt:ProviderHttpSupport$404</ID>
+    <ID>MagicNumber:LyricsProviders.kt:ProviderHttpSupport$429</ID>
+    <ID>MagicNumber:LyricsProviders.kt:ProviderHttpSupport$499</ID>
+    <ID>MagicNumber:LyricsProviders.kt:ProviderHttpSupport$500</ID>
+    <ID>MagicNumber:LyricsProviders.kt:ProviderHttpSupport$599</ID>
+    <ID>MagicNumber:LyricsRepository.kt:DefaultLyricsRepository$3</ID>
+    <ID>MagicNumber:LyricsTextNormalizer.kt:LyricsTextNormalizer$0.35</ID>
+    <ID>MagicNumber:LyricsTextNormalizer.kt:LyricsTextNormalizer$0.65</ID>
+    <ID>MagicNumber:LyricsTextNormalizer.kt:LyricsTextNormalizer$0x10</ID>
+    <ID>MagicNumber:LyricsTextNormalizer.kt:LyricsTextNormalizer$16</ID>
+    <ID>MagicNumber:LyricsTimestamps.kt:LyricsTimestamps$1000.0</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$0x20</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$0x7F</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$128</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$300L</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$401</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$403</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$404</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$410</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$429</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$500</ID>
+    <ID>MagicNumber:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$599</ID>
+    <ID>MagicNumber:MonochromeDiscovery.kt:MonochromeDiscovery.Companion$0x20</ID>
+    <ID>MagicNumber:MonochromeDiscovery.kt:MonochromeDiscovery.Companion$0x7F</ID>
+    <ID>MagicNumber:MonochromeDiscovery.kt:MonochromeDiscovery.Companion$0xFF</ID>
+    <ID>MagicNumber:MonochromeDiscovery.kt:MonochromeDiscovery.Companion$200</ID>
+    <ID>MagicNumber:MonochromeDiscovery.kt:MonochromeDiscovery.Companion$4</ID>
+    <ID>MagicNumber:MusicCatalogClient.kt:MusicCatalogClient$0x20</ID>
+    <ID>MagicNumber:MusicCatalogClient.kt:MusicCatalogClient$0x7F</ID>
+    <ID>MagicNumber:MusicCatalogClient.kt:MusicCatalogClient$240</ID>
+    <ID>MagicNumber:MusicCatalogClient.kt:MusicCatalogClient$50_000</ID>
+    <ID>MagicNumber:MusicSearchClient.kt:MusicSearchClient$0x20</ID>
+    <ID>MagicNumber:MusicSearchClient.kt:MusicSearchClient$0x7F</ID>
+    <ID>MagicNumber:MusicSearchClient.kt:MusicSearchClient$240</ID>
+    <ID>MagicNumber:PlaybackQueuePersistence.kt:AtomicJsonQueueStore.Companion$0x20</ID>
+    <ID>MagicNumber:PlaybackQueuePersistence.kt:AtomicJsonQueueStore.Companion$0x7F</ID>
+    <ID>MagicNumber:PlaybackQueuePersistence.kt:AtomicJsonQueueStore.Companion$2048</ID>
+    <ID>MagicNumber:QrcParser.kt:QrcParser$10</ID>
+    <ID>MagicNumber:QrcParser.kt:QrcParser$16</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$100_000.0</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$10L</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$10_000_000.0</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$1_000.0</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$1_000L</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$1_000_000.0</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$1_000_000L</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$1_000_000_000.0</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$1_000_000_000L</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$1_000_000_000_000.0</ID>
+    <ID>MagicNumber:SongAboutParser.kt:SongAboutParser$1_000_000_000_000L</ID>
+    <ID>MagicNumber:TrackMatcher.kt:TrackMatcher$0.10</ID>
+    <ID>MagicNumber:TrackMatcher.kt:TrackMatcher$0.35</ID>
+    <ID>MagicNumber:TrackMatcher.kt:TrackMatcher$0.70</ID>
+    <ID>MatchingDeclarationName:ArtworkSizing.kt:ArtworkSizeTier</ID>
+    <ID>MatchingDeclarationName:QueueDisplay.kt:QueueDisplayEntry</ID>
+    <ID>MatchingDeclarationName:StaticBrandLogo.kt:StaticBrandLogoCache</ID>
+    <ID>MaxLineLength:AnsimuzLyricsPane.kt:// Observe only genuine pointer drag interactions so programmatic scroll animations are never mistaken for user input.</ID>
+    <ID>MaxLineLength:AnsimuzPlaybackServiceTest.kt:AnsimuzPlaybackServiceTest$"Expected live playback to continue after controller disconnect: before=$posBeforeDisconnect after=${reconnected.positionMs}"</ID>
+    <ID>MaxLineLength:AnsimuzPlaybackServiceTest.kt:AnsimuzPlaybackServiceTest$"Expected playback to continue during disconnect/recreate: before=$posBeforeDisconnect after=${reconnected.positionMs}"</ID>
+    <ID>MaxLineLength:ArtworkPipelineTest.kt:ArtworkPipelineTest$"VERIFIED small=${smallBmp.width}x${smallBmp.height} hero=${heroBmp.width}x${heroBmp.height} cached=${cached.dataSource}"</ID>
+    <ID>MaxLineLength:FullPlayerScreen.kt:// Child 0: Header vertical spacer reserving height for the morphed header &amp; vertical drag gesture.</ID>
+    <ID>MaxLineLength:LyricsProvidersTest.kt:LyricsProvidersTest$// 2) Scored /api/search selects candidate with hasWordSync + lyricsfile even when syncedLyrics/plainLyrics are null</ID>
+    <ID>MaxLineLength:LyricsTextNormalizer.kt:LyricsTextNormalizer$"""\s*[-–—]\s*(?:from\s+["'“].*|from\s+\S+.*|(?:feat\.?|ft\.?|featuring)\s+.*|(?:official\s*)?(?:music\s*video|lyric\s*video|video|audio|visualizer)|lyrics?|hd|uhd|4k|remastered)\s*$"""</ID>
+    <ID>MaxLineLength:LyricsTextNormalizer.kt:LyricsTextNormalizer$"""\s*[\(\[]\s*(?:from\b[^)\]]*|(?:feat\.?|ft\.?|featuring|with|prod\.?|produced\s+by)\b[^)\]]*|(?:official\s*)?(?:music\s*video|lyric\s*video|lyrics?\s*video|video|audio|visualizer|mv)|lyrics?|hd|uhd|4k|hq|remastered(?:\s+\d{4})?|explicit(?:\s+version)?|original\s+motion\s+picture\s+soundtrack|soundtrack|ost|full\s*(?:song|audio|video))\s*[\)\]]"""</ID>
+    <ID>NestedBlockDepth:TtmlParser.kt:TtmlParser$private fun parseFromPullParser: Pair&lt;SyncType, List&lt;LyricLine>></ID>
+    <ID>ReturnCount:AnsimuzPlaybackService.kt:AnsimuzPlaybackService.AnsimuzSessionCallback$override fun onCustomCommand: ListenableFuture&lt;SessionResult></ID>
+    <ID>ReturnCount:BoundedRangeDataSource.kt:StreamHeadPrefetcher$fun prefetchHead: Boolean</ID>
+    <ID>ReturnCount:FullPlayerScreen.kt:private suspend fun extractArtworkAccent: Color?</ID>
+    <ID>ReturnCount:HomeFeedRepository.kt:HomeFeedRepository$private suspend fun buildAndPersist: HomeOnlineFeed</ID>
+    <ID>ReturnCount:LyricsProviders.kt:BetterLyricsProvider$override suspend fun fetch: ProviderAttempt</ID>
+    <ID>ReturnCount:LyricsProviders.kt:LrcRedLyricsProvider$private suspend fun fetchLyricFiles: ProviderAttempt</ID>
+    <ID>ReturnCount:LyricsProviders.kt:LrclibLyricsProvider$override suspend fun fetch: ProviderAttempt</ID>
+    <ID>ReturnCount:LyricsTimestamps.kt:LyricsTimestamps$fun parseTimestampMs: Long?</ID>
+    <ID>ReturnCount:LyricsfileParser.kt:LyricsfileParser$internal fun extractTextValue: String</ID>
+    <ID>ReturnCount:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$internal fun mapPlaybackError: PlaybackError</ID>
+    <ID>StringShouldBeRawString:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$"Added \"${initialTrack.title}\" to \"$cleanName\"."</ID>
+    <ID>StringShouldBeRawString:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$"Added \"${track.title}\" to \"${playlist.name}\"."</ID>
+    <ID>StringShouldBeRawString:AnsimuzAppViewModel.kt:AnsimuzAppViewModel$"\"${track.title}\" is already in \"${playlist.name}\"."</ID>
+    <ID>StringShouldBeRawString:InnerTubeCatalog.kt:InnerTubeCatalog.Companion$"(\\d[\\d,]*)\\s+(?:songs?|tracks?|videos?)"</ID>
+    <ID>StringShouldBeRawString:LyricsParsersAndMatchingTest.kt:LyricsParsersAndMatchingTest$"Line one\nLine two\n\nChorus line"</ID>
+    <ID>StringShouldBeRawString:LyricsParsersAndMatchingTest.kt:LyricsParsersAndMatchingTest$"version: '1.0'\nmetadata:\n title: 'No lines'\nplain: |\n Hello"</ID>
+    <ID>StringShouldBeRawString:LyricsParsersAndMatchingTest.kt:LyricsParsersAndMatchingTest$"version: '1.0'\r\n" + "# file comment\r\n" + "lines:\r\n" + " # comment before line\r\n" + " - text: 'Wait: It''s #1'\r\n" + " start_ms: 1000 # inline comment\r\n" + " end_ms: 2500\r\n" + " words:\r\n" + " - text: 'Wait: ' # word with colon inside quotes\r\n" + " start_ms: 1000\r\n" + " - text: \"It''s\"\r\n" + " start_ms: 1500\r\n" + " - text: '#1'\r\n" + " start_ms: 2000\r\n" + " end_ms: 2500\r\n"</ID>
+    <ID>StringShouldBeRawString:PlaybackQueueManager.kt:PlaybackQueueManager$"\\s*\\((feat\\.?|ft\\.?|with|official|audio|video|remaster).*?\\)"</ID>
+    <ID>StringShouldBeRawString:PlaybackQueueManager.kt:PlaybackQueueManager$"\\s*\\[.*?\\]"</ID>
+    <ID>StringShouldBeRawString:SongAboutParser.kt:SongAboutParser$"(?:var\\s+)?${Regex.escape(varName)}\\s*=\\s*"</ID>
+    <ID>StringShouldBeRawString:SongAboutParser.kt:SongAboutParser$"Released on:\\s*([A-Za-z]{3,9}\\s+\\d{1,2},\\s+\\d{4})"</ID>
+    <ID>StringShouldBeRawString:SongAboutParser.kt:SongAboutParser$"Released on:\\s*(\\d{4}-\\d{2}-\\d{2})"</ID>
+    <ID>StringShouldBeRawString:SongAboutParser.kt:SongAboutParser$"\\r?\\n+|\\s*[•·]\\s*|\\s*,\\s+(?=[\\p{Lu}\"'])"</ID>
+    <ID>StringShouldBeRawString:SongAboutParser.kt:SongAboutParser$"^\\s*([\\d,]+(?:\\.\\d+)?)\\s*($COUNT_UNIT_PATTERN)?\\s*(?:plays?|views?|likes?)?\\s*$"</ID>
+    <ID>StringShouldBeRawString:SongAboutParser.kt:SongAboutParser$"^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+(?:plays?|views?)\\s*$"</ID>
+    <ID>StringShouldBeRawString:SongAboutParser.kt:SongAboutParser$"^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+(?:views?|plays?)\\s*$"</ID>
+    <ID>StringShouldBeRawString:SongAboutParser.kt:SongAboutParser$"^\\s*[\\d.,]+(?:\\s*$COUNT_UNIT_PATTERN)?\\s+likes?\\s*$"</ID>
+    <ID>StringShouldBeRawString:TrackMatcher.kt:TrackMatcher$"\\([^)]*\\)|\\[[^]]*]"</ID>
+    <ID>SwallowedException:ArtworkBackend.kt:ArtworkBackend$error: ExecutionException</ID>
+    <ID>SwallowedException:MusicBackendClient.kt:MusicBackendClient$cancelledError: CancellationException</ID>
+    <ID>ThrowsCount:ArtworkBackend.kt:ArtworkBackend$private fun awaitAsset: ArtworkAsset</ID>
+    <ID>ThrowsCount:ArtworkDownloader.kt:HttpArtworkDownloader$override fun download: ByteArray</ID>
+    <ID>ThrowsCount:ArtworkProcessor.kt:ArtworkProcessor$private fun decodeValidatedBitmap: Bitmap</ID>
+    <ID>ThrowsCount:BackendHttp.kt:BackendHttp$private suspend fun request: String</ID>
+    <ID>ThrowsCount:InnerTubeXStreamResolver.kt:InnerTubeXStreamResolver$private suspend fun extractAndCache: ResolvedAudioStream</ID>
+    <ID>ThrowsCount:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$internal fun validateAndPartitionHeaders: Pair&lt;String?, Map&lt;String, String>></ID>
+    <ID>ThrowsCount:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$internal fun validateStreamUrl: Uri</ID>
+    <ID>TooGenericExceptionCaught:AnsimuzPlaybackController.kt:AnsimuzPlaybackController$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:ArtworkBackend.kt:ArtworkBackend$error: Throwable</ID>
+    <ID>TooGenericExceptionCaught:ArtworkDownloader.kt:HttpArtworkDownloader$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:BackendHttp.kt:BackendHttp$throwable: Throwable</ID>
+    <ID>TooGenericExceptionCaught:HomeFeedRepository.kt:HomeFeedRepository$error: Throwable</ID>
+    <ID>TooGenericExceptionCaught:InnerTubeCatalog.kt:InnerTubeCatalog$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:InnerTubeCatalog.kt:InnerTubeCatalog$error: Throwable</ID>
+    <ID>TooGenericExceptionCaught:InnerTubeXStreamResolver.kt:InnerTubeXStreamResolver$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:LyricsCache.kt:LyricsCache$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:LyricsHttpClient.kt:LyricsHttpClient$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:Media3PlaybackEngine.kt:Media3PlaybackEngine.Companion$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MusicBackendClient.kt:MusicBackendClient$error: Throwable</ID>
+    <ID>TooGenericExceptionCaught:PlaybackQueuePersistence.kt:AtomicJsonQueueStore$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:Type.kt:VariableResourceTypefaceLoader$error: Throwable</ID>
+    <ID>TooManyFunctions:AnsimuzAppViewModel.kt:AnsimuzAppViewModel : AndroidViewModel</ID>
+    <ID>TooManyFunctions:AnsimuzPlaybackController.kt:AnsimuzPlaybackController</ID>
+    <ID>TooManyFunctions:AnsimuzPlaybackService.kt:AnsimuzPlaybackService : MediaSessionService</ID>
+    <ID>TooManyFunctions:HomeFeedRepository.kt:HomeFeedRepository</ID>
+    <ID>TooManyFunctions:InnerTubeCatalog.kt:InnerTubeCatalog : YouTubeMusicCatalogDataSource</ID>
+    <ID>TooManyFunctions:ListeningHistoryDatabase.kt:ListeningHistoryDao</ID>
+    <ID>TooManyFunctions:LyricsSyncMath.kt:com.greenbugx.ansimuz.ui.components.LyricsSyncMath.kt</ID>
+    <ID>TooManyFunctions:MusicBackendClient.kt:MusicBackendClient</ID>
+    <ID>TooManyFunctions:MusicCatalogClient.kt:MusicCatalogClient</ID>
+    <ID>TooManyFunctions:PlaybackQueueManager.kt:PlaybackQueueManager</ID>
+    <ID>TooManyFunctions:SongAboutParser.kt:SongAboutParser</ID>
+  </CurrentIssues>
+</SmellBaseline>

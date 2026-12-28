@@ -13,9 +13,10 @@ internal fun <T> orderRecommendedAlbumsBeforeLast(
     titleOf: (T) -> String,
 ): List<T> {
     if (sections.size < 2) return sections
-    val index = sections.indexOfFirst {
-        titleOf(it).trim().equals(RECOMMENDED_ALBUMS_TITLE, ignoreCase = true)
-    }
+    val index =
+        sections.indexOfFirst {
+            titleOf(it).trim().equals(RECOMMENDED_ALBUMS_TITLE, ignoreCase = true)
+        }
     if (index < 0 || index == sections.lastIndex) return sections
     val without = sections.filterIndexed { i, _ -> i != index }
     val target = without.lastIndex

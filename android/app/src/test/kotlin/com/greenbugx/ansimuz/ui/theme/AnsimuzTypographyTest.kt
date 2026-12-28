@@ -7,26 +7,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AnsimuzTypographyTest {
-
     @Test
     fun primaryTypographyUsesInterAndHierarchyWeights() {
-        val styles = listOf(
-            AnsimuzTypography.displayLarge to FontWeight.Bold,
-            AnsimuzTypography.displayMedium to FontWeight.Bold,
-            AnsimuzTypography.displaySmall to FontWeight.Bold,
-            AnsimuzTypography.headlineLarge to FontWeight.Bold,
-            AnsimuzTypography.headlineMedium to FontWeight.Bold,
-            AnsimuzTypography.headlineSmall to FontWeight.SemiBold,
-            AnsimuzTypography.titleLarge to FontWeight.SemiBold,
-            AnsimuzTypography.titleMedium to FontWeight.SemiBold,
-            AnsimuzTypography.titleSmall to FontWeight.SemiBold,
-            AnsimuzTypography.bodyLarge to FontWeight.Normal,
-            AnsimuzTypography.bodyMedium to FontWeight.Normal,
-            AnsimuzTypography.bodySmall to FontWeight.Normal,
-            AnsimuzTypography.labelLarge to FontWeight.Medium,
-            AnsimuzTypography.labelMedium to FontWeight.Medium,
-            AnsimuzTypography.labelSmall to FontWeight.Medium,
-        )
+        val styles =
+            listOf(
+                AnsimuzTypography.displayLarge to FontWeight.Bold,
+                AnsimuzTypography.displayMedium to FontWeight.Bold,
+                AnsimuzTypography.displaySmall to FontWeight.Bold,
+                AnsimuzTypography.headlineLarge to FontWeight.Bold,
+                AnsimuzTypography.headlineMedium to FontWeight.Bold,
+                AnsimuzTypography.headlineSmall to FontWeight.SemiBold,
+                AnsimuzTypography.titleLarge to FontWeight.SemiBold,
+                AnsimuzTypography.titleMedium to FontWeight.SemiBold,
+                AnsimuzTypography.titleSmall to FontWeight.SemiBold,
+                AnsimuzTypography.bodyLarge to FontWeight.Normal,
+                AnsimuzTypography.bodyMedium to FontWeight.Normal,
+                AnsimuzTypography.bodySmall to FontWeight.Normal,
+                AnsimuzTypography.labelLarge to FontWeight.Medium,
+                AnsimuzTypography.labelMedium to FontWeight.Medium,
+                AnsimuzTypography.labelSmall to FontWeight.Medium,
+            )
 
         styles.forEach { (style, expectedWeight) ->
             assertEquals(AnsimuzFonts.Inter, style.fontFamily)
@@ -39,13 +39,14 @@ class AnsimuzTypographyTest {
 
     @Test
     fun monospaceRolesUseGeistMonoAndWeights400To600() {
-        val monoRoles = listOf(
-            AnsimuzTextStyles.monoDiagnostic to FontWeight.Normal,
-            AnsimuzTextStyles.monoCode to FontWeight.Normal,
-            AnsimuzTextStyles.monoTimestamp to FontWeight.Medium,
-            AnsimuzTextStyles.monoCodeEmphasis to FontWeight.Medium,
-            AnsimuzTextStyles.monoCodeStrong to FontWeight.SemiBold,
-        )
+        val monoRoles =
+            listOf(
+                AnsimuzTextStyles.monoDiagnostic to FontWeight.Normal,
+                AnsimuzTextStyles.monoCode to FontWeight.Normal,
+                AnsimuzTextStyles.monoTimestamp to FontWeight.Medium,
+                AnsimuzTextStyles.monoCodeEmphasis to FontWeight.Medium,
+                AnsimuzTextStyles.monoCodeStrong to FontWeight.SemiBold,
+            )
 
         monoRoles.forEach { (style, expectedWeight) ->
             assertEquals(AnsimuzFonts.GeistMono, style.fontFamily)

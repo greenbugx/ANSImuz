@@ -95,11 +95,12 @@ fun SongOptionsMenu(
         MenuAction(
             icon = if (liked) AnsimuzIcons.HeartBroken else AnsimuzIcons.Heart,
             label = if (liked) "Unlike" else "Like",
-            tint = if (liked) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
+            tint =
+                if (liked) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
             onClick = {
                 onToggleLike()
             },
@@ -169,11 +170,12 @@ fun CatalogOptionsMenu(
             MenuAction(
                 icon = if (liked) AnsimuzIcons.HeartBroken else AnsimuzIcons.Heart,
                 label = likeLabel ?: if (liked) "Unlike" else "Like",
-                tint = if (liked) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
+                tint =
+                    if (liked) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                 onClick = {
                     onToggleLike()
                 },
@@ -211,9 +213,10 @@ private fun AnchoredOptionsMenuPopup(
     val density = LocalDensity.current
     val gapPx = with(density) { MENU_GAP.roundToPx() }
     val marginPx = with(density) { MENU_MARGIN.roundToPx() }
-    val positionProvider = remember(gapPx, marginPx, preferBelow) {
-        AnchoredMenuPositionProvider(gapPx = gapPx, marginPx = marginPx, preferBelow = preferBelow)
-    }
+    val positionProvider =
+        remember(gapPx, marginPx, preferBelow) {
+            AnchoredMenuPositionProvider(gapPx = gapPx, marginPx = marginPx, preferBelow = preferBelow)
+        }
     val origin = if (preferBelow) TransformOrigin(1f, 0f) else TransformOrigin(1f, 1f)
 
     if (transitionState.currentState || transitionState.targetState) {
@@ -225,42 +228,45 @@ private fun AnchoredOptionsMenuPopup(
             val reducedMotion = rememberReducedMotion()
             AnimatedVisibility(
                 visibleState = transitionState,
-                enter = if (reducedMotion) {
-                    EnterTransition.None
-                } else {
-                    fadeIn(
-                        animationSpec = tween(durationMillis = ENTER_MS, easing = AnsimuzMotion.StandardEasing),
-                    ) + scaleIn(
-                        animationSpec = tween(durationMillis = ENTER_MS, easing = AnsimuzMotion.StandardEasing),
-                        initialScale = 0.92f,
-                        transformOrigin = origin,
-                    )
-                },
-                exit = if (reducedMotion) {
-                    ExitTransition.None
-                } else {
-                    fadeOut(
-                        animationSpec = tween(durationMillis = EXIT_MS, easing = AnsimuzMotion.ExitEasing),
-                    ) + scaleOut(
-                        animationSpec = tween(durationMillis = EXIT_MS, easing = AnsimuzMotion.ExitEasing),
-                        targetScale = 0.95f,
-                        transformOrigin = origin,
-                    )
-                },
+                enter =
+                    if (reducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(
+                            animationSpec = tween(durationMillis = ENTER_MS, easing = AnsimuzMotion.StandardEasing),
+                        ) +
+                            scaleIn(
+                                animationSpec = tween(durationMillis = ENTER_MS, easing = AnsimuzMotion.StandardEasing),
+                                initialScale = 0.92f,
+                                transformOrigin = origin,
+                            )
+                    },
+                exit =
+                    if (reducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(
+                            animationSpec = tween(durationMillis = EXIT_MS, easing = AnsimuzMotion.ExitEasing),
+                        ) +
+                            scaleOut(
+                                animationSpec = tween(durationMillis = EXIT_MS, easing = AnsimuzMotion.ExitEasing),
+                                targetScale = 0.95f,
+                                transformOrigin = origin,
+                            )
+                    },
             ) {
                 Column(
-                    modifier = Modifier
-                        .width(214.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = MENU_SHAPE,
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            shape = MENU_SHAPE,
-                        )
-                        .padding(vertical = 6.dp),
+                    modifier =
+                        Modifier
+                            .width(214.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = MENU_SHAPE,
+                            ).border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                shape = MENU_SHAPE,
+                            ).padding(vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     content = content,
                 )
@@ -277,15 +283,15 @@ private fun MenuAction(
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 6.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                ).padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -319,34 +325,39 @@ data class AboutMediaInfo(
     val rows: List<AboutInfoEntry>,
 )
 
-fun songAboutInfo(result: MusicSearchResult): AboutMediaInfo = AboutMediaInfo(
-    headerTitle = "About song",
-    title = result.title,
-    subtitle = result.artistDisplay.takeIf { it.isNotBlank() },
-    artworkUrl = result.artworkUrl,
-    rows = buildList {
-        result.album?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Album", it)) }
-    },
-)
+fun songAboutInfo(result: MusicSearchResult): AboutMediaInfo =
+    AboutMediaInfo(
+        headerTitle = "About song",
+        title = result.title,
+        subtitle = result.artistDisplay.takeIf { it.isNotBlank() },
+        artworkUrl = result.artworkUrl,
+        rows =
+            buildList {
+                result.album?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Album", it)) }
+            },
+    )
 
-fun songAboutInfo(item: HomeFeedItem): AboutMediaInfo = AboutMediaInfo(
-    headerTitle = "About song",
-    title = item.title,
-    subtitle = item.artistDisplay.ifBlank { item.subtitle }.takeIf { it.isNotBlank() },
-    artworkUrl = item.artworkUrl,
-    rows = emptyList(),
-)
+fun songAboutInfo(item: HomeFeedItem): AboutMediaInfo =
+    AboutMediaInfo(
+        headerTitle = "About song",
+        title = item.title,
+        subtitle = item.artistDisplay.ifBlank { item.subtitle }.takeIf { it.isNotBlank() },
+        artworkUrl = item.artworkUrl,
+        rows = emptyList(),
+    )
 
-fun songAboutInfo(track: MusicCatalogTrack): AboutMediaInfo = AboutMediaInfo(
-    headerTitle = "About song",
-    title = track.title,
-    subtitle = track.artistDisplay.takeIf { it.isNotBlank() },
-    artworkUrl = track.artworkUrl,
-    rows = buildList {
-        track.album?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Album", it)) }
-        track.playCount?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Plays", it)) }
-    },
-)
+fun songAboutInfo(track: MusicCatalogTrack): AboutMediaInfo =
+    AboutMediaInfo(
+        headerTitle = "About song",
+        title = track.title,
+        subtitle = track.artistDisplay.takeIf { it.isNotBlank() },
+        artworkUrl = track.artworkUrl,
+        rows =
+            buildList {
+                track.album?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Album", it)) }
+                track.playCount?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Plays", it)) }
+            },
+    )
 
 fun albumAboutInfo(album: MusicAlbum): AboutMediaInfo {
     val artistNames = album.artists.joinToString(", ") { it.name }.trim()
@@ -357,31 +368,34 @@ fun albumAboutInfo(album: MusicAlbum): AboutMediaInfo {
         title = album.title,
         subtitle = artistNames.takeIf { it.isNotEmpty() },
         artworkUrl = album.artworkUrl,
-        rows = buildList {
-            if (artistNames.isNotEmpty()) add(AboutInfoEntry("Artist", artistNames))
-            album.year?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Year", it)) }
-            add(AboutInfoEntry("Tracks", album.trackCount.toString()))
-            if (!totalListening.isNullOrBlank()) {
-                add(AboutInfoEntry("Total listening", totalListening))
-            }
-        },
+        rows =
+            buildList {
+                if (artistNames.isNotEmpty()) add(AboutInfoEntry("Artist", artistNames))
+                album.year?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Year", it)) }
+                add(AboutInfoEntry("Tracks", album.trackCount.toString()))
+                if (!totalListening.isNullOrBlank()) {
+                    add(AboutInfoEntry("Total listening", totalListening))
+                }
+            },
     )
 }
 
-fun playlistAboutInfo(playlist: MusicPlaylist): AboutMediaInfo = AboutMediaInfo(
-    headerTitle = "About playlist",
-    title = playlist.title,
-    subtitle = playlist.owner?.takeIf { it.isNotBlank() },
-    artworkUrl = playlist.artworkUrl,
-    rows = buildList {
-        playlist.owner?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Owner", it)) }
-        add(AboutInfoEntry("Tracks", playlist.trackCount.toString()))
-        playlist.privacy?.takeIf { it.isNotBlank() }?.let { raw ->
-            add(AboutInfoEntry("Visibility", raw.lowercase().replaceFirstChar { it.uppercase() }))
-        }
-        playlist.durationMs?.let { add(AboutInfoEntry("Duration", formatDurationMs(it))) }
-    },
-)
+fun playlistAboutInfo(playlist: MusicPlaylist): AboutMediaInfo =
+    AboutMediaInfo(
+        headerTitle = "About playlist",
+        title = playlist.title,
+        subtitle = playlist.owner?.takeIf { it.isNotBlank() },
+        artworkUrl = playlist.artworkUrl,
+        rows =
+            buildList {
+                playlist.owner?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Owner", it)) }
+                add(AboutInfoEntry("Tracks", playlist.trackCount.toString()))
+                playlist.privacy?.takeIf { it.isNotBlank() }?.let { raw ->
+                    add(AboutInfoEntry("Visibility", raw.lowercase().replaceFirstChar { it.uppercase() }))
+                }
+                playlist.durationMs?.let { add(AboutInfoEntry("Duration", formatDurationMs(it))) }
+            },
+    )
 
 /**
  * Song "About" dialog displaying Album, Release Date, Plays, Likes, and
@@ -419,32 +433,34 @@ fun AboutSongDialog(
     val playsValue = details?.plays?.takeIf { it.isNotBlank() } ?: initialPlays?.takeIf { it.isNotBlank() }
     val likesValue = details?.likes?.takeIf { it.isNotBlank() }
 
-    val rows = buildList {
-        if (albumValue != null || isLoading) {
-            add(AboutInfoEntry("Album", albumValue, isLoading = albumValue == null && isLoading))
+    val rows =
+        buildList {
+            if (albumValue != null || isLoading) {
+                add(AboutInfoEntry("Album", albumValue, isLoading = albumValue == null && isLoading))
+            }
+            if (releaseDateValue != null || isLoading) {
+                add(AboutInfoEntry("Release Date", releaseDateValue, isLoading = releaseDateValue == null && isLoading))
+            }
+            if (playsValue != null || isLoading) {
+                add(AboutInfoEntry("Plays", playsValue, isLoading = playsValue == null && isLoading))
+            }
+            if (likesValue != null || isLoading) {
+                add(AboutInfoEntry("Likes", likesValue, isLoading = likesValue == null && isLoading))
+            }
+            details?.performedBy?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Performed by", it)) }
+            details?.writtenBy?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Written by", it)) }
+            details?.producedBy?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Produced by", it)) }
         }
-        if (releaseDateValue != null || isLoading) {
-            add(AboutInfoEntry("Release Date", releaseDateValue, isLoading = releaseDateValue == null && isLoading))
-        }
-        if (playsValue != null || isLoading) {
-            add(AboutInfoEntry("Plays", playsValue, isLoading = playsValue == null && isLoading))
-        }
-        if (likesValue != null || isLoading) {
-            add(AboutInfoEntry("Likes", likesValue, isLoading = likesValue == null && isLoading))
-        }
-        details?.performedBy?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Performed by", it)) }
-        details?.writtenBy?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Written by", it)) }
-        details?.producedBy?.takeIf { it.isNotBlank() }?.let { add(AboutInfoEntry("Produced by", it)) }
-    }
 
     AboutMediaDialog(
-        info = AboutMediaInfo(
-            headerTitle = "About song",
-            title = title,
-            subtitle = subtitle,
-            artworkUrl = artworkUrl,
-            rows = rows,
-        ),
+        info =
+            AboutMediaInfo(
+                headerTitle = "About song",
+                title = title,
+                subtitle = subtitle,
+                artworkUrl = artworkUrl,
+                rows = rows,
+            ),
         onDismiss = onDismiss,
     )
 }
@@ -467,9 +483,10 @@ fun AboutMediaDialog(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -513,10 +530,11 @@ fun AboutMediaDialog(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     info.rows.forEach { entry ->
@@ -591,16 +609,17 @@ private class AnchoredMenuPositionProvider(
         val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
         val x = (anchorBounds.right - popupContentSize.width).coerceIn(marginPx, maxX)
         val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
-        val y = if (preferBelow) {
-            (anchorBounds.bottom + gapPx).coerceIn(marginPx, maxY)
-        } else {
-            val spaceAbove = anchorBounds.top
-            if (spaceAbove >= popupContentSize.height + gapPx + marginPx) {
-                anchorBounds.top - popupContentSize.height - gapPx
-            } else {
+        val y =
+            if (preferBelow) {
                 (anchorBounds.bottom + gapPx).coerceIn(marginPx, maxY)
+            } else {
+                val spaceAbove = anchorBounds.top
+                if (spaceAbove >= popupContentSize.height + gapPx + marginPx) {
+                    anchorBounds.top - popupContentSize.height - gapPx
+                } else {
+                    (anchorBounds.bottom + gapPx).coerceIn(marginPx, maxY)
+                }
             }
-        }
         return IntOffset(x, y)
     }
 }

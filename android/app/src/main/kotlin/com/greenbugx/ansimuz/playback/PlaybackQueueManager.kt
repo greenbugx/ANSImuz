@@ -7,8 +7,14 @@ import kotlin.random.Random
  */
 sealed interface PreviousOutcome {
     data object None : PreviousOutcome
-    data class RestartCurrent(val entry: QueueEntry) : PreviousOutcome
-    data class SkipTo(val entry: QueueEntry) : PreviousOutcome
+
+    data class RestartCurrent(
+        val entry: QueueEntry,
+    ) : PreviousOutcome
+
+    data class SkipTo(
+        val entry: QueueEntry,
+    ) : PreviousOutcome
 }
 
 /**
@@ -139,20 +145,22 @@ class PlaybackQueueManager(
         shuffleEnabled = restoredShuffleEnabled
         isResolving = false
         resolvingQueueId = null
-        playbackContext = if (restoredEntries.any { isLocalUri(it.sourceUrl) } &&
-            restoredPlaybackContext.isRecommendationEligible
-        ) {
-            restoredPlaybackContext.copy(type = PlaybackContextType.LOCAL_MUSIC)
-        } else {
-            restoredPlaybackContext
-        }
+        playbackContext =
+            if (restoredEntries.any { isLocalUri(it.sourceUrl) } &&
+                restoredPlaybackContext.isRecommendationEligible
+            ) {
+                restoredPlaybackContext.copy(type = PlaybackContextType.LOCAL_MUSIC)
+            } else {
+                restoredPlaybackContext
+            }
 
         val validIds = entries.mapTo(HashSet(entries.size)) { it.queueId }
-        currentQueueId = when {
-            entries.isEmpty() -> null
-            restoredCurrentQueueId != null && restoredCurrentQueueId in validIds -> restoredCurrentQueueId
-            else -> entries.first().queueId
-        }
+        currentQueueId =
+            when {
+                entries.isEmpty() -> null
+                restoredCurrentQueueId != null && restoredCurrentQueueId in validIds -> restoredCurrentQueueId
+                else -> entries.first().queueId
+            }
 
         if (shuffleEnabled && entries.isNotEmpty()) {
             val cleanShuffle = restoredShuffleOrder.filter { it in validIds }
@@ -161,11 +169,12 @@ class PlaybackQueueManager(
                 shuffleOrder.clear()
                 shuffleOrder.addAll(cleanShuffle)
                 val idxOfCurrent = currentQueueId?.let { shuffleOrder.indexOf(it) } ?: -1
-                shuffleIndex = if (idxOfCurrent >= 0) {
-                    idxOfCurrent
-                } else {
-                    restoredShuffleIndex.coerceIn(0, shuffleOrder.lastIndex)
-                }
+                shuffleIndex =
+                    if (idxOfCurrent >= 0) {
+                        idxOfCurrent
+                    } else {
+                        restoredShuffleIndex.coerceIn(0, shuffleOrder.lastIndex)
+                    }
             } else {
                 rebuildShuffleOrder(anchorQueueId = currentQueueId, avoidFirst = null)
             }
@@ -211,11 +220,12 @@ class PlaybackQueueManager(
         currentQueueId = if (entries.isNotEmpty()) entries[startIndex].queueId else null
         isResolving = false
         resolvingQueueId = null
-        playbackContext = if (newEntries.any { isLocalUri(it.sourceUrl) } && newContext.isRecommendationEligible) {
-            newContext.copy(type = PlaybackContextType.LOCAL_MUSIC)
-        } else {
-            newContext
-        }
+        playbackContext =
+            if (newEntries.any { isLocalUri(it.sourceUrl) } && newContext.isRecommendationEligible) {
+                newContext.copy(type = PlaybackContextType.LOCAL_MUSIC)
+            } else {
+                newContext
+            }
 
         if (shuffleEnabled) {
             rebuildShuffleOrder(anchorQueueId = currentQueueId, avoidFirst = null)
@@ -230,14 +240,19 @@ class PlaybackQueueManager(
     /**
      * Appends one entry to the end of the queue. Rejects duplicate `queueId`.
      */
-    fun addEntry(entry: QueueEntry, contextHint: QueuePlaybackContext? = null): Boolean =
-        addEntries(listOf(entry), contextHint)
+    fun addEntry(
+        entry: QueueEntry,
+        contextHint: QueuePlaybackContext? = null,
+    ): Boolean = addEntries(listOf(entry), contextHint)
 
     /**
      * Appends multiple entries to the end of the queue. Atomic: rejects all if
      * any `queueId` duplicates an existing entry or another item in [newEntries].
      */
-    fun addEntries(newEntries: List<QueueEntry>, contextHint: QueuePlaybackContext? = null): Boolean {
+    fun addEntries(
+        newEntries: List<QueueEntry>,
+        contextHint: QueuePlaybackContext? = null,
+    ): Boolean {
         if (newEntries.isEmpty()) return true
         val existingIds = entries.mapTo(HashSet()) { it.queueId }
         for (entry in newEntries) {
@@ -261,7 +276,11 @@ class PlaybackQueueManager(
     /**
      * Inserts an entry at [index] (`0..size`). Rejects invalid index or duplicate `queueId`.
      */
-    fun insertEntry(index: Int, entry: QueueEntry, contextHint: QueuePlaybackContext? = null): Boolean {
+    fun insertEntry(
+        index: Int,
+        entry: QueueEntry,
+        contextHint: QueuePlaybackContext? = null,
+    ): Boolean {
         if (index !in 0..entries.size) return false
         if (entries.any { it.queueId == entry.queueId }) return false
 
@@ -347,7 +366,10 @@ class PlaybackQueueManager(
      * Moves the entry at [fromIndex] to [toIndex] in original queue order while
      * preserving [currentEntry] identity and the active shuffle cycle.
      */
-    fun moveEntry(fromIndex: Int, toIndex: Int): Boolean {
+    fun moveEntry(
+        fromIndex: Int,
+        toIndex: Int,
+    ): Boolean {
         if (fromIndex !in entries.indices || toIndex !in entries.indices) return false
         if (fromIndex == toIndex) return true
         val item = entries.removeAt(fromIndex)
@@ -454,8 +476,7 @@ class PlaybackQueueManager(
     /**
      * Pure read-only lookahead returning the next track without mutating queue state.
      */
-    fun peekNext(): QueueEntry? =
-        if (repeatMode == RepeatMode.ONE) currentEntry() else peekUpcoming(1).firstOrNull()
+    fun peekNext(): QueueEntry? = if (repeatMode == RepeatMode.ONE) currentEntry() else peekUpcoming(1).firstOrNull()
 
     /**
      * Pure read-only lookahead returning up to [maxCount] distinct upcoming
@@ -528,22 +549,23 @@ class PlaybackQueueManager(
     fun playableUpcomingForAutoplay(): Int {
         if (!playbackContext.isRecommendationEligible || repeatMode != RepeatMode.OFF) return 0
         val currentId = currentQueueId ?: return 0
-        val upcoming: List<QueueEntry> = if (shuffleEnabled) {
-            if (shuffleOrder.isEmpty() || shuffleIndex < 0) return 0
-            val map = entries.associateBy { it.queueId }
-            val result = ArrayList<QueueEntry>()
-            for (i in (shuffleIndex + 1) until shuffleOrder.size) {
-                val id = shuffleOrder[i]
-                if (id != currentId) {
-                    map[id]?.let { result.add(it) }
+        val upcoming: List<QueueEntry> =
+            if (shuffleEnabled) {
+                if (shuffleOrder.isEmpty() || shuffleIndex < 0) return 0
+                val map = entries.associateBy { it.queueId }
+                val result = ArrayList<QueueEntry>()
+                for (i in (shuffleIndex + 1) until shuffleOrder.size) {
+                    val id = shuffleOrder[i]
+                    if (id != currentId) {
+                        map[id]?.let { result.add(it) }
+                    }
                 }
+                result
+            } else {
+                val currentIdx = currentIndex()
+                if (currentIdx < 0 || currentIdx >= entries.lastIndex) return 0
+                entries.subList(currentIdx + 1, entries.size)
             }
-            result
-        } else {
-            val currentIdx = currentIndex()
-            if (currentIdx < 0 || currentIdx >= entries.lastIndex) return 0
-            entries.subList(currentIdx + 1, entries.size)
-        }
         return if (playbackContext.type == PlaybackContextType.SEARCH_PLAYBACK) {
             upcoming.count { it.sourceUrl.isNotBlank() && it.origin != QueueEntryOrigin.SEARCH_RESULT }
         } else {
@@ -592,19 +614,21 @@ class PlaybackQueueManager(
         }
 
         val existingQueueIds = entries.mapTo(HashSet(entries.size)) { it.queueId }
-        val existingMediaIds = entries.mapNotNullTo(HashSet(entries.size)) {
-            it.mediaId?.trim()?.takeIf(String::isNotEmpty)
-        }
+        val existingMediaIds =
+            entries.mapNotNullTo(HashSet(entries.size)) {
+                it.mediaId?.trim()?.takeIf(String::isNotEmpty)
+            }
         val existingSignatures = entries.mapNotNullTo(HashSet(entries.size)) { signatureKey(it) }
 
         val accepted = ArrayList<QueueEntry>(recommendations.size)
         for (raw in recommendations) {
             if (isLocalUri(raw.sourceUrl)) continue
-            val normalizedEntry = if (raw.origin == QueueEntryOrigin.RECOMMENDATION) {
-                raw
-            } else {
-                raw.copy(origin = QueueEntryOrigin.RECOMMENDATION)
-            }
+            val normalizedEntry =
+                if (raw.origin == QueueEntryOrigin.RECOMMENDATION) {
+                    raw
+                } else {
+                    raw.copy(origin = QueueEntryOrigin.RECOMMENDATION)
+                }
             if (!existingQueueIds.add(normalizedEntry.queueId)) continue
             val cleanMediaId = normalizedEntry.mediaId?.trim()?.takeIf(String::isNotEmpty)
             if (cleanMediaId != null && !existingMediaIds.add(cleanMediaId)) continue
@@ -613,10 +637,11 @@ class PlaybackQueueManager(
             accepted.add(normalizedEntry)
         }
 
-        playbackContext = playbackContext.withAddedRecommendations(
-            seedVideoId = usedSeedVideoId,
-            addedCount = accepted.size,
-        )
+        playbackContext =
+            playbackContext.withAddedRecommendations(
+                seedVideoId = usedSeedVideoId,
+                addedCount = accepted.size,
+            )
 
         if (accepted.isEmpty()) {
             return InsertRecommendationsResult(
@@ -627,18 +652,19 @@ class PlaybackQueueManager(
             )
         }
 
-        val insertionIndex = if (playbackContext.type == PlaybackContextType.SEARCH_PLAYBACK) {
-            var firstSearchAfterCurrent = -1
-            for (i in (currentIdx + 1) until entries.size) {
-                if (entries[i].origin == QueueEntryOrigin.SEARCH_RESULT) {
-                    firstSearchAfterCurrent = i
-                    break
+        val insertionIndex =
+            if (playbackContext.type == PlaybackContextType.SEARCH_PLAYBACK) {
+                var firstSearchAfterCurrent = -1
+                for (i in (currentIdx + 1) until entries.size) {
+                    if (entries[i].origin == QueueEntryOrigin.SEARCH_RESULT) {
+                        firstSearchAfterCurrent = i
+                        break
+                    }
                 }
+                if (firstSearchAfterCurrent >= 0) firstSearchAfterCurrent else entries.size
+            } else {
+                entries.size
             }
-            if (firstSearchAfterCurrent >= 0) firstSearchAfterCurrent else entries.size
-        } else {
-            entries.size
-        }
 
         entries.addAll(insertionIndex, accepted)
 
@@ -768,18 +794,21 @@ class PlaybackQueueManager(
     ) {
         if (addedEntries.isEmpty()) return
         val hasLocalMedia = addedEntries.any { isLocalUri(it.sourceUrl) }
-        val effectiveHint = when {
-            hasLocalMedia -> contextHint?.copy(type = PlaybackContextType.LOCAL_MUSIC)
-                ?: QueuePlaybackContext.create(PlaybackContextType.LOCAL_MUSIC)
-            else -> contextHint
-        }
-        if (wasEmpty) {
-            playbackContext = when {
-                effectiveHint != null -> effectiveHint
-                addedEntries.any { it.origin == QueueEntryOrigin.COLLECTION } ->
-                    QueuePlaybackContext.create(PlaybackContextType.LIBRARY_COLLECTION)
-                else -> QueuePlaybackContext.EMPTY
+        val effectiveHint =
+            when {
+                hasLocalMedia ->
+                    contextHint?.copy(type = PlaybackContextType.LOCAL_MUSIC)
+                        ?: QueuePlaybackContext.create(PlaybackContextType.LOCAL_MUSIC)
+                else -> contextHint
             }
+        if (wasEmpty) {
+            playbackContext =
+                when {
+                    effectiveHint != null -> effectiveHint
+                    addedEntries.any { it.origin == QueueEntryOrigin.COLLECTION } ->
+                        QueuePlaybackContext.create(PlaybackContextType.LIBRARY_COLLECTION)
+                    else -> QueuePlaybackContext.EMPTY
+                }
             return
         }
         if (playbackContext.isProtectedCollection) return
@@ -804,14 +833,17 @@ class PlaybackQueueManager(
         return "$title|$artist"
     }
 
-    private fun normalizeSignaturePart(value: String?): String = value
-        ?.lowercase()
-        ?.replace(Regex("\\s*\\((feat\\.?|ft\\.?|with|official|audio|video|remaster).*?\\)", RegexOption.IGNORE_CASE), "")
-        ?.replace(Regex("\\s*\\[.*?\\]"), "")
-        ?.replace(Regex("[^a-z0-9 ]+"), " ")
-        ?.trim()
-        ?.replace(Regex("\\s+"), " ")
-        .orEmpty()
+    private fun normalizeSignaturePart(value: String?): String =
+        value
+            ?.lowercase()
+            ?.replace(
+                Regex("\\s*\\((feat\\.?|ft\\.?|with|official|audio|video|remaster).*?\\)", RegexOption.IGNORE_CASE),
+                "",
+            )?.replace(Regex("\\s*\\[.*?\\]"), "")
+            ?.replace(Regex("[^a-z0-9 ]+"), " ")
+            ?.trim()
+            ?.replace(Regex("\\s+"), " ")
+            .orEmpty()
 
     private fun hasDuplicateQueueIds(list: List<QueueEntry>): Boolean {
         val seen = HashSet<String>(list.size)
@@ -821,7 +853,10 @@ class PlaybackQueueManager(
         return false
     }
 
-    private fun rebuildShuffleOrder(anchorQueueId: String?, avoidFirst: String?) {
+    private fun rebuildShuffleOrder(
+        anchorQueueId: String?,
+        avoidFirst: String?,
+    ) {
         shuffleOrder.clear()
         if (entries.isEmpty()) {
             shuffleIndex = -1
@@ -847,7 +882,10 @@ class PlaybackQueueManager(
         }
     }
 
-    private fun insertIntoShuffleOrder(queueId: String, anchorIfEmpty: Boolean) {
+    private fun insertIntoShuffleOrder(
+        queueId: String,
+        anchorIfEmpty: Boolean,
+    ) {
         if (anchorIfEmpty || shuffleOrder.isEmpty()) {
             shuffleOrder.add(queueId)
             shuffleIndex = shuffleOrder.indexOf(currentQueueId).coerceAtLeast(0)

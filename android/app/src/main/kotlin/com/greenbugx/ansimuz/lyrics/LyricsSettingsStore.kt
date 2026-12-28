@@ -17,12 +17,28 @@ interface LyricsSettingsStore {
     val syncPreference: StateFlow<SyncPreference>
 
     fun getProviderConfigs(): List<LyricsProviderConfig>
+
     fun updateProviderConfigs(configs: List<LyricsProviderConfig>)
-    fun setProviderHidden(provider: LyricsProviderId, hidden: Boolean)
-    fun setProviderEnabled(provider: LyricsProviderId, enabled: Boolean)
-    fun moveProvider(provider: LyricsProviderId, toPosition: Int)
+
+    fun setProviderHidden(
+        provider: LyricsProviderId,
+        hidden: Boolean,
+    )
+
+    fun setProviderEnabled(
+        provider: LyricsProviderId,
+        enabled: Boolean,
+    )
+
+    fun moveProvider(
+        provider: LyricsProviderId,
+        toPosition: Int,
+    )
+
     fun getSyncPreference(): SyncPreference
+
     fun setSyncPreference(preference: SyncPreference)
+
     fun resetDefaults()
 
     companion object {
@@ -43,12 +59,13 @@ interface LyricsSettingsStore {
             }
             for (id in LyricsProviderId.entries) {
                 if (!byId.containsKey(id)) {
-                    byId[id] = LyricsProviderConfig(
-                        provider = id,
-                        hidden = id.defaultHidden,
-                        enabled = true,
-                        position = id.ordinal + 1000,
-                    )
+                    byId[id] =
+                        LyricsProviderConfig(
+                            provider = id,
+                            hidden = id.defaultHidden,
+                            enabled = true,
+                            position = id.ordinal + 1000,
+                        )
                 }
             }
             return byId.values
@@ -62,7 +79,6 @@ internal class InMemoryLyricsSettingsStore(
     initialConfigs: List<LyricsProviderConfig> = LyricsSettingsStore.defaultProviderConfigs(),
     initialSyncPreference: SyncPreference = SyncPreference.PREFER_BEST_SYNC,
 ) : LyricsSettingsStore {
-
     private val _providerConfigs = MutableStateFlow(LyricsSettingsStore.normalizeConfigs(initialConfigs))
     override val providerConfigs: StateFlow<List<LyricsProviderConfig>> = _providerConfigs.asStateFlow()
 
@@ -75,7 +91,10 @@ internal class InMemoryLyricsSettingsStore(
         _providerConfigs.value = LyricsSettingsStore.normalizeConfigs(configs)
     }
 
-    override fun setProviderHidden(provider: LyricsProviderId, hidden: Boolean) {
+    override fun setProviderHidden(
+        provider: LyricsProviderId,
+        hidden: Boolean,
+    ) {
         updateProviderConfigs(
             _providerConfigs.value.map { cfg ->
                 if (cfg.provider == provider) cfg.copy(hidden = hidden) else cfg
@@ -83,7 +102,10 @@ internal class InMemoryLyricsSettingsStore(
         )
     }
 
-    override fun setProviderEnabled(provider: LyricsProviderId, enabled: Boolean) {
+    override fun setProviderEnabled(
+        provider: LyricsProviderId,
+        enabled: Boolean,
+    ) {
         updateProviderConfigs(
             _providerConfigs.value.map { cfg ->
                 if (cfg.provider == provider) cfg.copy(enabled = enabled) else cfg
@@ -91,7 +113,10 @@ internal class InMemoryLyricsSettingsStore(
         )
     }
 
-    override fun moveProvider(provider: LyricsProviderId, toPosition: Int) {
+    override fun moveProvider(
+        provider: LyricsProviderId,
+        toPosition: Int,
+    ) {
         val current = _providerConfigs.value.toMutableList()
         val fromIdx = current.indexOfFirst { it.provider == provider }
         if (fromIdx < 0) return
@@ -116,7 +141,6 @@ internal class InMemoryLyricsSettingsStore(
 internal class SharedPreferencesLyricsSettingsStore(
     context: Context,
 ) : LyricsSettingsStore {
-
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -134,7 +158,10 @@ internal class SharedPreferencesLyricsSettingsStore(
         saveProviderConfigs(normalized)
     }
 
-    override fun setProviderHidden(provider: LyricsProviderId, hidden: Boolean) {
+    override fun setProviderHidden(
+        provider: LyricsProviderId,
+        hidden: Boolean,
+    ) {
         updateProviderConfigs(
             _providerConfigs.value.map { cfg ->
                 if (cfg.provider == provider) cfg.copy(hidden = hidden) else cfg
@@ -142,7 +169,10 @@ internal class SharedPreferencesLyricsSettingsStore(
         )
     }
 
-    override fun setProviderEnabled(provider: LyricsProviderId, enabled: Boolean) {
+    override fun setProviderEnabled(
+        provider: LyricsProviderId,
+        enabled: Boolean,
+    ) {
         updateProviderConfigs(
             _providerConfigs.value.map { cfg ->
                 if (cfg.provider == provider) cfg.copy(enabled = enabled) else cfg
@@ -150,7 +180,10 @@ internal class SharedPreferencesLyricsSettingsStore(
         )
     }
 
-    override fun moveProvider(provider: LyricsProviderId, toPosition: Int) {
+    override fun moveProvider(
+        provider: LyricsProviderId,
+        toPosition: Int,
+    ) {
         val current = _providerConfigs.value.toMutableList()
         val fromIdx = current.indexOfFirst { it.provider == provider }
         if (fromIdx < 0) return
@@ -178,20 +211,21 @@ internal class SharedPreferencesLyricsSettingsStore(
         val raw = prefs.getString(KEY_PROVIDERS, null) ?: return LyricsSettingsStore.defaultProviderConfigs()
         return runCatching {
             val arr = JSONArray(raw)
-            val parsed = buildList<LyricsProviderConfig>(arr.length()) {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = LyricsProviderId.fromId(obj.optString("id", "")) ?: continue
-                    add(
-                        LyricsProviderConfig(
-                            provider = id,
-                            hidden = obj.optBoolean("hidden", id.defaultHidden),
-                            enabled = obj.optBoolean("enabled", true),
-                            position = obj.optInt("position", i),
-                        ),
-                    )
+            val parsed =
+                buildList<LyricsProviderConfig>(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = LyricsProviderId.fromId(obj.optString("id", "")) ?: continue
+                        add(
+                            LyricsProviderConfig(
+                                provider = id,
+                                hidden = obj.optBoolean("hidden", id.defaultHidden),
+                                enabled = obj.optBoolean("enabled", true),
+                                position = obj.optInt("position", i),
+                            ),
+                        )
+                    }
                 }
-            }
             LyricsSettingsStore.normalizeConfigs(parsed)
         }.getOrElse {
             LyricsSettingsStore.defaultProviderConfigs()

@@ -9,17 +9,17 @@ package com.greenbugx.ansimuz.lyrics
  * are left untouched here.
  */
 internal object LyricsBackgroundSplitter {
-
     private val MULTI_SPACE = Regex("""\s+""")
 
     fun splitResult(result: LyricsResult): LyricsResult {
         if (result.lines.isEmpty()) return result
         var changed = false
-        val updatedLines = result.lines.map { line ->
-            val split = splitLine(line)
-            if (split !== line) changed = true
-            split
-        }
+        val updatedLines =
+            result.lines.map { line ->
+                val split = splitLine(line)
+                if (split !== line) changed = true
+                split
+            }
         return if (changed) result.copy(lines = updatedLines) else result
     }
 
@@ -46,15 +46,16 @@ internal object LyricsBackgroundSplitter {
             return line.copy(
                 text = leadText,
                 words = leadWords,
-                background = LyricLine(
-                    text = backingText,
-                    startMs = line.startMs,
-                    endMs = line.endMs,
-                    words = bgWords,
-                    isBackground = true,
-                    singer = line.singer,
-                    background = null,
-                ),
+                background =
+                    LyricLine(
+                        text = backingText,
+                        startMs = line.startMs,
+                        endMs = line.endMs,
+                        words = bgWords,
+                        isBackground = true,
+                        singer = line.singer,
+                        background = null,
+                    ),
             )
         }
 
@@ -74,15 +75,16 @@ internal object LyricsBackgroundSplitter {
             text = leadText,
             endMs = leadEnd,
             words = leadWords,
-            background = LyricLine(
-                text = backingText,
-                startMs = bgStart,
-                endMs = bgEnd,
-                words = backingWords,
-                isBackground = true,
-                singer = line.singer,
-                background = null,
-            ),
+            background =
+                LyricLine(
+                    text = backingText,
+                    startMs = bgStart,
+                    endMs = bgEnd,
+                    words = backingWords,
+                    isBackground = true,
+                    singer = line.singer,
+                    background = null,
+                ),
         )
     }
 
@@ -165,7 +167,8 @@ internal object LyricsBackgroundSplitter {
     }
 
     private fun splitWhitespaceWords(text: String): List<LyricWord> =
-        text.split(MULTI_SPACE)
+        text
+            .split(MULTI_SPACE)
             .filter { it.isNotEmpty() }
             .map { LyricWord(text = it) }
 }

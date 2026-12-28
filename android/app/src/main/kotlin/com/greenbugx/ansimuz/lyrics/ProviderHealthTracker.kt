@@ -61,30 +61,32 @@ internal class ProviderHealthTracker(
             state.consecutiveFailures += 1
             val failures = state.consecutiveFailures
 
-            val backoffMs = when (kind) {
-                ProviderAttempt.FailureKind.RATE_LIMITED -> {
-                    val shift = (failures - 1).coerceIn(0, 4)
-                    val exp = (RATE_LIMIT_BASE_MS shl shift).coerceAtMost(MAX_BACKOFF_MS)
-                    if (retryAfterMs != null && retryAfterMs > 0L) {
-                        maxOf(exp, retryAfterMs)
-                    } else {
-                        exp
+            val backoffMs =
+                when (kind) {
+                    ProviderAttempt.FailureKind.RATE_LIMITED -> {
+                        val shift = (failures - 1).coerceIn(0, 4)
+                        val exp = (RATE_LIMIT_BASE_MS shl shift).coerceAtMost(MAX_BACKOFF_MS)
+                        if (retryAfterMs != null && retryAfterMs > 0L) {
+                            maxOf(exp, retryAfterMs)
+                        } else {
+                            exp
+                        }
                     }
-                }
 
-                ProviderAttempt.FailureKind.TIMEOUT,
-                ProviderAttempt.FailureKind.CONNECTION,
-                ProviderAttempt.FailureKind.SERVER_ERROR -> {
-                    if (failures >= TRANSIENT_FAILURE_THRESHOLD) {
-                        val shift = (failures - TRANSIENT_FAILURE_THRESHOLD).coerceIn(0, 4)
-                        (TRANSIENT_BASE_MS shl shift).coerceAtMost(MAX_BACKOFF_MS)
-                    } else {
-                        0L
+                    ProviderAttempt.FailureKind.TIMEOUT,
+                    ProviderAttempt.FailureKind.CONNECTION,
+                    ProviderAttempt.FailureKind.SERVER_ERROR,
+                    -> {
+                        if (failures >= TRANSIENT_FAILURE_THRESHOLD) {
+                            val shift = (failures - TRANSIENT_FAILURE_THRESHOLD).coerceIn(0, 4)
+                            (TRANSIENT_BASE_MS shl shift).coerceAtMost(MAX_BACKOFF_MS)
+                        } else {
+                            0L
+                        }
                     }
-                }
 
-                ProviderAttempt.FailureKind.UNEXPECTED -> 0L
-            }
+                    ProviderAttempt.FailureKind.UNEXPECTED -> 0L
+                }
 
             if (backoffMs > 0L) {
                 state.backoffUntilMs = maxOf(state.backoffUntilMs, now + backoffMs)
@@ -96,11 +98,12 @@ internal class ProviderHealthTracker(
         when (attempt) {
             is ProviderAttempt.Hit -> recordSuccess(attempt.provider)
             is ProviderAttempt.Miss -> recordNotFound(attempt.provider)
-            is ProviderAttempt.Failure -> recordFailure(
-                provider = attempt.provider,
-                kind = attempt.kind,
-                retryAfterMs = attempt.retryAfterMs,
-            )
+            is ProviderAttempt.Failure ->
+                recordFailure(
+                    provider = attempt.provider,
+                    kind = attempt.kind,
+                    retryAfterMs = attempt.retryAfterMs,
+                )
             is ProviderAttempt.SkippedBackoff -> Unit
         }
     }

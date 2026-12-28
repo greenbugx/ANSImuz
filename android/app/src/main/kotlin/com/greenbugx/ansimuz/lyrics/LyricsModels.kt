@@ -109,7 +109,8 @@ data class LyricsTrack(
     fun artistList(): List<String> {
         val explicit = artists.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
         if (explicit.isNotEmpty()) return explicit
-        return artist.split(",")
+        return artist
+            .split(",")
             .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
     }
 
@@ -175,9 +176,20 @@ data class LyricsResult(
  */
 sealed interface LyricsUiState {
     data object Idle : LyricsUiState
-    data class Loading(val trackKey: String) : LyricsUiState
-    data class Found(val trackKey: String, val lyrics: LyricsResult) : LyricsUiState
-    data class NotFound(val trackKey: String, val isOffline: Boolean = false) : LyricsUiState
+
+    data class Loading(
+        val trackKey: String,
+    ) : LyricsUiState
+
+    data class Found(
+        val trackKey: String,
+        val lyrics: LyricsResult,
+    ) : LyricsUiState
+
+    data class NotFound(
+        val trackKey: String,
+        val isOffline: Boolean = false,
+    ) : LyricsUiState
 }
 
 /**

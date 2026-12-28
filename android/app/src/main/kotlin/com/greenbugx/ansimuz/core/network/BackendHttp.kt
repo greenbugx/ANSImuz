@@ -35,7 +35,6 @@ import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.min
 import kotlin.random.Random
 
 /**
@@ -123,35 +122,43 @@ class BackendHttp(
     private val inFlight = ConcurrentHashMap<String, Deferred<Any?>>()
     private val cooldownUntilMs = ConcurrentHashMap<String, Long>()
 
-    private val client: HttpClient = clientOverride ?: HttpClient(OkHttp) {
-        expectSuccess = false
-        install(HttpTimeout) {
-            connectTimeoutMillis = CONNECT_TIMEOUT_MS
-            requestTimeoutMillis = REQUEST_TIMEOUT_MS
-            socketTimeoutMillis = SOCKET_TIMEOUT_MS
+    private val client: HttpClient =
+        clientOverride ?: HttpClient(OkHttp) {
+            expectSuccess = false
+            install(HttpTimeout) {
+                connectTimeoutMillis = CONNECT_TIMEOUT_MS
+                requestTimeoutMillis = REQUEST_TIMEOUT_MS
+                socketTimeoutMillis = SOCKET_TIMEOUT_MS
+            }
         }
-    }
 
     /** The Ktor client handed to the InnerTube and cipher layers. */
     val httpClient: HttpClient get() = client
 
-    fun isCoolingDown(service: String, nowMs: Long = clock()): Boolean =
-        (cooldownUntilMs[service] ?: 0L) > nowMs
+    fun isCoolingDown(
+        service: String,
+        nowMs: Long = clock(),
+    ): Boolean = (cooldownUntilMs[service] ?: 0L) > nowMs
 
     /**
      * Runs one de-duplicated request. [key] must identify the logical resource
      * (service plus normalized query), never contain secrets.
      */
-    suspend fun <T> singleFlight(key: String, block: suspend () -> T): T {
+    suspend fun <T> singleFlight(
+        key: String,
+        block: suspend () -> T,
+    ): T {
         @Suppress("UNCHECKED_CAST")
         val existing = inFlight[key] as? Deferred<T>
         if (existing != null) {
             metrics.singleFlightJoined.incrementAndGet()
             return existing.await()
         }
-        val created = scope.async(start = CoroutineStart.LAZY) {
-            block()
-        }
+        val created =
+            scope.async(start = CoroutineStart.LAZY) {
+                block()
+            }
+
         @Suppress("UNCHECKED_CAST")
         val previous = inFlight.putIfAbsent(key, created as Deferred<Any?>)
         if (previous != null) {
@@ -170,11 +177,12 @@ class BackendHttp(
         service: String,
         headers: Map<String, String> = emptyMap(),
         maxBytes: Int = MAX_RESPONSE_BYTES,
-    ): String = request(url, service, headers, maxBytes) { currentUrl, currentHeaders ->
-        client.get(currentUrl) {
-            currentHeaders.forEach { (name, value) -> header(name, value) }
+    ): String =
+        request(url, service, headers, maxBytes) { currentUrl, currentHeaders ->
+            client.get(currentUrl) {
+                currentHeaders.forEach { (name, value) -> header(name, value) }
+            }
         }
-    }
 
     suspend fun postJson(
         url: String,
@@ -182,13 +190,14 @@ class BackendHttp(
         service: String,
         headers: Map<String, String> = emptyMap(),
         maxBytes: Int = MAX_RESPONSE_BYTES,
-    ): String = request(url, service, headers, maxBytes) { currentUrl, currentHeaders ->
-        client.post(currentUrl) {
-            currentHeaders.forEach { (name, value) -> header(name, value) }
-            contentType(ContentType.Application.Json)
-            setBody(body)
+    ): String =
+        request(url, service, headers, maxBytes) { currentUrl, currentHeaders ->
+            client.post(currentUrl) {
+                currentHeaders.forEach { (name, value) -> header(name, value) }
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
         }
-    }
 
     private suspend fun request(
         url: String,
@@ -213,23 +222,25 @@ class BackendHttp(
             }
             val startedAt = clock()
             try {
-                val response = permits.withPermit {
-                    metrics.requestCount.incrementAndGet()
-                    call(url, headers)
-                }
+                val response =
+                    permits.withPermit {
+                        metrics.requestCount.incrementAndGet()
+                        call(url, headers)
+                    }
                 val status = response.status
                 metrics.recordStatus(status.value)
                 metrics.recordLatency((clock() - startedAt).coerceAtLeast(0L))
                 when {
                     status.value in 200..299 -> {
-                        val text = try {
-                            readBoundedBody(response, service, maxBytes)
-                        } catch (tooLarge: BackendHttpException) {
-                            if (tooLarge.kind == BackendHttpException.Kind.RESPONSE_TOO_LARGE) {
-                                metrics.failureCount.incrementAndGet()
+                        val text =
+                            try {
+                                readBoundedBody(response, service, maxBytes)
+                            } catch (tooLarge: BackendHttpException) {
+                                if (tooLarge.kind == BackendHttpException.Kind.RESPONSE_TOO_LARGE) {
+                                    metrics.failureCount.incrementAndGet()
+                                }
+                                throw tooLarge
                             }
-                            throw tooLarge
-                        }
                         metrics.successCount.incrementAndGet()
                         return text
                     }
@@ -289,16 +300,18 @@ class BackendHttp(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (throwable: Throwable) {
-                val kind = if (throwable.isTimeout()) {
-                    BackendHttpException.Kind.TIMEOUT
-                } else {
-                    BackendHttpException.Kind.NETWORK
-                }
-                lastError = BackendHttpException(
-                    kind,
-                    "$service request failed: ${throwable::class.java.simpleName}.",
-                    cause = throwable,
-                )
+                val kind =
+                    if (throwable.isTimeout()) {
+                        BackendHttpException.Kind.TIMEOUT
+                    } else {
+                        BackendHttpException.Kind.NETWORK
+                    }
+                lastError =
+                    BackendHttpException(
+                        kind,
+                        "$service request failed: ${throwable::class.java.simpleName}.",
+                        cause = throwable,
+                    )
             }
             attempt++
         }
@@ -355,7 +368,10 @@ class BackendHttp(
             this is TimeoutException ||
             this::class.java.simpleName.contains("Timeout", ignoreCase = true)
 
-    private fun openCooldown(service: String, response: HttpResponse) {
+    private fun openCooldown(
+        service: String,
+        response: HttpResponse,
+    ) {
         val now = clock()
         val retryAfter = response.headers[HttpHeaders.RetryAfter]
         val waitMs = parseRetryAfterMs(retryAfter, now) ?: DEFAULT_COOLDOWN_MS
@@ -363,7 +379,10 @@ class BackendHttp(
         metrics.cooldownCount.incrementAndGet()
     }
 
-    private fun parseRetryAfterMs(raw: String?, nowMs: Long): Long? {
+    private fun parseRetryAfterMs(
+        raw: String?,
+        nowMs: Long,
+    ): Long? {
         val value = raw?.trim().orEmpty()
         if (value.isEmpty()) return null
         value.toLongOrNull()?.let { seconds ->
@@ -371,17 +390,19 @@ class BackendHttp(
         }
         // HTTP-date uses RFC 1123 IMF-fixdate plus the two obsolete formats.
         // Parsed with java.text so it works on minSdk 24 without desugaring.
-        val formats = arrayOf(
-            "EEE, dd MMM yyyy HH:mm:ss zzz",
-            "EEEE, dd-MMM-yy HH:mm:ss zzz",
-            "EEE MMM d HH:mm:ss yyyy",
-        )
+        val formats =
+            arrayOf(
+                "EEE, dd MMM yyyy HH:mm:ss zzz",
+                "EEEE, dd-MMM-yy HH:mm:ss zzz",
+                "EEE MMM d HH:mm:ss yyyy",
+            )
         for (pattern in formats) {
             try {
-                val format = SimpleDateFormat(pattern, Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("GMT")
-                    isLenient = false
-                }
+                val format =
+                    SimpleDateFormat(pattern, Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone("GMT")
+                        isLenient = false
+                    }
                 val targetMs = format.parse(value)?.time ?: continue
                 return (targetMs - nowMs).coerceIn(0L, MAX_COOLDOWN_MS)
             } catch (_: ParseException) {

@@ -2,8 +2,6 @@ package com.greenbugx.ansimuz.playback
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -29,7 +27,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
@@ -42,7 +39,6 @@ import kotlin.random.Random
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
 class PlaybackQueuePersistenceTest {
-
     private lateinit var app: AnsimuzApplication
     private lateinit var tempDir: File
 
@@ -87,19 +83,25 @@ class PlaybackQueuePersistenceTest {
         artist: String = "Artist $id",
         durationMs: Long = 180_000L,
         artworkUri: String = "https://yt3.googleusercontent.com/art_$mediaId=w544-h544",
-    ): QueueEntry = QueueEntry(
-        queueId = id,
-        sourceUrl = sourceUrl,
-        mediaId = mediaId,
-        title = title,
-        artist = artist,
-        durationMs = durationMs,
-        artworkUri = artworkUri,
-    )
+    ): QueueEntry =
+        QueueEntry(
+            queueId = id,
+            sourceUrl = sourceUrl,
+            mediaId = mediaId,
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+            artworkUri = artworkUri,
+        )
 
-    private fun resolvedFor(videoId: String, durationS: Double = 3.0): ResolvedAudioStream =
+    private fun resolvedFor(
+        videoId: String,
+        durationS: Double = 3.0,
+    ): ResolvedAudioStream =
         ResolvedAudioStream(
-            url = "https://rr1.sn-test.googlevideo.com/videoplayback?id=$videoId&expire=${System.currentTimeMillis() / 1000L + 3600L}",
+            url =
+                "https://rr1.sn-test.googlevideo.com/videoplayback?id=$videoId" +
+                    "&expire=${System.currentTimeMillis() / 1000L + 3600L}",
             headers = mapOf("User-Agent" to "ANSImuz-Test/1.0"),
             expiresAtEpochSeconds = System.currentTimeMillis() / 1000L + 3600L,
             ext = "wav",
@@ -113,7 +115,10 @@ class PlaybackQueuePersistenceTest {
             elapsedMs = 5L,
         )
 
-    private fun generateSilentWav(durationMs: Int = 2_500, sampleRate: Int = 8_000): ByteArray {
+    private fun generateSilentWav(
+        durationMs: Int = 2_500,
+        sampleRate: Int = 8_000,
+    ): ByteArray {
         val numSamples = (sampleRate * durationMs) / 1_000
         val dataBytes = numSamples * 2
         val buf = ByteBuffer.allocate(44 + dataBytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -133,7 +138,9 @@ class PlaybackQueuePersistenceTest {
         return buf.array()
     }
 
-    private class ByteArrayDataSource(private val data: ByteArray) : BaseDataSource(true) {
+    private class ByteArrayDataSource(
+        private val data: ByteArray,
+    ) : BaseDataSource(true) {
         private var uri: Uri? = null
         private var pos = 0
         private var remaining = 0
@@ -142,17 +149,22 @@ class PlaybackQueuePersistenceTest {
         override fun open(dataSpec: DataSpec): Long {
             uri = dataSpec.uri
             pos = dataSpec.position.toInt().coerceIn(0, data.size)
-            remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                dataSpec.length.toInt().coerceAtMost(data.size - pos)
-            } else {
-                data.size - pos
-            }
+            remaining =
+                if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    dataSpec.length.toInt().coerceAtMost(data.size - pos)
+                } else {
+                    data.size - pos
+                }
             opened = true
             transferStarted(dataSpec)
             return remaining.toLong()
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
             if (length == 0) return 0
             if (remaining == 0) return C.RESULT_END_OF_INPUT
             val n = minOf(length, remaining)
@@ -174,7 +186,11 @@ class PlaybackQueuePersistenceTest {
         }
     }
 
-    private fun awaitCondition(timeoutMs: Long = 6_000L, description: String, predicate: () -> Boolean) {
+    private fun awaitCondition(
+        timeoutMs: Long = 6_000L,
+        description: String,
+        predicate: () -> Boolean,
+    ) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (predicate()) return
@@ -188,31 +204,43 @@ class PlaybackQueuePersistenceTest {
         val store = AtomicJsonQueueStore(tempDir)
         val track = entry("q_end", durationMs = 180_000L)
 
-        assertTrue(store.saveSync(PersistedPlaybackSnapshot(
-            snapshotSeq = 10L,
-            entries = listOf(track),
-            currentQueueId = "q_end",
-            positionMs = 178_000L,
-            lastPlaybackState = PlaybackState.PAUSED,
-        )))
+        assertTrue(
+            store.saveSync(
+                PersistedPlaybackSnapshot(
+                    snapshotSeq = 10L,
+                    entries = listOf(track),
+                    currentQueueId = "q_end",
+                    positionMs = 178_000L,
+                    lastPlaybackState = PlaybackState.PAUSED,
+                ),
+            ),
+        )
         assertEquals(0L, store.load()!!.positionMs)
 
-        assertTrue(store.saveSync(PersistedPlaybackSnapshot(
-            snapshotSeq = 11L,
-            entries = listOf(track),
-            currentQueueId = "q_end",
-            positionMs = 120_000L,
-            lastPlaybackState = PlaybackState.ENDED,
-        )))
+        assertTrue(
+            store.saveSync(
+                PersistedPlaybackSnapshot(
+                    snapshotSeq = 11L,
+                    entries = listOf(track),
+                    currentQueueId = "q_end",
+                    positionMs = 120_000L,
+                    lastPlaybackState = PlaybackState.ENDED,
+                ),
+            ),
+        )
         assertEquals(0L, store.load()!!.positionMs)
 
-        assertTrue(store.saveSync(PersistedPlaybackSnapshot(
-            snapshotSeq = 12L,
-            entries = listOf(track),
-            currentQueueId = "q_end",
-            positionMs = 60_000L,
-            lastPlaybackState = PlaybackState.PAUSED,
-        )))
+        assertTrue(
+            store.saveSync(
+                PersistedPlaybackSnapshot(
+                    snapshotSeq = 12L,
+                    entries = listOf(track),
+                    currentQueueId = "q_end",
+                    positionMs = 60_000L,
+                    lastPlaybackState = PlaybackState.PAUSED,
+                ),
+            ),
+        )
         assertEquals(60_000L, store.load()!!.positionMs)
     }
 
@@ -220,14 +248,18 @@ class PlaybackQueuePersistenceTest {
     fun oversizedQueueSanitizeKeepsCurrentEntryAndPosition() {
         val store = AtomicJsonQueueStore(tempDir)
         val entries = (1..520).map { entry("q_$it") }
-        assertTrue(store.saveSync(PersistedPlaybackSnapshot(
-            snapshotSeq = 20L,
-            entries = entries,
-            currentQueueId = "q_505",
-            positionMs = 12_345L,
-            repeatMode = RepeatMode.OFF,
-            lastPlaybackState = PlaybackState.PAUSED,
-        )))
+        assertTrue(
+            store.saveSync(
+                PersistedPlaybackSnapshot(
+                    snapshotSeq = 20L,
+                    entries = entries,
+                    currentQueueId = "q_505",
+                    positionMs = 12_345L,
+                    repeatMode = RepeatMode.OFF,
+                    lastPlaybackState = PlaybackState.PAUSED,
+                ),
+            ),
+        )
         val restored = store.load()!!
         assertEquals(500, restored.entries.size)
         assertEquals("q_505", restored.currentQueueId)
@@ -240,17 +272,18 @@ class PlaybackQueuePersistenceTest {
         val store = AtomicJsonQueueStore(tempDir)
 
         // Empty queue round-trip (including shuffleEnabled=true regression check).
-        val emptySnap = PersistedPlaybackSnapshot(
-            snapshotSeq = 1L,
-            entries = emptyList(),
-            currentQueueId = null,
-            positionMs = 0L,
-            repeatMode = RepeatMode.OFF,
-            shuffleEnabled = true,
-            shuffleOrder = emptyList(),
-            shuffleIndex = -1,
-            lastPlaybackState = PlaybackState.IDLE,
-        )
+        val emptySnap =
+            PersistedPlaybackSnapshot(
+                snapshotSeq = 1L,
+                entries = emptyList(),
+                currentQueueId = null,
+                positionMs = 0L,
+                repeatMode = RepeatMode.OFF,
+                shuffleEnabled = true,
+                shuffleOrder = emptyList(),
+                shuffleIndex = -1,
+                lastPlaybackState = PlaybackState.IDLE,
+            )
         assertTrue(store.saveSync(emptySnap))
         val loadedEmpty = store.load()
         assertNotNull(loadedEmpty)
@@ -264,17 +297,18 @@ class PlaybackQueuePersistenceTest {
         val t2 = entry("q2", mediaId = "vid2")
         val t2Dup = entry("q2_dup", mediaId = "vid2", title = "Track vid2 (dup)")
         val t3 = entry("q3", mediaId = "vid3")
-        val populated = PersistedPlaybackSnapshot(
-            snapshotSeq = 2L,
-            entries = listOf(t1, t2, t2Dup, t3),
-            currentQueueId = "q2_dup",
-            positionMs = 42_500L,
-            repeatMode = RepeatMode.ALL,
-            shuffleEnabled = true,
-            shuffleOrder = listOf("q2_dup", "q3", "q1", "q2"),
-            shuffleIndex = 0,
-            lastPlaybackState = PlaybackState.PLAYING,
-        )
+        val populated =
+            PersistedPlaybackSnapshot(
+                snapshotSeq = 2L,
+                entries = listOf(t1, t2, t2Dup, t3),
+                currentQueueId = "q2_dup",
+                positionMs = 42_500L,
+                repeatMode = RepeatMode.ALL,
+                shuffleEnabled = true,
+                shuffleOrder = listOf("q2_dup", "q3", "q1", "q2"),
+                shuffleIndex = 0,
+                lastPlaybackState = PlaybackState.PLAYING,
+            )
         assertTrue(store.saveSync(populated))
 
         // Atomic write leaves no stray .tmp file behind.
@@ -298,14 +332,15 @@ class PlaybackQueuePersistenceTest {
 
         // Benchmark 100-entry queue snapshot size & latency.
         val largeEntries = (1..100).map { entry("big_$it", mediaId = "vid_$it") }
-        val bigSnap = PersistedPlaybackSnapshot(
-            snapshotSeq = 3L,
-            entries = largeEntries,
-            currentQueueId = "big_50",
-            positionMs = 15_000L,
-            repeatMode = RepeatMode.ONE,
-            shuffleEnabled = false,
-        )
+        val bigSnap =
+            PersistedPlaybackSnapshot(
+                snapshotSeq = 3L,
+                entries = largeEntries,
+                currentQueueId = "big_50",
+                positionMs = 15_000L,
+                repeatMode = RepeatMode.ONE,
+                shuffleEnabled = false,
+            )
         assertTrue(store.saveSync(bigSnap))
         val bigLoaded = store.load()
         assertEquals(100, bigLoaded!!.entries.size)
@@ -340,7 +375,8 @@ class PlaybackQueuePersistenceTest {
 
         // 4) Partial recovery: drops signed CDN URL, duplicate queueId, invalid scheme,
         //    missing sourceUrl; resets positionMs when currentQueueId was dropped!
-        val mixed = """
+        val mixed =
+            """
             {
               "schemaVersion": 1,
               "savedAtEpochMs": 123456,
@@ -359,7 +395,7 @@ class PlaybackQueuePersistenceTest {
                 {"queueId": "ok2", "sourceUrl": "https://www.youtube.com/watch?v=ok2", "title": "Good 2"}
               ]
             }
-        """.trimIndent()
+            """.trimIndent()
         file.writeText(mixed, Charsets.UTF_8)
         val recovered = store.load()!!
         assertEquals(listOf("ok1", "ok2"), recovered.entries.map { it.queueId })
@@ -404,20 +440,24 @@ class PlaybackQueuePersistenceTest {
         val resolveCalls = CopyOnWriteArrayList<String>()
         val resolveCounter = AtomicInteger(0)
 
-        val resolver = object : StreamResolver {
-            override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
-                resolveCalls.add(sourceUrl)
-                val n = resolveCounter.incrementAndGet()
-                val id = sourceUrl.substringAfter("v=") + "_r$n"
-                return CompletableFuture.completedFuture(resolvedFor(id, durationS = 2.5))
+        val resolver =
+            object : StreamResolver {
+                override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
+                    resolveCalls.add(sourceUrl)
+                    val n = resolveCounter.incrementAndGet()
+                    val id = sourceUrl.substringAfter("v=") + "_r$n"
+                    return CompletableFuture.completedFuture(resolvedFor(id, durationS = 2.5))
+                }
             }
-        }
         AnsimuzPlaybackService.testQueueStore = store
         AnsimuzPlaybackService.testStreamResolver = resolver
-        AnsimuzPlaybackService.testDataSourceFactoryProvider = object : HttpDataSourceFactoryProvider {
-            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
-                DataSource.Factory { ByteArrayDataSource(wav) }
-        }
+        AnsimuzPlaybackService.testDataSourceFactoryProvider =
+            object : HttpDataSourceFactoryProvider {
+                override fun create(
+                    userAgent: String?,
+                    requestHeaders: Map<String, String>,
+                ): DataSource.Factory = DataSource.Factory { ByteArrayDataSource(wav) }
+            }
 
         // Session 1: populate queue, reorder, enable shuffle/repeat, skip, then stop service.
         val c1 = AnsimuzPlaybackController(app)
@@ -498,23 +538,32 @@ class PlaybackQueuePersistenceTest {
         val store = AtomicJsonQueueStore(tempDir)
         val wav = generateSilentWav(durationMs = 2_500)
         val resolveCalls = CopyOnWriteArrayList<String>()
-        val resolver = object : StreamResolver {
-            override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
-                resolveCalls.add(sourceUrl)
-                return CompletableFuture.completedFuture(resolvedFor("v1_seek", durationS = 2.5))
+        val resolver =
+            object : StreamResolver {
+                override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
+                    resolveCalls.add(sourceUrl)
+                    return CompletableFuture.completedFuture(resolvedFor("v1_seek", durationS = 2.5))
+                }
             }
-        }
         AnsimuzPlaybackService.testQueueStore = store
         AnsimuzPlaybackService.testStreamResolver = resolver
-        AnsimuzPlaybackService.testDataSourceFactoryProvider = object : HttpDataSourceFactoryProvider {
-            override fun create(userAgent: String?, requestHeaders: Map<String, String>): DataSource.Factory =
-                DataSource.Factory { ByteArrayDataSource(wav) }
-        }
+        AnsimuzPlaybackService.testDataSourceFactoryProvider =
+            object : HttpDataSourceFactoryProvider {
+                override fun create(
+                    userAgent: String?,
+                    requestHeaders: Map<String, String>,
+                ): DataSource.Factory = DataSource.Factory { ByteArrayDataSource(wav) }
+            }
 
         val c1 = AnsimuzPlaybackController(app)
         try {
             c1.connect().get(10L, TimeUnit.SECONDS)
-            c1.replaceQueue(listOf(entry("e1", mediaId = "v1")), startIndex = 0, autoPlay = false).get(5L, TimeUnit.SECONDS)
+            c1
+                .replaceQueue(
+                    listOf(entry("e1", mediaId = "v1")),
+                    startIndex = 0,
+                    autoPlay = false,
+                ).get(5L, TimeUnit.SECONDS)
             AnsimuzPlaybackService.awaitPendingPersistenceForTest(2_000L)
         } finally {
             c1.release()

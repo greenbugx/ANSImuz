@@ -63,8 +63,8 @@ import com.greenbugx.ansimuz.music.SongAboutDetails
 import com.greenbugx.ansimuz.ui.components.AboutSongDialog
 import com.greenbugx.ansimuz.ui.components.AddToPlaylistDialog
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
-import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
+import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.EmptyStateView
 import com.greenbugx.ansimuz.ui.components.ErrorStateView
 import com.greenbugx.ansimuz.ui.components.LoadingStateView
@@ -115,14 +115,16 @@ fun SearchScreen(
     }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
             Text(
                 text = "Search",
@@ -138,9 +140,10 @@ fun SearchScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -154,16 +157,18 @@ fun SearchScreen(
                         value = state.query,
                         onValueChange = onQueryChange,
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
+                        textStyle =
+                            MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester)
-                            .testTag("search_input"),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .focusRequester(focusRequester)
+                                .testTag("search_input"),
                         decorationBox = { innerTextField ->
                             if (state.query.isEmpty()) {
                                 Text(
@@ -208,14 +213,15 @@ fun SearchScreen(
         }
 
         val reducedMotion = rememberReducedMotion()
-        val bodyPhase = when {
-            state.isLoading -> SearchBodyPhase.LOADING
-            state.errorMessage != null -> SearchBodyPhase.ERROR
-            !state.hasSearched && state.history.isNotEmpty() -> SearchBodyPhase.HISTORY
-            !state.hasSearched -> SearchBodyPhase.EMPTY_INITIAL
-            state.results.isEmpty() -> SearchBodyPhase.EMPTY_RESULTS
-            else -> SearchBodyPhase.RESULTS
-        }
+        val bodyPhase =
+            when {
+                state.isLoading -> SearchBodyPhase.LOADING
+                state.errorMessage != null -> SearchBodyPhase.ERROR
+                !state.hasSearched && state.history.isNotEmpty() -> SearchBodyPhase.HISTORY
+                !state.hasSearched -> SearchBodyPhase.EMPTY_INITIAL
+                state.results.isEmpty() -> SearchBodyPhase.EMPTY_RESULTS
+                else -> SearchBodyPhase.RESULTS
+            }
 
         AnimatedContent(
             targetState = bodyPhase,
@@ -227,15 +233,18 @@ fun SearchScreen(
                         fadeOut(AnsimuzMotion.exitTween(140))
                 }
             },
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
             label = "search_body_phase",
         ) { phase ->
             when (phase) {
                 SearchBodyPhase.LOADING -> {
+                    val providerName =
+                        if (state.provider == MusicProvider.YOUTUBE_MUSIC) "YouTube Music" else "Spotify"
                     LoadingStateView(
-                        message = "Searching ${if (state.provider == MusicProvider.YOUTUBE_MUSIC) "YouTube Music" else "Spotify"}…",
+                        message = "Searching $providerName…",
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -250,12 +259,13 @@ fun SearchScreen(
                     val headerColor = MaterialTheme.colorScheme.onBackground
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 4.dp,
-                            bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                        ),
+                        contentPadding =
+                            PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 4.dp,
+                                bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                            ),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         item(key = "search_history_header", contentType = "search_history_header") {
@@ -282,11 +292,12 @@ fun SearchScreen(
                 SearchBodyPhase.EMPTY_INITIAL -> {
                     EmptyStateView(
                         title = "Find music",
-                        subtitle = if (state.provider == MusicProvider.YOUTUBE_MUSIC) {
-                            "Search YouTube Music to play or queue tracks."
-                        } else {
-                            "Spotify search returns catalog metadata only on Android."
-                        },
+                        subtitle =
+                            if (state.provider == MusicProvider.YOUTUBE_MUSIC) {
+                                "Search YouTube Music to play or queue tracks."
+                            } else {
+                                "Spotify search returns catalog metadata only on Android."
+                            },
                     )
                 }
                 SearchBodyPhase.EMPTY_RESULTS -> {
@@ -298,17 +309,23 @@ fun SearchScreen(
                 SearchBodyPhase.RESULTS -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 4.dp,
-                            bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                        ),
+                        contentPadding =
+                            PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 4.dp,
+                                bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                            ),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         itemsIndexed(
                             items = state.results,
-                            key = { idx, item -> "${item.provider.id}:${item.providerId ?: item.title}:${item.artistDisplay}:$idx" },
+                            key = {
+                                idx,
+                                item,
+                                ->
+                                "${item.provider.id}:${item.providerId ?: item.title}:${item.artistDisplay}:$idx"
+                            },
                             contentType = { _, _ -> "search_result" },
                         ) { _, result ->
                             SearchResultRow(
@@ -354,14 +371,15 @@ private fun ProviderChip(
     Surface(
         color = bgColor,
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .pressScale(interactionSource, pressedScale = 0.95f)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
+        modifier =
+            Modifier
+                .pressScale(interactionSource, pressedScale = 0.95f)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                ),
     ) {
         Text(
             text = label,
@@ -485,12 +503,13 @@ private fun TrackListRow(
     trailingContent: @Composable () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .alpha(if (playable) 1f else 0.72f)
-            .clickable(enabled = playable, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .alpha(if (playable) 1f else 0.72f)
+                .clickable(enabled = playable, onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnsimuzArtwork(

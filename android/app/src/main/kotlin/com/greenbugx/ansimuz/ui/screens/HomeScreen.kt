@@ -25,11 +25,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -67,7 +67,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -76,7 +75,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,18 +99,18 @@ import com.greenbugx.ansimuz.music.SongAboutDetails
 import com.greenbugx.ansimuz.ui.components.AboutSongDialog
 import com.greenbugx.ansimuz.ui.components.AddToPlaylistDialog
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
-import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
+import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.BrandedLottieLoader
 import com.greenbugx.ansimuz.ui.components.EmptyStateView
 import com.greenbugx.ansimuz.ui.components.ErrorStateView
+import com.greenbugx.ansimuz.ui.components.SongOptionsMenu
+import com.greenbugx.ansimuz.ui.components.StaticBrandLogo
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
 import com.greenbugx.ansimuz.ui.state.HomeFeedItem
 import com.greenbugx.ansimuz.ui.state.HomeFeedSection
 import com.greenbugx.ansimuz.ui.state.HomeItemKind
 import com.greenbugx.ansimuz.ui.state.HomeMood
-import com.greenbugx.ansimuz.ui.components.SongOptionsMenu
-import com.greenbugx.ansimuz.ui.components.StaticBrandLogo
 import com.greenbugx.ansimuz.ui.state.HomeSectionLayout
 import com.greenbugx.ansimuz.ui.state.HomeUiState
 import com.greenbugx.ansimuz.ui.theme.AnsimuzBrandRed
@@ -178,25 +176,28 @@ fun HomeScreen(
     val pullGapRestPx = with(LocalDensity.current) { HOME_PULL_GAP_DP.toPx() }
 
     val topPicks = state.tracks.take(8)
-    val moodListTracks = if (state.selectedMood != HomeMood.ALL) {
-        state.tracks.drop(minOf(4, state.tracks.size))
-    } else {
-        emptyList()
-    }
+    val moodListTracks =
+        if (state.selectedMood != HomeMood.ALL) {
+            state.tracks.drop(minOf(4, state.tracks.size))
+        } else {
+            emptyList()
+        }
 
     var showProfileCard by remember { mutableStateOf(false) }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
     ) {
         // Fixed brand header at the top
         // pull-down refresh loader reveals right below it.
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -207,18 +208,20 @@ fun HomeScreen(
             ) {
                 StaticBrandLogo(
                     assetName = logoAsset,
-                    contentDescription = "ANSImuz",
-                    modifier = Modifier
-                        .height(34.dp)
-                        .aspectRatio(250f / 160f),
+                    contentDescription = "ANSImuzic",
+                    modifier =
+                        Modifier
+                            .height(34.dp)
+                            .aspectRatio(250f / 160f),
                 )
                 Text(
-                    text = buildAnnotatedString {
-                        append("ANSI")
-                        withStyle(SpanStyle(color = AnsimuzBrandRed)) {
-                            append("muz")
-                        }
-                    },
+                    text =
+                        buildAnnotatedString {
+                            append("ANSI")
+                            withStyle(SpanStyle(color = AnsimuzBrandRed)) {
+                                append("muzic")
+                            }
+                        },
                     style = LocalAnsimuzTypography.current.brandWordmark,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -245,10 +248,11 @@ fun HomeScreen(
                 onRefresh()
             },
             state = pullToRefreshState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds(),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds(),
             indicator = {
                 HomePullDownLoaderIndicator(
                     state = pullToRefreshState,
@@ -258,150 +262,82 @@ fun HomeScreen(
             },
         ) {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val pull = pullToRefreshState.distanceFraction.coerceIn(0f, HOME_PULL_MAX_FRACTION)
-                        translationY = pullGapRestPx * pull
-                    },
-                contentPadding = PaddingValues(
-                    top = 8.dp,
-                    bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                ),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val pull = pullToRefreshState.distanceFraction.coerceIn(0f, HOME_PULL_MAX_FRACTION)
+                            translationY = pullGapRestPx * pull
+                        },
+                contentPadding =
+                    PaddingValues(
+                        top = 8.dp,
+                        bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
                 // Horizontal mood selector chips (Sad, Romance, Feel good, Relax, ...).
                 item(key = "mood_row", contentType = "mood_row") {
-            Row(
-                modifier = Modifier
-                    .fadingHorizontalEdges(12.dp)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HomeMood.entries.forEach { mood ->
-                    key(mood.name) {
-                        val selected = state.selectedMood == mood
-                        val chipInteraction = remember { MutableInteractionSource() }
-                        val chipContainerColor by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            },
-                            animationSpec = AnsimuzMotion.colorTween(),
-                            label = "mood_chip_bg",
-                        )
-                        val chipTextColor by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            animationSpec = AnsimuzMotion.colorTween(),
-                            label = "mood_chip_fg",
-                        )
-                        Surface(
-                            color = chipContainerColor,
-                            shape = RoundedCornerShape(14.dp),
-                            border = if (selected) {
-                                null
-                            } else {
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            },
-                            modifier = Modifier
-                                .pressScale(chipInteraction, pressedScale = 0.95f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(
-                                    interactionSource = chipInteraction,
-                                    indication = null,
-                                ) { onSelectMood(mood) },
-                        ) {
-                            Text(
-                                text = mood.label,
-                                style = if (selected) {
-                                    LocalAnsimuzTypography.current.chipSelected
-                                } else {
-                                    LocalAnsimuzTypography.current.chipUnselected
-                                },
-                                color = chipTextColor,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        when {
-            isPullRefreshing -> {
-                item(key = "shimmer_refresh", contentType = "shimmer_loading") {
-                    HomeShimmerPlaceholder()
-                }
-            }
-            state.isLoading && state.tracks.isEmpty() && state.sections.isEmpty() -> {
-                if (state.selectedMood == HomeMood.ALL) {
-                    item(key = "center_loading", contentType = "center_loading") {
-                        BrandedLottieLoader(
-                            modifier = Modifier
-                                .fillParentMaxHeight(0.72f)
-                                .fillMaxWidth(),
-                        )
-                    }
-                } else {
-                    item(key = "shimmer_loading", contentType = "shimmer_loading") {
-                        HomeShimmerPlaceholder()
-                    }
-                }
-            }
-            state.errorMessage != null && state.tracks.isEmpty() && state.sections.isEmpty() -> {
-                item(key = "error_state", contentType = "error_state") {
-                    Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-                        ErrorStateView(message = state.errorMessage, onRetry = onRefresh)
-                    }
-                }
-            }
-            state.tracks.isEmpty() && state.sections.isEmpty() -> {
-                item(key = "empty_state", contentType = "empty_state") {
-                    Box(modifier = Modifier.padding(horizontal = 20.dp)) {
-                        EmptyStateView(
-                            title = "No tracks loaded",
-                            subtitle = "Retry or switch to Search.",
-                        )
-                    }
-                }
-            }
-            else -> {
-                // Hero horizontal carousel.
-                if (topPicks.isNotEmpty()) {
-                    item(key = "top_picks_section", contentType = "top_picks_section") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                text = if (state.selectedMood == HomeMood.ALL) {
-                                    "Top Picks for You"
-                                } else {
-                                    "${state.selectedMood.label} Picks"
-                                },
-                                style = LocalAnsimuzTypography.current.sectionHeader,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                            )
-
-                            LazyRow(
-                                state = carouselState,
-                                flingBehavior = snapFling,
-                                modifier = Modifier.fadingHorizontalEdges(14.dp),
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                items(
-                                    items = topPicks,
-                                    key = { "pick:${it.provider.id}:${it.providerId ?: it.title}" },
-                                    contentType = { "top_pick_card" },
-                                ) { track ->
-                                    TopPickCard(
-                                        track = track,
-                                        onPlay = { onPlayTrack(track) },
+                    Row(
+                        modifier =
+                            Modifier
+                                .fadingHorizontalEdges(12.dp)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HomeMood.entries.forEach { mood ->
+                            key(mood.name) {
+                                val selected = state.selectedMood == mood
+                                val chipInteraction = remember { MutableInteractionSource() }
+                                val chipContainerColor by animateColorAsState(
+                                    targetValue =
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                    animationSpec = AnsimuzMotion.colorTween(),
+                                    label = "mood_chip_bg",
+                                )
+                                val chipTextColor by animateColorAsState(
+                                    targetValue =
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    animationSpec = AnsimuzMotion.colorTween(),
+                                    label = "mood_chip_fg",
+                                )
+                                Surface(
+                                    color = chipContainerColor,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border =
+                                        if (selected) {
+                                            null
+                                        } else {
+                                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        },
+                                    modifier =
+                                        Modifier
+                                            .pressScale(chipInteraction, pressedScale = 0.95f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable(
+                                                interactionSource = chipInteraction,
+                                                indication = null,
+                                            ) { onSelectMood(mood) },
+                                ) {
+                                    Text(
+                                        text = mood.label,
+                                        style =
+                                            if (selected) {
+                                                LocalAnsimuzTypography.current.chipSelected
+                                            } else {
+                                                LocalAnsimuzTypography.current.chipUnselected
+                                            },
+                                        color = chipTextColor,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                     )
                                 }
                             }
@@ -409,98 +345,183 @@ fun HomeScreen(
                     }
                 }
 
-                // Session Recents stay for the generic feed
-                // the local "Recently played" row replaces them once history exists.
-                if (state.recentTracks.isNotEmpty() && !state.hasPersonalRows) {
-                    item(key = "recents_header", contentType = "section_header") {
-                        Text(
-                            text = "Recents",
-                            style = LocalAnsimuzTypography.current.sectionHeader,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
+                when {
+                    isPullRefreshing -> {
+                        item(key = "shimmer_refresh", contentType = "shimmer_loading") {
+                            HomeShimmerPlaceholder()
+                        }
                     }
-                    items(
-                        items = state.recentTracks.take(4),
-                        key = { "recent:${it.provider.id}:${it.providerId ?: it.title}" },
-                        contentType = { "recent_track" },
-                    ) { track ->
-                        HomeTrackRow(
-                            track = track,
-                            liked = isTrackLiked(track),
-                            customPlaylists = customPlaylists,
-                            onToggleLike = { onToggleTrackLike(track) },
-                            onPlay = { onPlayTrack(track) },
-                            onQueue = { onQueueTrack(track) },
-                            onPlayNext = { onPlayNextTrack(track) },
-                            onAddToCustomPlaylist = { pl -> onAddTrackToCustomPlaylist(pl, track) },
-                            onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
-                                onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
-                            },
-                            onLoadSongAbout = onLoadSongAbout,
-                        )
-                    }
-                }
 
-                // Home shelves for All plus mood album rows (Sad, Romance, ...).
-                if (state.sections.isNotEmpty()) {
-                    items(
-                        items = state.sections,
-                        key = { "section:${it.title}" },
-                        contentType = { "home_section_${it.layout.name}" },
-                    ) { section ->
-                        HomeSectionView(
-                            section = section,
-                            onPlayTrack = onPlayTrack,
-                            onQueueTrack = onQueueTrack,
-                            onPlayNextTrack = onPlayNextTrack,
-                            isTrackLiked = isTrackLiked,
-                            onToggleTrackLike = onToggleTrackLike,
-                            customPlaylists = customPlaylists,
-                            onAddTrackToCustomPlaylist = onAddTrackToCustomPlaylist,
-                            onCreateCustomPlaylistWithTrack = onCreateCustomPlaylistWithTrack,
-                            onOpenAlbum = onOpenAlbum,
-                            onOpenPlaylist = onOpenPlaylist,
-                            largeAlbumCards = state.selectedMood != HomeMood.ALL ||
-                                section.title.trim().equals(RECOMMENDED_ALBUMS_TITLE, ignoreCase = true),
-                            onLoadSongAbout = onLoadSongAbout,
-                        )
+                    state.isLoading && state.tracks.isEmpty() && state.sections.isEmpty() -> {
+                        if (state.selectedMood == HomeMood.ALL) {
+                            item(key = "center_loading", contentType = "center_loading") {
+                                BrandedLottieLoader(
+                                    modifier =
+                                        Modifier
+                                            .fillParentMaxHeight(0.72f)
+                                            .fillMaxWidth(),
+                                )
+                            }
+                        } else {
+                            item(key = "shimmer_loading", contentType = "shimmer_loading") {
+                                HomeShimmerPlaceholder()
+                            }
+                        }
                     }
-                } else if (moodListTracks.isNotEmpty()) {
-                    item(key = "mood_more_header", contentType = "section_header") {
-                        Text(
-                            text = "More ${state.selectedMood.label}",
-                            style = LocalAnsimuzTypography.current.sectionHeader,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
+
+                    state.errorMessage != null && state.tracks.isEmpty() && state.sections.isEmpty() -> {
+                        item(key = "error_state", contentType = "error_state") {
+                            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                                ErrorStateView(message = state.errorMessage, onRetry = onRefresh)
+                            }
+                        }
                     }
-                    items(
-                        items = moodListTracks,
-                        key = { "mood:${it.provider.id}:${it.providerId ?: it.title}" },
-                        contentType = { "mood_track" },
-                    ) { track ->
-                        HomeTrackRow(
-                            track = track,
-                            liked = isTrackLiked(track),
-                            customPlaylists = customPlaylists,
-                            onToggleLike = { onToggleTrackLike(track) },
-                            onPlay = { onPlayTrack(track) },
-                            onQueue = { onQueueTrack(track) },
-                            onPlayNext = { onPlayNextTrack(track) },
-                            onAddToCustomPlaylist = { pl -> onAddTrackToCustomPlaylist(pl, track) },
-                            onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
-                                onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
-                            },
-                            onLoadSongAbout = onLoadSongAbout,
-                        )
+
+                    state.tracks.isEmpty() && state.sections.isEmpty() -> {
+                        item(key = "empty_state", contentType = "empty_state") {
+                            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                                EmptyStateView(
+                                    title = "No tracks loaded",
+                                    subtitle = "Retry or switch to Search.",
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        // Hero horizontal carousel.
+                        if (topPicks.isNotEmpty()) {
+                            item(key = "top_picks_section", contentType = "top_picks_section") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        text =
+                                            if (state.selectedMood == HomeMood.ALL) {
+                                                "Top Picks for You"
+                                            } else {
+                                                "${state.selectedMood.label} Picks"
+                                            },
+                                        style = LocalAnsimuzTypography.current.sectionHeader,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(horizontal = 20.dp),
+                                    )
+
+                                    LazyRow(
+                                        state = carouselState,
+                                        flingBehavior = snapFling,
+                                        modifier = Modifier.fadingHorizontalEdges(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        items(
+                                            items = topPicks,
+                                            key = { "pick:${it.provider.id}:${it.providerId ?: it.title}" },
+                                            contentType = { "top_pick_card" },
+                                        ) { track ->
+                                            TopPickCard(
+                                                track = track,
+                                                onPlay = { onPlayTrack(track) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Session Recents stay for the generic feed
+                        // the local "Recently played" row replaces them once history exists.
+                        if (state.recentTracks.isNotEmpty() && !state.hasPersonalRows) {
+                            item(key = "recents_header", contentType = "section_header") {
+                                Text(
+                                    text = "Recents",
+                                    style = LocalAnsimuzTypography.current.sectionHeader,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                )
+                            }
+                            items(
+                                items = state.recentTracks.take(4),
+                                key = { "recent:${it.provider.id}:${it.providerId ?: it.title}" },
+                                contentType = { "recent_track" },
+                            ) { track ->
+                                HomeTrackRow(
+                                    track = track,
+                                    liked = isTrackLiked(track),
+                                    customPlaylists = customPlaylists,
+                                    onToggleLike = { onToggleTrackLike(track) },
+                                    onPlay = { onPlayTrack(track) },
+                                    onQueue = { onQueueTrack(track) },
+                                    onPlayNext = { onPlayNextTrack(track) },
+                                    onAddToCustomPlaylist = { pl -> onAddTrackToCustomPlaylist(pl, track) },
+                                    onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
+                                        onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
+                                    },
+                                    onLoadSongAbout = onLoadSongAbout,
+                                )
+                            }
+                        }
+
+                        // Home shelves for All plus mood album rows (Sad, Romance, ...).
+                        if (state.sections.isNotEmpty()) {
+                            items(
+                                items = state.sections,
+                                key = { "section:${it.title}" },
+                                contentType = { "home_section_${it.layout.name}" },
+                            ) { section ->
+                                HomeSectionView(
+                                    section = section,
+                                    onPlayTrack = onPlayTrack,
+                                    onQueueTrack = onQueueTrack,
+                                    onPlayNextTrack = onPlayNextTrack,
+                                    isTrackLiked = isTrackLiked,
+                                    onToggleTrackLike = onToggleTrackLike,
+                                    customPlaylists = customPlaylists,
+                                    onAddTrackToCustomPlaylist = onAddTrackToCustomPlaylist,
+                                    onCreateCustomPlaylistWithTrack = onCreateCustomPlaylistWithTrack,
+                                    onOpenAlbum = onOpenAlbum,
+                                    onOpenPlaylist = onOpenPlaylist,
+                                    largeAlbumCards =
+                                        state.selectedMood != HomeMood.ALL ||
+                                            section.title
+                                                .trim()
+                                                .equals(RECOMMENDED_ALBUMS_TITLE, ignoreCase = true),
+                                    onLoadSongAbout = onLoadSongAbout,
+                                )
+                            }
+                        } else if (moodListTracks.isNotEmpty()) {
+                            item(key = "mood_more_header", contentType = "section_header") {
+                                Text(
+                                    text = "More ${state.selectedMood.label}",
+                                    style = LocalAnsimuzTypography.current.sectionHeader,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                )
+                            }
+                            items(
+                                items = moodListTracks,
+                                key = { "mood:${it.provider.id}:${it.providerId ?: it.title}" },
+                                contentType = { "mood_track" },
+                            ) { track ->
+                                HomeTrackRow(
+                                    track = track,
+                                    liked = isTrackLiked(track),
+                                    customPlaylists = customPlaylists,
+                                    onToggleLike = { onToggleTrackLike(track) },
+                                    onPlay = { onPlayTrack(track) },
+                                    onQueue = { onQueueTrack(track) },
+                                    onPlayNext = { onPlayNextTrack(track) },
+                                    onAddToCustomPlaylist = { pl -> onAddTrackToCustomPlaylist(pl, track) },
+                                    onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
+                                        onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
+                                    },
+                                    onLoadSongAbout = onLoadSongAbout,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
-    }
-}
 }
 
 private val HOME_PULL_GAP_DP = 96.dp
@@ -540,12 +561,13 @@ private fun HomePullDownLoaderIndicator(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 6.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = modifier
-            .size(containerSizeDp)
-            .graphicsLayer {
-                translationY = yOffsetPx
-                alpha = if (isRefreshing) 1f else alphaFraction
-            },
+        modifier =
+            modifier
+                .size(containerSizeDp)
+                .graphicsLayer {
+                    translationY = yOffsetPx
+                    alpha = if (isRefreshing) 1f else alphaFraction
+                },
     ) {
         Box(contentAlignment = Alignment.Center) {
             LottieAnimation(
@@ -675,14 +697,18 @@ private fun HomeSectionView(
                                 onQueue = asTrack?.let { t -> ({ onQueueTrack(t) }) },
                                 onPlayNext = asTrack?.let { t -> ({ onPlayNextTrack(t) }) },
                                 customPlaylists = customPlaylists,
-                                onAddToCustomPlaylist = asTrack?.let { t ->
-                                    ({ pl: CustomPlaylist -> onAddTrackToCustomPlaylist(pl, t) })
-                                },
-                                onCreateCustomPlaylist = asTrack?.let { t ->
-                                    ({ name: String, coverUri: Uri?, gradientIndex: Int ->
-                                        onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, t)
-                                    })
-                                },
+                                onAddToCustomPlaylist =
+                                    asTrack?.let { t ->
+                                        ({ pl: CustomPlaylist -> onAddTrackToCustomPlaylist(pl, t) })
+                                    },
+                                onCreateCustomPlaylist =
+                                    asTrack?.let { t ->
+                                        (
+                                            { name: String, coverUri: Uri?, gradientIndex: Int ->
+                                                onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, t)
+                                            }
+                                        )
+                                    },
                                 onLoadSongAbout = onLoadSongAbout,
                             )
                         }
@@ -730,12 +756,13 @@ private fun SpeedDialTile(
     onPlay: () -> Unit,
 ) {
     Column(
-        modifier = modifier
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onPlay,
-            ),
+        modifier =
+            modifier
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onPlay,
+                ),
     ) {
         AnsimuzArtwork(
             url = item.artworkUrl,
@@ -743,9 +770,10 @@ private fun SpeedDialTile(
             sizeTier = ArtworkSizeTier.MEDIUM,
             shape = RoundedCornerShape(16.dp),
             placeholderIconSize = 32.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
         )
         Spacer(Modifier.height(6.dp))
         Text(
@@ -776,11 +804,12 @@ private fun TopPickCard(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        modifier = Modifier
-            .width(214.dp)
-            .height(256.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onPlay),
+        modifier =
+            Modifier
+                .width(214.dp)
+                .height(256.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .clickable(onClick = onPlay),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             AnsimuzArtwork(
@@ -793,25 +822,28 @@ private fun TopPickCard(
             )
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(126.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.84f),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(126.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors =
+                                    listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.84f),
+                                    ),
                             ),
                         ),
-                    ),
             )
 
             Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
                 if (track.artistDisplay.isNotBlank()) {
                     Text(
@@ -844,11 +876,12 @@ private fun LargeAlbumCard(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        modifier = Modifier
-            .width(214.dp)
-            .height(256.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick),
+        modifier =
+            Modifier
+                .width(214.dp)
+                .height(256.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .clickable(onClick = onClick),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             AnsimuzArtwork(
@@ -861,25 +894,28 @@ private fun LargeAlbumCard(
             )
 
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(126.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.84f),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(126.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors =
+                                    listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.84f),
+                                    ),
                             ),
                         ),
-                    ),
             )
 
             Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
                 val subtitle = item.subtitle.ifBlank { item.artistDisplay }
                 if (subtitle.isNotBlank()) {
@@ -931,7 +967,11 @@ private fun SquareFeedCard(
             onDismiss = { showSongAbout = false },
         )
     }
-    if (showAddToPlaylist && item.kind == HomeItemKind.SONG && onAddToCustomPlaylist != null && onCreateCustomPlaylist != null) {
+    if (showAddToPlaylist &&
+        item.kind == HomeItemKind.SONG &&
+        onAddToCustomPlaylist != null &&
+        onCreateCustomPlaylist != null
+    ) {
         AddToPlaylistDialog(
             songTitle = item.title,
             customPlaylists = customPlaylists,
@@ -944,13 +984,14 @@ private fun SquareFeedCard(
     val showMenuButton = item.kind == HomeItemKind.SONG && onQueue != null
 
     Column(
-        modifier = Modifier
-            .width(150.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
+        modifier =
+            Modifier
+                .width(150.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                ),
     ) {
         Box(modifier = Modifier.size(150.dp)) {
             AnsimuzArtwork(
@@ -963,17 +1004,19 @@ private fun SquareFeedCard(
             )
             if (showMenuButton) {
                 Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp),
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp),
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f))
-                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                            .clickable { menuOpen = true },
+                        modifier =
+                            Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.42f))
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                .clickable { menuOpen = true },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -989,11 +1032,12 @@ private fun SquareFeedCard(
                         onToggleLike = { onToggleTrackLike?.invoke() },
                         onAddToQueue = onQueue,
                         onPlayNext = { onPlayNext?.invoke() },
-                        onAddToPlaylist = if (onAddToCustomPlaylist != null) {
-                            { showAddToPlaylist = true }
-                        } else {
-                            null
-                        },
+                        onAddToPlaylist =
+                            if (onAddToCustomPlaylist != null) {
+                                { showAddToPlaylist = true }
+                            } else {
+                                null
+                            },
                         onAbout = { showSongAbout = true },
                         onDismissRequest = { menuOpen = false },
                     )
@@ -1057,11 +1101,12 @@ private fun CompactFeedSongRow(
         )
     }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onPlay)
-            .padding(vertical = 2.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onPlay)
+                .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnsimuzArtwork(
@@ -1156,14 +1201,14 @@ private fun HomeTrackRow(
         )
     }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onPlay,
-            )
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onPlay,
+                ).padding(horizontal = 20.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnsimuzArtwork(
@@ -1183,10 +1228,11 @@ private fun HomeTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val meta = listOfNotNull(
-                track.artistDisplay.takeIf { it.isNotBlank() },
-                track.durationMs?.let { formatDurationMs(it) },
-            ).joinToString(" · ")
+            val meta =
+                listOfNotNull(
+                    track.artistDisplay.takeIf { it.isNotBlank() },
+                    track.durationMs?.let { formatDurationMs(it) },
+                ).joinToString(" · ")
             if (meta.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -1228,86 +1274,97 @@ private fun HomeTrackRow(
 @Composable
 private fun HomeShimmerPlaceholder() {
     val reducedMotion = rememberReducedMotion()
-    val progressState = if (reducedMotion) {
-        null
-    } else {
-        rememberInfiniteTransition(label = "home_shimmer").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1100, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "home_shimmer_progress",
-        )
-    }
+    val progressState =
+        if (reducedMotion) {
+            null
+        } else {
+            rememberInfiniteTransition(label = "home_shimmer").animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(durationMillis = 1100, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart,
+                    ),
+                label = "home_shimmer_progress",
+            )
+        }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val baseColor = if (isDark) {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-    } else {
-        Color(0xFFE2E2E6)
-    }
-    val shineColor = if (isDark) {
-        Color.White.copy(alpha = 0.16f)
-    } else {
-        Color.White.copy(alpha = 0.68f)
-    }
-    val shimmerModifier = if (progressState != null) {
-        Modifier.shimmerSweep(
-            progressProvider = { progressState.value },
-            baseColor = baseColor,
-            shineColor = shineColor,
-        )
-    } else {
-        Modifier.background(baseColor)
-    }
+    val baseColor =
+        if (isDark) {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        } else {
+            Color(0xFFE2E2E6)
+        }
+    val shineColor =
+        if (isDark) {
+            Color.White.copy(alpha = 0.16f)
+        } else {
+            Color.White.copy(alpha = 0.68f)
+        }
+    val shimmerModifier =
+        if (progressState != null) {
+            Modifier.shimmerSweep(
+                progressProvider = { progressState.value },
+                baseColor = baseColor,
+                shineColor = shineColor,
+            )
+        } else {
+            Modifier.background(baseColor)
+        }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Box(
-            modifier = Modifier
-                .width(156.dp)
-                .height(22.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .then(shimmerModifier),
+            modifier =
+                Modifier
+                    .width(156.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(shimmerModifier),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             repeat(2) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
-                        modifier = Modifier
-                            .width(214.dp)
-                            .height(256.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .then(shimmerModifier),
+                        modifier =
+                            Modifier
+                                .width(214.dp)
+                                .height(256.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .then(shimmerModifier),
                     )
                     Box(
-                        modifier = Modifier
-                            .width(154.dp)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .then(shimmerModifier),
+                        modifier =
+                            Modifier
+                                .width(154.dp)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .then(shimmerModifier),
                     )
                     Box(
-                        modifier = Modifier
-                            .width(108.dp)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .then(shimmerModifier),
+                        modifier =
+                            Modifier
+                                .width(108.dp)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .then(shimmerModifier),
                     )
                 }
             }
         }
         Box(
-            modifier = Modifier
-                .width(136.dp)
-                .height(20.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .then(shimmerModifier),
+            modifier =
+                Modifier
+                    .width(136.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(shimmerModifier),
         )
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             repeat(4) {
@@ -1317,59 +1374,66 @@ private fun HomeShimmerPlaceholder() {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .then(shimmerModifier),
+                        modifier =
+                            Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(shimmerModifier),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(
-                            modifier = Modifier
-                                .width(190.dp)
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .then(shimmerModifier),
+                            modifier =
+                                Modifier
+                                    .width(190.dp)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .then(shimmerModifier),
                         )
                         Box(
-                            modifier = Modifier
-                                .width(124.dp)
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .then(shimmerModifier),
+                            modifier =
+                                Modifier
+                                    .width(124.dp)
+                                    .height(12.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .then(shimmerModifier),
                         )
                     }
                 }
             }
         }
         Box(
-            modifier = Modifier
-                .width(142.dp)
-                .height(20.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .then(shimmerModifier),
+            modifier =
+                Modifier
+                    .width(142.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(shimmerModifier),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             repeat(2) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
-                        modifier = Modifier
-                            .size(150.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .then(shimmerModifier),
+                        modifier =
+                            Modifier
+                                .size(150.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .then(shimmerModifier),
                     )
                     Box(
-                        modifier = Modifier
-                            .width(114.dp)
-                            .height(13.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .then(shimmerModifier),
+                        modifier =
+                            Modifier
+                                .width(114.dp)
+                                .height(13.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .then(shimmerModifier),
                     )
                     Box(
-                        modifier = Modifier
-                            .width(82.dp)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .then(shimmerModifier),
+                        modifier =
+                            Modifier
+                                .width(82.dp)
+                                .height(11.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .then(shimmerModifier),
                     )
                 }
             }
@@ -1378,23 +1442,22 @@ private fun HomeShimmerPlaceholder() {
 }
 
 @Composable
-private fun ProfileAvatarButton(
-    onClick: () -> Unit,
-) {
+private fun ProfileAvatarButton(onClick: () -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .size(36.dp)
-            .pressScale(interactionSource, pressedScale = 0.92f)
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
+        modifier =
+            Modifier
+                .size(36.dp)
+                .pressScale(interactionSource, pressedScale = 0.92f)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                ),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -1424,9 +1487,10 @@ private fun ProfileMenuPopup(
     val density = LocalDensity.current
     val gapPx = with(density) { 8.dp.roundToPx() }
     val marginPx = with(density) { 16.dp.roundToPx() }
-    val positionProvider = remember(gapPx, marginPx) {
-        ProfileMenuPositionProvider(gapPx = gapPx, marginPx = marginPx)
-    }
+    val positionProvider =
+        remember(gapPx, marginPx) {
+            ProfileMenuPositionProvider(gapPx = gapPx, marginPx = marginPx)
+        }
 
     if (transitionState.currentState || transitionState.targetState) {
         Popup(
@@ -1437,28 +1501,32 @@ private fun ProfileMenuPopup(
             val reducedMotion = rememberReducedMotion()
             AnimatedVisibility(
                 visibleState = transitionState,
-                enter = if (reducedMotion) {
-                    EnterTransition.None
-                } else {
-                    fadeIn(
-                        animationSpec = AnsimuzMotion.standardTween(AnsimuzMotion.StandardDurationMs),
-                    ) + scaleIn(
-                        animationSpec = AnsimuzMotion.standardTween(AnsimuzMotion.StandardDurationMs),
-                        initialScale = 0.85f,
-                        transformOrigin = TransformOrigin(0.95f, 0f),
-                    )
-                },
-                exit = if (reducedMotion) {
-                    ExitTransition.None
-                } else {
-                    fadeOut(
-                        animationSpec = AnsimuzMotion.exitTween(AnsimuzMotion.QuickDurationMs),
-                    ) + scaleOut(
-                        animationSpec = AnsimuzMotion.exitTween(AnsimuzMotion.QuickDurationMs),
-                        targetScale = 0.90f,
-                        transformOrigin = TransformOrigin(0.95f, 0f),
-                    )
-                },
+                enter =
+                    if (reducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(
+                            animationSpec = AnsimuzMotion.standardTween(AnsimuzMotion.STANDARD_DURATION_MS),
+                        ) +
+                            scaleIn(
+                                animationSpec = AnsimuzMotion.standardTween(AnsimuzMotion.STANDARD_DURATION_MS),
+                                initialScale = 0.85f,
+                                transformOrigin = TransformOrigin(0.95f, 0f),
+                            )
+                    },
+                exit =
+                    if (reducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(
+                            animationSpec = AnsimuzMotion.exitTween(AnsimuzMotion.QUICK_DURATION_MS),
+                        ) +
+                            scaleOut(
+                                animationSpec = AnsimuzMotion.exitTween(AnsimuzMotion.QUICK_DURATION_MS),
+                                targetScale = 0.90f,
+                                transformOrigin = TransformOrigin(0.95f, 0f),
+                            )
+                    },
             ) {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -1467,14 +1535,16 @@ private fun ProfileMenuPopup(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shadowElevation = 12.dp,
                     tonalElevation = 0.dp,
-                    modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .widthIn(max = 380.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth(0.92f)
+                            .widthIn(max = 380.dp),
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1541,16 +1611,16 @@ private fun ProfileMenuPopup(
 
                         val settingsInteraction = remember { MutableInteractionSource() }
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .pressScale(settingsInteraction, pressedScale = 0.98f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable(
-                                    interactionSource = settingsInteraction,
-                                    indication = null,
-                                    onClick = onOpenSettings,
-                                )
-                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .pressScale(settingsInteraction, pressedScale = 0.98f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(
+                                        interactionSource = settingsInteraction,
+                                        indication = null,
+                                        onClick = onOpenSettings,
+                                    ).padding(horizontal = 4.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {

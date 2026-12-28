@@ -16,9 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -63,22 +61,22 @@ import com.greenbugx.ansimuz.library.CustomPlaylist
 import com.greenbugx.ansimuz.library.LibraryRepository
 import kotlin.random.Random
 
-private val PLAYLIST_GRADIENTS: List<Pair<Color, Color>> = listOf(
-    Color(0xFF4C1D95) to Color(0xFFEC4899),
-    Color(0xFF0F766E) to Color(0xFF38BDF8),
-    Color(0xFF9A3412) to Color(0xFFF59E0B),
-    Color(0xFF1D4ED8) to Color(0xFF9333EA),
-    Color(0xFF881337) to Color(0xFFF43F5E),
-    Color(0xFF166534) to Color(0xFF10B981),
-    Color(0xFF3730A3) to Color(0xFF6366F1),
-    Color(0xFF701A75) to Color(0xFFD946EF),
-)
+private val PLAYLIST_GRADIENTS: List<Pair<Color, Color>> =
+    listOf(
+        Color(0xFF4C1D95) to Color(0xFFEC4899),
+        Color(0xFF0F766E) to Color(0xFF38BDF8),
+        Color(0xFF9A3412) to Color(0xFFF59E0B),
+        Color(0xFF1D4ED8) to Color(0xFF9333EA),
+        Color(0xFF881337) to Color(0xFFF43F5E),
+        Color(0xFF166534) to Color(0xFF10B981),
+        Color(0xFF3730A3) to Color(0xFF6366F1),
+        Color(0xFF701A75) to Color(0xFFD946EF),
+    )
 
 private val LIKED_SONGS_START = Color(0xFF4F28E8)
 private val LIKED_SONGS_END = Color(0xFFB58DFC)
 
-fun playlistGradientPair(index: Int): Pair<Color, Color> =
-    PLAYLIST_GRADIENTS[index.mod(PLAYLIST_GRADIENTS.size)]
+fun playlistGradientPair(index: Int): Pair<Color, Color> = PLAYLIST_GRADIENTS[index.mod(PLAYLIST_GRADIENTS.size)]
 
 /**
  * Square card artwork for "Liked Songs": vibrant diagonal gradient with a
@@ -91,16 +89,18 @@ fun LikedSongsCoverArt(
     iconSize: Dp = 44.dp,
 ) {
     Box(
-        modifier = modifier
-            .clip(shape)
-            .drawWithCache {
-                val brush = Brush.linearGradient(
-                    colors = listOf(LIKED_SONGS_START, LIKED_SONGS_END),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                )
-                onDrawBehind { drawRect(brush) }
-            },
+        modifier =
+            modifier
+                .clip(shape)
+                .drawWithCache {
+                    val brush =
+                        Brush.linearGradient(
+                            colors = listOf(LIKED_SONGS_START, LIKED_SONGS_END),
+                            start = Offset.Zero,
+                            end = Offset(size.width, size.height),
+                        )
+                    onDrawBehind { drawRect(brush) }
+                },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -142,20 +142,23 @@ fun CustomPlaylistCoverArt(
             )
         }
         collageCovers.size >= 4 -> {
-            val tileTier = if (sizeTier == ArtworkSizeTier.SMALL) {
-                ArtworkSizeTier.SMALL
-            } else {
-                ArtworkSizeTier.SMALL
-            }
+            val tileTier =
+                if (sizeTier == ArtworkSizeTier.SMALL) {
+                    ArtworkSizeTier.SMALL
+                } else {
+                    ArtworkSizeTier.SMALL
+                }
             Column(
-                modifier = modifier
-                    .clip(shape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                modifier =
+                    modifier
+                        .clip(shape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
                 ) {
                     AnsimuzArtwork(
                         url = collageCovers[0],
@@ -163,9 +166,10 @@ fun CustomPlaylistCoverArt(
                         sizeTier = tileTier,
                         shape = RectangleShape,
                         placeholderIconSize = 18.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                     )
                     AnsimuzArtwork(
                         url = collageCovers[1],
@@ -173,15 +177,17 @@ fun CustomPlaylistCoverArt(
                         sizeTier = tileTier,
                         shape = RectangleShape,
                         placeholderIconSize = 18.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                     )
                 }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
                 ) {
                     AnsimuzArtwork(
                         url = collageCovers[2],
@@ -189,9 +195,10 @@ fun CustomPlaylistCoverArt(
                         sizeTier = tileTier,
                         shape = RectangleShape,
                         placeholderIconSize = 18.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                     )
                     AnsimuzArtwork(
                         url = collageCovers[3],
@@ -199,28 +206,32 @@ fun CustomPlaylistCoverArt(
                         sizeTier = tileTier,
                         shape = RectangleShape,
                         placeholderIconSize = 18.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                     )
                 }
             }
         }
         else -> {
-            val (startColor, endColor) = remember(gradientIndex) {
-                playlistGradientPair(gradientIndex)
-            }
+            val (startColor, endColor) =
+                remember(gradientIndex) {
+                    playlistGradientPair(gradientIndex)
+                }
             Box(
-                modifier = modifier
-                    .clip(shape)
-                    .drawWithCache {
-                        val brush = Brush.linearGradient(
-                            colors = listOf(startColor, endColor),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        )
-                        onDrawBehind { drawRect(brush) }
-                    },
+                modifier =
+                    modifier
+                        .clip(shape)
+                        .drawWithCache {
+                            val brush =
+                                Brush.linearGradient(
+                                    colors = listOf(startColor, endColor),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                )
+                            onDrawBehind { drawRect(brush) }
+                        },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -246,17 +257,19 @@ private fun hasImageStoragePermission(
     sdkInt: Int = Build.VERSION.SDK_INT,
 ): Boolean {
     if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        val visualUserSelected = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-        ) == PackageManager.PERMISSION_GRANTED
+        val visualUserSelected =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            ) == PackageManager.PERMISSION_GRANTED
         if (visualUserSelected) return true
     }
-    val primary = if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_IMAGES
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
+    val primary =
+        if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
     return ContextCompat.checkSelfPermission(context, primary) == PackageManager.PERMISSION_GRANTED
 }
 
@@ -277,26 +290,28 @@ fun CreatePlaylistDialog(
     var permissionDeniedMessage by remember { mutableStateOf<String?>(null) }
     val gradientIndex = remember { mutableIntStateOf(Random.nextInt(LibraryRepository.GRADIENT_COUNT)) }
 
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null) {
-            pickedCoverUri = uri
-            permissionDeniedMessage = null
+    val imagePickerLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent(),
+        ) { uri ->
+            if (uri != null) {
+                pickedCoverUri = uri
+                permissionDeniedMessage = null
+            }
         }
-    }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { results ->
-        val granted = results.values.any { it } || hasImageStoragePermission(context)
-        if (granted) {
-            permissionDeniedMessage = null
-            imagePickerLauncher.launch("image/*")
-        } else {
-            permissionDeniedMessage = "Storage permission is needed to pick a custom cover."
+    val permissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestMultiplePermissions(),
+        ) { results ->
+            val granted = results.values.any { it } || hasImageStoragePermission(context)
+            if (granted) {
+                permissionDeniedMessage = null
+                imagePickerLauncher.launch("image/*")
+            } else {
+                permissionDeniedMessage = "Storage permission is needed to pick a custom cover."
+            }
         }
-    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -308,9 +323,10 @@ fun CreatePlaylistDialog(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
@@ -407,10 +423,11 @@ fun CreatePlaylistDialog(
                         },
                         enabled = name.trim().isNotEmpty(),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
                     ) {
                         Text("Create")
                     }
@@ -456,9 +473,10 @@ fun AddToPlaylistDialog(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -480,9 +498,10 @@ fun AddToPlaylistDialog(
 
                 if (customPlaylists.isEmpty()) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -511,9 +530,10 @@ fun AddToPlaylistDialog(
                     }
                 } else {
                     LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(
@@ -522,20 +542,19 @@ fun AddToPlaylistDialog(
                             contentType = { "custom_playlist_picker_row" },
                         ) { playlist ->
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .border(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                        shape = RoundedCornerShape(14.dp),
-                                    )
-                                    .clickable {
-                                        onSelectPlaylist(playlist)
-                                        onDismiss()
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                            shape = RoundedCornerShape(14.dp),
+                                        ).clickable {
+                                            onSelectPlaylist(playlist)
+                                            onDismiss()
+                                        }.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {

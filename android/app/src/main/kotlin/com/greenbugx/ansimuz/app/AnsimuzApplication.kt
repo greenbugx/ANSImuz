@@ -12,9 +12,9 @@ import com.greenbugx.ansimuz.artwork.ArtworkFetcher
 import com.greenbugx.ansimuz.history.ListeningHistoryRecorder
 import com.greenbugx.ansimuz.history.ListeningHistoryRepository
 import com.greenbugx.ansimuz.history.SearchHistoryRepository
+import com.greenbugx.ansimuz.home.HomeFeedRepository
 import com.greenbugx.ansimuz.lyrics.DefaultLyricsRepository
 import com.greenbugx.ansimuz.lyrics.LyricsRepository
-import com.greenbugx.ansimuz.home.HomeFeedRepository
 import com.greenbugx.ansimuz.music.MusicBackendClient
 import com.greenbugx.ansimuz.ui.components.StaticBrandLogoCache
 import com.greenbugx.ansimuz.ui.theme.AnsimuzFonts
@@ -32,8 +32,9 @@ import java.io.File
  * - Coil artwork caching is dynamically bounded for low-RAM devices and shared
  *   across all screens.
  */
-class AnsimuzApplication : Application(), ImageLoaderFactory {
-
+class AnsimuzApplication :
+    Application(),
+    ImageLoaderFactory {
     /**
      * Lazily obtained process-wide [MusicBackendClient] backed by the native
      * Kotlin catalog and stream stack.
@@ -101,17 +102,18 @@ class AnsimuzApplication : Application(), ImageLoaderFactory {
         val isLowRam = am?.isLowRamDevice == true
         val memPercent = if (isLowRam) LOW_RAM_MEMORY_CACHE_PERCENT else ARTWORK_MEMORY_CACHE_PERCENT
         val diskBytes = if (isLowRam) LOW_RAM_DISK_CACHE_BYTES else ARTWORK_DISK_CACHE_BYTES
-        return ImageLoader.Builder(this)
+        return ImageLoader
+            .Builder(this)
             .components {
                 add(ArtworkFetcher.Factory(artworkBackend))
-            }
-            .memoryCache {
-                MemoryCache.Builder(this)
+            }.memoryCache {
+                MemoryCache
+                    .Builder(this)
                     .maxSizePercent(memPercent)
                     .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
+            }.diskCache {
+                DiskCache
+                    .Builder()
                     .directory(File(cacheDir, ARTWORK_DISK_CACHE_DIR))
                     .maxSizeBytes(diskBytes)
                     .build()

@@ -23,11 +23,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * profiles, albums, and EPs alongside tracks without changing table structure.
  * Only [SONG] selections are recorded and rendered today.
  */
-enum class SearchMediaType(val id: String) {
+enum class SearchMediaType(
+    val id: String,
+) {
     SONG("song"),
     ALBUM("album"),
     EP("ep"),
-    ARTIST("artist");
+    ARTIST("artist"),
+    ;
 
     companion object {
         fun fromId(raw: String?): SearchMediaType? {
@@ -71,17 +74,19 @@ data class SearchHistoryEntry(
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return null
         val cleanId = providerId?.trim()?.takeIf { it.isNotEmpty() }
-        val resolvedUrl = sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
-            ?: if (provider == MusicProvider.YOUTUBE_MUSIC && cleanId != null) {
-                "https://www.youtube.com/watch?v=$cleanId"
+        val resolvedUrl =
+            sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (provider == MusicProvider.YOUTUBE_MUSIC && cleanId != null) {
+                    "https://www.youtube.com/watch?v=$cleanId"
+                } else {
+                    null
+                }
+        val playability =
+            if (provider == MusicProvider.YOUTUBE_MUSIC && !resolvedUrl.isNullOrBlank()) {
+                TrackPlayability.PLAYABLE
             } else {
-                null
+                TrackPlayability.METADATA_ONLY
             }
-        val playability = if (provider == MusicProvider.YOUTUBE_MUSIC && !resolvedUrl.isNullOrBlank()) {
-            TrackPlayability.PLAYABLE
-        } else {
-            TrackPlayability.METADATA_ONLY
-        }
         return MusicSearchResult(
             providerId = cleanId,
             provider = provider,
@@ -102,9 +107,16 @@ data class SearchHistoryEntry(
  */
 interface SearchHistoryStore {
     fun observeTracks(limit: Int): Flow<List<SearchHistoryEntity>>
+
     suspend fun trackSnapshot(limit: Int): List<SearchHistoryEntity>
-    suspend fun recordTrack(entry: SearchHistoryEntity, maxEntries: Int)
+
+    suspend fun recordTrack(
+        entry: SearchHistoryEntity,
+        maxEntries: Int,
+    )
+
     suspend fun removeByKey(historyKey: String)
+
     suspend fun clear()
 }
 
@@ -112,21 +124,20 @@ interface SearchHistoryStore {
 class RoomSearchHistoryStore(
     private val dao: ListeningHistoryDao,
 ) : SearchHistoryStore {
-
     override fun observeTracks(limit: Int): Flow<List<SearchHistoryEntity>> =
         dao.observeSearchHistory(SearchMediaType.SONG.id, limit)
 
     override suspend fun trackSnapshot(limit: Int): List<SearchHistoryEntity> =
         dao.searchHistorySnapshot(SearchMediaType.SONG.id, limit)
 
-    override suspend fun recordTrack(entry: SearchHistoryEntity, maxEntries: Int) =
-        dao.recordSearchHistoryEntry(entry, maxEntries)
+    override suspend fun recordTrack(
+        entry: SearchHistoryEntity,
+        maxEntries: Int,
+    ) = dao.recordSearchHistoryEntry(entry, maxEntries)
 
-    override suspend fun removeByKey(historyKey: String) =
-        dao.deleteSearchHistory(historyKey)
+    override suspend fun removeByKey(historyKey: String) = dao.deleteSearchHistory(historyKey)
 
-    override suspend fun clear() =
-        dao.clearSearchHistory()
+    override suspend fun clear() = dao.clearSearchHistory()
 }
 
 /**
@@ -142,9 +153,10 @@ class SearchHistoryRepository internal constructor(
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     constructor(context: Context) : this(
-        store = RoomSearchHistoryStore(
-            ListeningHistoryDatabase.getInstance(context).listeningHistoryDao(),
-        ),
+        store =
+            RoomSearchHistoryStore(
+                ListeningHistoryDatabase.getInstance(context).listeningHistoryDao(),
+            ),
     )
 
     private val writeMutex = Mutex()
@@ -152,17 +164,19 @@ class SearchHistoryRepository internal constructor(
 
     /** Observes recent selected tracks ordered newest-first, capped at [maxEntries]. */
     fun observeRecentTracks(): Flow<List<SearchHistoryEntry>> =
-        store.observeTracks(effectiveMaxEntries)
+        store
+            .observeTracks(effectiveMaxEntries)
             .map { rows ->
-                rows.mapNotNull { it.toDomainEntryOrNull() }
+                rows
+                    .mapNotNull { it.toDomainEntryOrNull() }
                     .take(effectiveMaxEntries)
-            }
-            .flowOn(ioDispatcher)
+            }.flowOn(ioDispatcher)
 
     /** Returns a consistent one-shot snapshot of persisted Search History tracks. */
     suspend fun recentTracksSnapshot(): List<SearchHistoryEntry> =
         withContext(ioDispatcher) {
-            store.trackSnapshot(effectiveMaxEntries)
+            store
+                .trackSnapshot(effectiveMaxEntries)
                 .mapNotNull { it.toDomainEntryOrNull() }
                 .take(effectiveMaxEntries)
         }
@@ -211,12 +225,13 @@ class SearchHistoryRepository internal constructor(
         if (cleanTitle.isEmpty()) return null
         val cleanProviderId = normalizeProviderTrackId(result.provider, result.providerId, result.sourceUrl)
         val cleanSourceUrl = result.sourceUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val historyKey = buildSearchHistoryKey(
-            mediaType = SearchMediaType.SONG,
-            provider = result.provider,
-            providerId = cleanProviderId,
-            sourceUrl = cleanSourceUrl,
-        ) ?: return null
+        val historyKey =
+            buildSearchHistoryKey(
+                mediaType = SearchMediaType.SONG,
+                provider = result.provider,
+                providerId = cleanProviderId,
+                sourceUrl = cleanSourceUrl,
+            ) ?: return null
         val cleanArtists = result.artists.map { it.trim() }.filter { it.isNotEmpty() }
         return SearchHistoryEntity(
             historyKey = historyKey,
@@ -289,11 +304,12 @@ internal fun mergeSearchHistoryEntity(
     existing: SearchHistoryEntity,
     incoming: SearchHistoryEntity,
 ): SearchHistoryEntity {
-    val resolvedArtistsJson = if (decodeArtistsJson(incoming.artistsJson).isNotEmpty()) {
-        incoming.artistsJson
-    } else {
-        existing.artistsJson
-    }
+    val resolvedArtistsJson =
+        if (decodeArtistsJson(incoming.artistsJson).isNotEmpty()) {
+            incoming.artistsJson
+        } else {
+            existing.artistsJson
+        }
     return existing.copy(
         mediaType = incoming.mediaType,
         provider = incoming.provider,
@@ -338,7 +354,12 @@ private fun normalizeProviderTrackId(
     if (explicit != null) return explicit
     if (provider != MusicProvider.YOUTUBE_MUSIC) return null
     val raw = sourceUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val watchParam = Regex("[?&]v=([^&#]+)").find(raw)?.groupValues?.getOrNull(1)?.trim()
+    val watchParam =
+        Regex("[?&]v=([^&#]+)")
+            .find(raw)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
     return watchParam?.takeIf { it.isNotEmpty() }
 }
 
@@ -358,7 +379,11 @@ internal fun decodeArtistsJson(raw: String): List<String> {
         val array = JSONArray(trimmed)
         buildList(array.length()) {
             for (i in 0 until array.length()) {
-                array.optString(i).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                array
+                    .optString(i)
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+                    ?.let(::add)
             }
         }
     }.getOrElse {

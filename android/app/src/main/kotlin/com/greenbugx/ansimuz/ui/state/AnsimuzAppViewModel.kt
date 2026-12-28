@@ -13,16 +13,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.greenbugx.ansimuz.app.AnsimuzApplication
 import com.greenbugx.ansimuz.history.HomeHistoryRows
-import com.greenbugx.ansimuz.home.HomeFeedRepository
-import com.greenbugx.ansimuz.home.HomeOnlineFeed
-import com.greenbugx.ansimuz.home.buildLocalHistorySections
-import com.greenbugx.ansimuz.home.mergeAllHomeSections
-import com.greenbugx.ansimuz.home.partitionHeroAndSections
 import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
 import com.greenbugx.ansimuz.history.ListeningHistoryRepository
 import com.greenbugx.ansimuz.history.SearchHistoryEntry
 import com.greenbugx.ansimuz.history.TrackPlayRow
 import com.greenbugx.ansimuz.history.attachSearchHistoryRecording
+import com.greenbugx.ansimuz.home.HomeFeedRepository
+import com.greenbugx.ansimuz.home.buildLocalHistorySections
+import com.greenbugx.ansimuz.home.mergeAllHomeSections
+import com.greenbugx.ansimuz.home.partitionHeroAndSections
 import com.greenbugx.ansimuz.library.CustomPlaylist
 import com.greenbugx.ansimuz.library.LibraryRepository
 import com.greenbugx.ansimuz.library.LibraryTrackItem
@@ -41,7 +40,6 @@ import com.greenbugx.ansimuz.music.MusicSearchException
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.SongAboutDetails
 import com.greenbugx.ansimuz.music.recommendation.NegativeSignalReason
-import com.greenbugx.ansimuz.playback.ActiveStreamInfo
 import com.greenbugx.ansimuz.playback.AnsimuzPlaybackController
 import com.greenbugx.ansimuz.playback.PlaybackConnectionListener
 import com.greenbugx.ansimuz.playback.PlaybackConnectionState
@@ -73,8 +71,9 @@ import kotlin.coroutines.resume
  * Clearing this ViewModel releases only the [AnsimuzPlaybackController] & it
  * never stops or releases the foreground [com.greenbugx.ansimuz.playback.AnsimuzPlaybackService].
  */
-class AnsimuzAppViewModel(application: Application) : AndroidViewModel(application) {
-
+class AnsimuzAppViewModel(
+    application: Application,
+) : AndroidViewModel(application) {
     private val app = application as AnsimuzApplication
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -87,7 +86,6 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
 
     var queueSnapshot by mutableStateOf(QueueSnapshot())
         private set
-
 
     var connectionState by mutableStateOf(PlaybackConnectionState.DISCONNECTED)
         private set
@@ -116,10 +114,11 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
     var libraryState by mutableStateOf(LibraryUiState())
         private set
 
-    private val libraryRepository = LibraryRepository(
-        dao = ListeningHistoryDatabase.getInstance(app).listeningHistoryDao(),
-        appContext = app,
-    )
+    private val libraryRepository =
+        LibraryRepository(
+            dao = ListeningHistoryDatabase.getInstance(app).listeningHistoryDao(),
+            appContext = app,
+        )
 
     private val uiPrefs = app.getSharedPreferences("ansimuz_ui_prefs", Context.MODE_PRIVATE)
 
@@ -169,22 +168,25 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
 
     private val moodFeedCache = mutableMapOf<HomeMood, MoodFeedUiState>()
 
-    private val playbackListener = PlaybackListener { snap ->
-        playbackSnapshot = snap
-        livePositionMs = snap.positionMs
-        syncPositionTicker()
-        maybeRecordLiveSessionPlay(snap, queueSnapshot)
-    }
+    private val playbackListener =
+        PlaybackListener { snap ->
+            playbackSnapshot = snap
+            livePositionMs = snap.positionMs
+            syncPositionTicker()
+            maybeRecordLiveSessionPlay(snap, queueSnapshot)
+        }
 
-    private val queueListener = QueueListener { snap ->
-        queueSnapshot = snap
-        maybeRecordLiveSessionPlay(playbackSnapshot, snap)
-    }
+    private val queueListener =
+        QueueListener { snap ->
+            queueSnapshot = snap
+            maybeRecordLiveSessionPlay(playbackSnapshot, snap)
+        }
 
-    private val connectionListener = PlaybackConnectionListener { state, error ->
-        connectionState = state
-        connectionError = error
-    }
+    private val connectionListener =
+        PlaybackConnectionListener { state, error ->
+            connectionState = state
+            connectionError = error
+        }
 
     init {
         playbackController.addListener(playbackListener)
@@ -213,11 +215,12 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }.collect { next ->
                 libraryState = next
-                val roomKeys = buildSet {
-                    next.likedSongs.forEach { add(it.trackKey) }
-                    next.likedAlbums.forEach { add("album:${it.albumId}") }
-                    next.likedPlaylists.forEach { add("playlist:${it.playlistId}") }
-                }
+                val roomKeys =
+                    buildSet {
+                        next.likedSongs.forEach { add(it.trackKey) }
+                        next.likedAlbums.forEach { add("album:${it.albumId}") }
+                        next.likedPlaylists.forEach { add("playlist:${it.playlistId}") }
+                    }
                 if (!likedTrackKeys.containsAll(roomKeys)) {
                     likedTrackKeys = likedTrackKeys + roomKeys
                     uiPrefs.edit().putStringSet(LIKED_TRACK_KEYS_PREF, likedTrackKeys).apply()
@@ -228,12 +231,13 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun observeSearchHistory() {
         searchHistoryJob?.cancel()
-        searchHistoryJob = viewModelScope.launch {
-            app.searchHistoryRepository.observeRecentTracks().collect { entries ->
-                searchState = searchState.copy(history = entries)
-                prewarmArtwork(entries.map { it.artworkUrl }, ArtworkSizeTier.SMALL)
+        searchHistoryJob =
+            viewModelScope.launch {
+                app.searchHistoryRepository.observeRecentTracks().collect { entries ->
+                    searchState = searchState.copy(history = entries)
+                    prewarmArtwork(entries.map { it.artworkUrl }, ArtworkSizeTier.SMALL)
+                }
             }
-        }
     }
 
     fun onAppForegroundChanged(inForeground: Boolean) {
@@ -253,13 +257,14 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
     private fun syncPositionTicker() {
         val shouldTick = isAppInForeground && playbackSnapshot.isPlaying
         if (shouldTick && positionTickerJob?.isActive != true) {
-            positionTickerJob = viewModelScope.launch {
-                while (isActive) {
-                    delay(500L)
-                    if (!playbackSnapshot.isPlaying || !isAppInForeground) break
-                    livePositionMs = playbackController.snapshot().positionMs
+            positionTickerJob =
+                viewModelScope.launch {
+                    while (isActive) {
+                        delay(500L)
+                        if (!playbackSnapshot.isPlaying || !isAppInForeground) break
+                        livePositionMs = playbackController.snapshot().positionMs
+                    }
                 }
-            }
         } else if (!shouldTick) {
             positionTickerJob?.cancel()
             positionTickerJob = null
@@ -279,7 +284,10 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
      * by `AnsimuzArtwork`) on the native artwork backend's background prewarm
      * worker. Duplicate/queued URLs are deduplicated by the backend.
      */
-    private fun prewarmArtwork(urls: Iterable<String?>, vararg tiers: ArtworkSizeTier) {
+    private fun prewarmArtwork(
+        urls: Iterable<String?>,
+        vararg tiers: ArtworkSizeTier,
+    ) {
         val resolved = LinkedHashSet<String>()
         for (url in urls) {
             if (url.isNullOrBlank()) continue
@@ -321,16 +329,18 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         app.musicBackend.initialize().whenComplete { status, err ->
             mainHandler.post {
                 if (err != null) {
-                    settingsState = settingsState.copy(
-                        isLoadingStatus = false,
-                        statusError = "Backend status unavailable.",
-                    )
+                    settingsState =
+                        settingsState.copy(
+                            isLoadingStatus = false,
+                            statusError = "Backend status unavailable.",
+                        )
                 } else {
-                    settingsState = settingsState.copy(
-                        isLoadingStatus = false,
-                        resolverStatus = status,
-                        statusError = null,
-                    )
+                    settingsState =
+                        settingsState.copy(
+                            isLoadingStatus = false,
+                            resolverStatus = status,
+                            statusError = null,
+                        )
                 }
             }
         }
@@ -347,26 +357,30 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
     fun selectHomeMood(mood: HomeMood) {
         if (homeState.selectedMood == mood && (homeState.tracks.isNotEmpty() || homeState.sections.isNotEmpty())) return
         if (mood == HomeMood.ALL && cachedHomeSections.isNotEmpty()) {
-            homeState = homeState.copy(
-                selectedMood = mood,
-                sections = cachedHomeSections,
-                tracks = moodCache[HomeMood.ALL].orEmpty(),
-                isLoading = false,
-                errorMessage = null,
-            )
+            homeState =
+                homeState.copy(
+                    selectedMood = mood,
+                    sections = cachedHomeSections,
+                    tracks = moodCache[HomeMood.ALL].orEmpty(),
+                    isLoading = false,
+                    errorMessage = null,
+                )
             return
         }
         val cachedMood = moodFeedCache[mood]
-        if (cachedMood != null && mood != HomeMood.ALL &&
-            cachedMood.hasContent && cachedMood.isFresh(System.currentTimeMillis())
+        if (cachedMood != null &&
+            mood != HomeMood.ALL &&
+            cachedMood.hasContent &&
+            cachedMood.isFresh(System.currentTimeMillis())
         ) {
-            homeState = homeState.copy(
-                selectedMood = mood,
-                tracks = cachedMood.heroTracks,
-                sections = cachedMood.sections,
-                isLoading = false,
-                errorMessage = null,
-            )
+            homeState =
+                homeState.copy(
+                    selectedMood = mood,
+                    tracks = cachedMood.heroTracks,
+                    sections = cachedMood.sections,
+                    isLoading = false,
+                    errorMessage = null,
+                )
             return
         }
         // Tab switches read the persisted mood feed first
@@ -389,21 +403,22 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             loadRichHomeFeed(force)
             return
         }
-        homeState = if (moodChanged) {
-            homeState.copy(
-                selectedMood = mood,
-                isLoading = true,
-                errorMessage = null,
-                tracks = emptyList(),
-                sections = emptyList(),
-            )
-        } else {
-            homeState.copy(
-                selectedMood = mood,
-                isLoading = true,
-                errorMessage = null,
-            )
-        }
+        homeState =
+            if (moodChanged) {
+                homeState.copy(
+                    selectedMood = mood,
+                    isLoading = true,
+                    errorMessage = null,
+                    tracks = emptyList(),
+                    sections = emptyList(),
+                )
+            } else {
+                homeState.copy(
+                    selectedMood = mood,
+                    isLoading = true,
+                    errorMessage = null,
+                )
+            }
         loadMoodFeed(mood, force)
     }
 
@@ -415,26 +430,34 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
      * an album, and the repository persists each tab so revisits cost no
      * network.
      */
-    private fun loadMoodFeed(mood: HomeMood, force: Boolean) {
-        app.musicBackend.searchMoodFeedJson(mood.query, MOOD_FEED_LIMIT, force)
+    private fun loadMoodFeed(
+        mood: HomeMood,
+        force: Boolean,
+    ) {
+        app.musicBackend
+            .searchMoodFeedJson(mood.query, MOOD_FEED_LIMIT, force)
             .whenComplete { rawJson, err ->
                 mainHandler.post {
                     if (homeState.selectedMood != mood) return@post
                     if (err != null) {
                         val stale = moodFeedCache[mood]
                         if (stale != null && stale.hasContent) {
-                            homeState = homeState.copy(
-                                isLoading = false,
-                                tracks = stale.heroTracks,
-                                sections = stale.sections,
-                                errorMessage = null,
-                            )
+                            homeState =
+                                homeState.copy(
+                                    isLoading = false,
+                                    tracks = stale.heroTracks,
+                                    sections = stale.sections,
+                                    errorMessage = null,
+                                )
                             showMessage("Unable to refresh ${mood.label.lowercase()}. Showing cached feed.")
                         } else {
-                            homeState = homeState.copy(
-                                isLoading = false,
-                                errorMessage = "Unable to load ${mood.label.lowercase()} songs. Check your connection.",
-                            )
+                            homeState =
+                                homeState.copy(
+                                    isLoading = false,
+                                    errorMessage =
+                                        "Unable to load ${mood.label.lowercase()} songs. " +
+                                            "Check your connection.",
+                                )
                         }
                         return@post
                     }
@@ -442,22 +465,25 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                     if (parsed == null) {
                         val stale = moodFeedCache[mood]
                         if (stale != null && stale.hasContent) {
-                            homeState = homeState.copy(
-                                isLoading = false,
-                                tracks = stale.heroTracks,
-                                sections = stale.sections,
-                                errorMessage = null,
-                            )
+                            homeState =
+                                homeState.copy(
+                                    isLoading = false,
+                                    tracks = stale.heroTracks,
+                                    sections = stale.sections,
+                                    errorMessage = null,
+                                )
                         } else {
-                            homeState = homeState.copy(
-                                isLoading = false,
-                                errorMessage = "Unable to load ${mood.label.lowercase()} songs.",
-                            )
+                            homeState =
+                                homeState.copy(
+                                    isLoading = false,
+                                    errorMessage = "Unable to load ${mood.label.lowercase()} songs.",
+                                )
                         }
                         return@post
                     }
-                    val expiresAt = parsed.expiresAtEpochMs
-                        ?: (System.currentTimeMillis() + HomeFeedRepository.MOOD_FEED_TTL_MS)
+                    val expiresAt =
+                        parsed.expiresAtEpochMs
+                            ?: (System.currentTimeMillis() + HomeFeedRepository.MOOD_FEED_TTL_MS)
                     val moodState =
                         buildMoodFeedState(mood, parsed.sections).copy(expiresAtEpochMs = expiresAt)
                     // An empty or song-less result is not pinned as fresh so a
@@ -468,21 +494,23 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                     } else if (!moodState.hasContent) {
                         val stale = moodFeedCache[mood]
                         if (stale != null && stale.hasContent) {
-                            homeState = homeState.copy(
-                                isLoading = false,
-                                tracks = stale.heroTracks,
-                                sections = stale.sections,
-                                errorMessage = null,
-                            )
+                            homeState =
+                                homeState.copy(
+                                    isLoading = false,
+                                    tracks = stale.heroTracks,
+                                    sections = stale.sections,
+                                    errorMessage = null,
+                                )
                             return@post
                         }
                     }
-                    homeState = homeState.copy(
-                        isLoading = false,
-                        tracks = moodState.heroTracks,
-                        sections = moodState.sections,
-                        errorMessage = null,
-                    )
+                    homeState =
+                        homeState.copy(
+                            isLoading = false,
+                            tracks = moodState.heroTracks,
+                            sections = moodState.sections,
+                            errorMessage = null,
+                        )
                     prewarmArtwork(
                         moodState.heroTracks.mapNotNull { it.artworkUrl },
                         ArtworkSizeTier.MEDIUM,
@@ -502,37 +530,43 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
      * carousel, the remainder becomes the `More <Mood> Songs` row (hidden
      * while sparse), and album metadata becomes the `<Mood> Albums` row.
      */
-    private fun buildMoodFeedState(mood: HomeMood, sections: List<HomeFeedSection>): MoodFeedUiState {
-        val songs = sections
-            .filter { it.layout == HomeSectionLayout.SONG_LIST }
-            .flatMap { it.items }
-            .distinctBy { it.id }
+    private fun buildMoodFeedState(
+        mood: HomeMood,
+        sections: List<HomeFeedSection>,
+    ): MoodFeedUiState {
+        val songs =
+            sections
+                .filter { it.layout == HomeSectionLayout.SONG_LIST }
+                .flatMap { it.items }
+                .distinctBy { it.id }
         val hero = songs.take(MOOD_HERO_TRACKS).mapNotNull { it.toSearchResult() }
         val moreSongs = songs.drop(MOOD_HERO_TRACKS)
-        val albums = sections
-            .filter { it.layout == HomeSectionLayout.ALBUM_ROW }
-            .flatMap { it.items }
+        val albums =
+            sections
+                .filter { it.layout == HomeSectionLayout.ALBUM_ROW }
+                .flatMap { it.items }
         val label = mood.label
-        val outSections = buildList {
-            if (moreSongs.size >= MOOD_MORE_SONGS_MIN_ITEMS) {
-                add(
-                    HomeFeedSection(
-                        title = "More $label Songs",
-                        layout = HomeSectionLayout.SONG_LIST,
-                        items = moreSongs,
-                    ),
-                )
+        val outSections =
+            buildList {
+                if (moreSongs.size >= MOOD_MORE_SONGS_MIN_ITEMS) {
+                    add(
+                        HomeFeedSection(
+                            title = "More $label Songs",
+                            layout = HomeSectionLayout.SONG_LIST,
+                            items = moreSongs,
+                        ),
+                    )
+                }
+                if (albums.isNotEmpty()) {
+                    add(
+                        HomeFeedSection(
+                            title = "$label Albums",
+                            layout = HomeSectionLayout.ALBUM_ROW,
+                            items = albums,
+                        ),
+                    )
+                }
             }
-            if (albums.isNotEmpty()) {
-                add(
-                    HomeFeedSection(
-                        title = "$label Albums",
-                        layout = HomeSectionLayout.ALBUM_ROW,
-                        items = albums,
-                    ),
-                )
-            }
-        }
         return MoodFeedUiState(heroTracks = hero, sections = outSections, expiresAtEpochMs = 0L)
     }
 
@@ -563,10 +597,11 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                 val exploreParsed = feed.exploreJson?.let(::parseHomeFeedEnvelope)
                 cachedHomeOnlySections = homeParsed?.sections.orEmpty()
                 cachedExploreSections = exploreParsed?.sections.orEmpty()
-                cachedPersonalSections = feed.personalSectionsJson
-                    ?.let(::parseHomeFeedEnvelope)
-                    ?.sections
-                    .orEmpty()
+                cachedPersonalSections =
+                    feed.personalSectionsJson
+                        ?.let(::parseHomeFeedEnvelope)
+                        ?.sections
+                        .orEmpty()
                 homePartFailed = homeParsed == null
                 explorePartFailed = exploreParsed == null
                 publishMergedHomeFeed()
@@ -575,17 +610,20 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun publishMergedHomeFeed() {
-        val songSections = cachedHomeOnlySections.filter {
-            it.layout == HomeSectionLayout.SONG_LIST || it.layout == HomeSectionLayout.SONG_ROW
-        }
-        val playlistSections = cachedHomeOnlySections.filter {
-            it.layout == HomeSectionLayout.PLAYLIST_ROW
-        }
+        val songSections =
+            cachedHomeOnlySections.filter {
+                it.layout == HomeSectionLayout.SONG_LIST || it.layout == HomeSectionLayout.SONG_ROW
+            }
+        val playlistSections =
+            cachedHomeOnlySections.filter {
+                it.layout == HomeSectionLayout.PLAYLIST_ROW
+            }
         val personalSections = cachedHistorySections + cachedPersonalSections
-        val orderedSections = mergeAllHomeSections(
-            historySections = cachedHistorySections,
-            generatedSections = cachedPersonalSections + songSections + cachedExploreSections + playlistSections,
-        )
+        val orderedSections =
+            mergeAllHomeSections(
+                historySections = cachedHistorySections,
+                generatedSections = cachedPersonalSections + songSections + cachedExploreSections + playlistSections,
+            )
         val allDone = homePartDone && explorePartDone
         val allFailed = allDone && homePartFailed && explorePartFailed && orderedSections.isEmpty()
         val hasPersonal = personalSections.isNotEmpty()
@@ -593,25 +631,28 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         if (orderedSections.isNotEmpty()) {
             // Keep the online "Top Picks for You" hero distinct from lower
             // shelves such as "Song mixes" even when personal history exists.
-            val personalTitleKeys = personalSections
-                .map { it.title.trim().lowercase() }
-                .toSet()
-            val partitioned = partitionHeroAndSections(
-                orderedSections = orderedSections,
-                personalTitleKeys = personalTitleKeys,
-            )
+            val personalTitleKeys =
+                personalSections
+                    .map { it.title.trim().lowercase() }
+                    .toSet()
+            val partitioned =
+                partitionHeroAndSections(
+                    orderedSections = orderedSections,
+                    personalTitleKeys = personalTitleKeys,
+                )
             val heroTracks = partitioned.heroTracks
             val finalSections = partitioned.sections
             cachedHomeSections = finalSections
             moodCache[HomeMood.ALL] = heroTracks
             if (homeState.selectedMood == HomeMood.ALL) {
-                homeState = homeState.copy(
-                    isLoading = false,
-                    tracks = heroTracks,
-                    sections = finalSections,
-                    errorMessage = null,
-                    hasPersonalRows = hasPersonal,
-                )
+                homeState =
+                    homeState.copy(
+                        isLoading = false,
+                        tracks = heroTracks,
+                        sections = finalSections,
+                        errorMessage = null,
+                        hasPersonalRows = hasPersonal,
+                    )
             } else {
                 homeState = homeState.copy(hasPersonalRows = hasPersonal)
             }
@@ -621,37 +662,41 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                 ArtworkSizeTier.MEDIUM,
             )
         } else if (allDone && homeState.selectedMood == HomeMood.ALL) {
-            homeState = homeState.copy(
-                isLoading = false,
-                errorMessage = if (allFailed) {
-                    "Unable to load home feed. Check your connection."
-                } else {
-                    "Unable to load YouTube Music home feed."
-                },
-            )
+            homeState =
+                homeState.copy(
+                    isLoading = false,
+                    errorMessage =
+                        if (allFailed) {
+                            "Unable to load home feed. Check your connection."
+                        } else {
+                            "Unable to load YouTube Music home feed."
+                        },
+                )
         }
     }
 
     private fun observeHistorySections() {
         historyJob?.cancel()
-        historyJob = viewModelScope.launch {
-            app.listeningHistoryReader.observeHomeRows().collect { rows ->
-                latestRoomRows = rows
-                // Cached history rows must show their artwork at once on cold start.
-                prewarmArtwork(
-                    (rows.speedDial + rows.recentlyPlayed + rows.onRepeat).map { it.artworkUrl },
-                    ArtworkSizeTier.SMALL,
-                    ArtworkSizeTier.MEDIUM,
-                )
-                rebuildHistorySectionsAndPublish()
+        historyJob =
+            viewModelScope.launch {
+                app.listeningHistoryReader.observeHomeRows().collect { rows ->
+                    latestRoomRows = rows
+                    // Cached history rows must show their artwork at once on cold start.
+                    prewarmArtwork(
+                        (rows.speedDial + rows.recentlyPlayed + rows.onRepeat).map { it.artworkUrl },
+                        ArtworkSizeTier.SMALL,
+                        ArtworkSizeTier.MEDIUM,
+                    )
+                    rebuildHistorySectionsAndPublish()
+                }
             }
-        }
     }
 
     private fun refreshHistorySections() {
         viewModelScope.launch {
-            val rows = runCatching { app.listeningHistoryReader.loadHomeRows() }.getOrNull()
-                ?: return@launch
+            val rows =
+                runCatching { app.listeningHistoryReader.loadHomeRows() }.getOrNull()
+                    ?: return@launch
             latestRoomRows = rows
             // Cached history rows must show their artwork at once on cold start.
             prewarmArtwork(
@@ -678,23 +723,26 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val videoId = entryVid ?: streamVid ?: return
-        val title = entry?.title?.trim()?.takeIf { it.isNotEmpty() }
-            ?: stream.title?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return
+        val title =
+            entry?.title?.trim()?.takeIf { it.isNotEmpty() }
+                ?: stream.title?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return
         val artist = entry?.artist?.trim().orEmpty()
         val artworkUrl = entry?.artworkUri?.trim().orEmpty()
 
         lastLiveSessionStreamGeneration = playbackSnap.streamGeneration
-        val row = TrackPlayRow(
-            videoId = videoId,
-            title = title,
-            artist = artist,
-            artworkUrl = artworkUrl,
-            playCount = 1,
-            lastPlayedAtEpochMs = System.currentTimeMillis(),
-        )
-        sessionRecentPlays = (listOf(row) + sessionRecentPlays.filterNot { it.videoId == videoId })
-            .take(ListeningHistoryRepository.MAX_RECENT_ITEMS)
+        val row =
+            TrackPlayRow(
+                videoId = videoId,
+                title = title,
+                artist = artist,
+                artworkUrl = artworkUrl,
+                playCount = 1,
+                lastPlayedAtEpochMs = System.currentTimeMillis(),
+            )
+        sessionRecentPlays =
+            (listOf(row) + sessionRecentPlays.filterNot { it.videoId == videoId })
+                .take(ListeningHistoryRepository.MAX_RECENT_ITEMS)
         prewarmArtwork(
             listOf(artworkUrl),
             ArtworkSizeTier.SMALL,
@@ -708,7 +756,11 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         if (direct != null) return direct
         val raw = entry.sourceUrl
         if (!raw.contains("v=")) return null
-        return raw.substringAfter("v=", "").substringBefore('&').trim().takeIf { it.isNotEmpty() }
+        return raw
+            .substringAfter("v=", "")
+            .substringBefore('&')
+            .trim()
+            .takeIf { it.isNotEmpty() }
     }
 
     private fun rebuildHistorySectionsAndPublish() {
@@ -722,14 +774,15 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         val expiresAtEpochMs: Long? = null,
     )
 
-    private fun parseHomeFeedEnvelope(rawJson: String): ParsedFeedEnvelope? = runCatching {
-        val root = org.json.JSONObject(rawJson)
-        if (!root.optBoolean("ok", false)) return null
-        val cacheStatus = root.optString("cacheStatus", "MISS")
-        val expiresAt = root.optLong("expiresAtEpochMs", 0L).takeIf { it > 0L }
-        val sections = parseHomeFeedSections(root)
-        ParsedFeedEnvelope(sections = sections, cacheStatus = cacheStatus, expiresAtEpochMs = expiresAt)
-    }.getOrNull()
+    private fun parseHomeFeedEnvelope(rawJson: String): ParsedFeedEnvelope? =
+        runCatching {
+            val root = org.json.JSONObject(rawJson)
+            if (!root.optBoolean("ok", false)) return null
+            val cacheStatus = root.optString("cacheStatus", "MISS")
+            val expiresAt = root.optLong("expiresAtEpochMs", 0L).takeIf { it > 0L }
+            val sections = parseHomeFeedSections(root)
+            ParsedFeedEnvelope(sections = sections, cacheStatus = cacheStatus, expiresAtEpochMs = expiresAt)
+        }.getOrNull()
 
     private fun parseHomeFeedSections(root: org.json.JSONObject): List<HomeFeedSection> {
         val arr = root.optJSONArray("sections") ?: return emptyList()
@@ -737,12 +790,13 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         for (i in 0 until arr.length()) {
             val s = arr.optJSONObject(i) ?: continue
             val title = s.optString("title").trim()
-            val layout = when (s.optString("layout")) {
-                "song_list" -> HomeSectionLayout.SONG_LIST
-                "album_row" -> HomeSectionLayout.ALBUM_ROW
-                "playlist_row" -> HomeSectionLayout.PLAYLIST_ROW
-                else -> HomeSectionLayout.SONG_ROW
-            }
+            val layout =
+                when (s.optString("layout")) {
+                    "song_list" -> HomeSectionLayout.SONG_LIST
+                    "album_row" -> HomeSectionLayout.ALBUM_ROW
+                    "playlist_row" -> HomeSectionLayout.PLAYLIST_ROW
+                    else -> HomeSectionLayout.SONG_ROW
+                }
             val itemsArr = s.optJSONArray("items") ?: continue
             val items = mutableListOf<HomeFeedItem>()
             for (j in 0 until itemsArr.length()) {
@@ -750,24 +804,33 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                 val id = obj.optString("id").trim()
                 val itemTitle = obj.optString("title").trim()
                 if (id.isEmpty() || itemTitle.isEmpty()) continue
-                val kind = when (obj.optString("kind")) {
-                    "song" -> HomeItemKind.SONG
-                    "album" -> HomeItemKind.ALBUM
-                    "playlist" -> HomeItemKind.PLAYLIST
-                    else -> continue
-                }
-                val artistsArr = obj.optJSONArray("artists")
-                val artistNames = buildList {
-                    if (artistsArr != null) {
-                        for (k in 0 until artistsArr.length()) {
-                            val name = artistsArr.optJSONObject(k)?.optString("name")?.trim()
-                            if (!name.isNullOrEmpty()) add(name)
-                        }
+                val kind =
+                    when (obj.optString("kind")) {
+                        "song" -> HomeItemKind.SONG
+                        "album" -> HomeItemKind.ALBUM
+                        "playlist" -> HomeItemKind.PLAYLIST
+                        else -> continue
                     }
-                }.joinToString(", ")
+                val artistsArr = obj.optJSONArray("artists")
+                val artistNames =
+                    buildList {
+                        if (artistsArr != null) {
+                            for (k in 0 until artistsArr.length()) {
+                                val name = artistsArr.optJSONObject(k)?.optString("name")?.trim()
+                                if (!name.isNullOrEmpty()) add(name)
+                            }
+                        }
+                    }.joinToString(", ")
                 val artworkUrl = obj.optString("artworkUrl").takeIf { it.startsWith("https://", ignoreCase = true) }
                 val sourceUrl = obj.optString("sourceUrl").takeIf { it.startsWith("https://", ignoreCase = true) }
-                val durationMs = if (obj.has("durationMs") && !obj.isNull("durationMs")) obj.optLong("durationMs") else null
+                val durationMs =
+                    if (obj.has("durationMs") &&
+                        !obj.isNull("durationMs")
+                    ) {
+                        obj.optLong("durationMs")
+                    } else {
+                        null
+                    }
                 items.add(
                     HomeFeedItem(
                         kind = kind,
@@ -796,18 +859,20 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         val trimmed = newQuery.trim()
         if (trimmed.isEmpty()) {
             searchClient.cancelActiveSearch()
-            searchState = searchState.copy(
-                isLoading = false,
-                hasSearched = false,
-                results = emptyList(),
-                errorMessage = null,
-            )
+            searchState =
+                searchState.copy(
+                    isLoading = false,
+                    hasSearched = false,
+                    results = emptyList(),
+                    errorMessage = null,
+                )
             return
         }
-        searchDebounceJob = viewModelScope.launch {
-            delay(400L)
-            executeSearch(trimmed, searchState.provider)
-        }
+        searchDebounceJob =
+            viewModelScope.launch {
+                delay(400L)
+                executeSearch(trimmed, searchState.provider)
+            }
     }
 
     fun onSearchProviderChanged(provider: MusicProvider) {
@@ -824,48 +889,60 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         searchDebounceJob?.cancel()
         val trimmed = searchState.query.trim()
         if (trimmed.isEmpty()) {
-            searchState = searchState.copy(
-                isLoading = false,
-                hasSearched = false,
-                results = emptyList(),
-                errorMessage = null,
-            )
+            searchState =
+                searchState.copy(
+                    isLoading = false,
+                    hasSearched = false,
+                    results = emptyList(),
+                    errorMessage = null,
+                )
             return
         }
         executeSearch(trimmed, searchState.provider)
     }
 
-    private fun executeSearch(query: String, provider: MusicProvider) {
+    private fun executeSearch(
+        query: String,
+        provider: MusicProvider,
+    ) {
         searchState = searchState.copy(isLoading = true, hasSearched = true, errorMessage = null)
-        searchClient.searchTracks(query, provider, MusicSearchClient.DEFAULT_SEARCH_LIMIT)
+        searchClient
+            .searchTracks(query, provider, MusicSearchClient.DEFAULT_SEARCH_LIMIT)
             .whenComplete { resp, err ->
                 mainHandler.post {
                     if (err != null) {
-                        searchState = searchState.copy(
-                            isLoading = false,
-                            errorMessage = "Search failed. Please try again.",
-                        )
+                        searchState =
+                            searchState.copy(
+                                isLoading = false,
+                                errorMessage = "Search failed. Please try again.",
+                            )
                         return@post
                     }
                     if (resp.error?.errorType == MusicSearchErrorType.CANCELLED) {
                         return@post
                     }
                     if (!resp.isSuccess) {
-                        searchState = searchState.copy(
-                            isLoading = false,
-                            results = emptyList(),
-                            errorMessage = resp.error?.message ?: "Search failed.",
-                        )
+                        searchState =
+                            searchState.copy(
+                                isLoading = false,
+                                results = emptyList(),
+                                errorMessage = resp.error?.message ?: "Search failed.",
+                            )
                     } else {
-                        val updatedRecent = (listOf(query) + homeState.recentQueries.filterNot {
-                            it.equals(query, ignoreCase = true)
-                        }).take(6)
+                        val updatedRecent =
+                            (
+                                listOf(query) +
+                                    homeState.recentQueries.filterNot {
+                                        it.equals(query, ignoreCase = true)
+                                    }
+                            ).take(6)
                         homeState = homeState.copy(recentQueries = updatedRecent)
-                        searchState = searchState.copy(
-                            isLoading = false,
-                            results = resp.results,
-                            errorMessage = null,
-                        )
+                        searchState =
+                            searchState.copy(
+                                isLoading = false,
+                                results = resp.results,
+                                errorMessage = null,
+                            )
                         prewarmArtwork(
                             resp.results.map { it.artworkUrl },
                             ArtworkSizeTier.SMALL,
@@ -940,9 +1017,13 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val key = "${result.provider.id}:${result.providerId ?: result.title}"
-        val updatedRecents = (listOf(result) + homeState.recentTracks.filterNot {
-            "${it.provider.id}:${it.providerId ?: it.title}" == key
-        }).take(8)
+        val updatedRecents =
+            (
+                listOf(result) +
+                    homeState.recentTracks.filterNot {
+                        "${it.provider.id}:${it.providerId ?: it.title}" == key
+                    }
+            ).take(8)
         homeState = homeState.copy(recentTracks = updatedRecents)
         prewarmArtwork(
             listOf(result.artworkUrl),
@@ -950,12 +1031,19 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             ArtworkSizeTier.HERO,
         )
         val startIndex = contextResults.indexOfFirst { it == result }
-        val playFuture: java.util.concurrent.CompletableFuture<*> = if (contextResults.size > 1 && startIndex >= 0) {
-            searchClient.playSearchResults(contextResults, startIndex, playbackController, contextType = contextType)
-        } else {
-            val singleType = if (contextType.isProtectedCollection) contextType else PlaybackContextType.STANDALONE_SONG
-            searchClient.playSearchResult(result, playbackController, contextType = singleType)
-        }
+        val playFuture: java.util.concurrent.CompletableFuture<*> =
+            if (contextResults.size > 1 && startIndex >= 0) {
+                searchClient.playSearchResults(
+                    contextResults,
+                    startIndex,
+                    playbackController,
+                    contextType = contextType,
+                )
+            } else {
+                val singleType =
+                    if (contextType.isProtectedCollection) contextType else PlaybackContextType.STANDALONE_SONG
+                searchClient.playSearchResult(result, playbackController, contextType = singleType)
+            }
         attachSearchHistoryRecording(
             result = result,
             playbackFuture = playFuture,
@@ -964,8 +1052,9 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             repository = app.searchHistoryRepository,
         ) { err ->
             val cause = (err as? java.util.concurrent.CompletionException)?.cause ?: err
-            val msg = (cause as? MusicSearchException)?.error?.message
-                ?: "Could not start playback."
+            val msg =
+                (cause as? MusicSearchException)?.error?.message
+                    ?: "Could not start playback."
             showMessage(msg)
         }
     }
@@ -975,22 +1064,26 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             showMessage("Metadata-only tracks cannot be queued.")
             return
         }
-        searchClient.addSearchResultToQueue(
-            result,
-            playbackController,
-            contextType = PlaybackContextType.MANUAL_QUEUE,
-        ).whenComplete { _, err ->
-            if (err != null) {
-                showMessage("Could not add track to queue.")
-            } else {
-                showMessage("Added \"${result.title}\" to queue.")
+        searchClient
+            .addSearchResultToQueue(
+                result,
+                playbackController,
+                contextType = PlaybackContextType.MANUAL_QUEUE,
+            ).whenComplete { _, err ->
+                if (err != null) {
+                    showMessage("Could not add track to queue.")
+                } else {
+                    showMessage("Added \"${result.title}\" to queue.")
+                }
             }
-        }
     }
 
     // Catalog
 
-    fun loadArtist(artistId: String, force: Boolean = false) {
+    fun loadArtist(
+        artistId: String,
+        force: Boolean = false,
+    ) {
         if (!force && artistState.artistId == artistId && (artistState.artist != null || artistState.isLoading)) {
             return
         }
@@ -1000,16 +1093,18 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                 if (artistState.artistId != artistId) return@post
                 if (resp?.error?.errorType == MusicCatalogErrorType.CANCELLED) return@post
                 if (err != null || !resp.isSuccess) {
-                    artistState = artistState.copy(
-                        isLoading = false,
-                        errorMessage = resp?.error?.message ?: "Could not load artist.",
-                    )
+                    artistState =
+                        artistState.copy(
+                            isLoading = false,
+                            errorMessage = resp?.error?.message ?: "Could not load artist.",
+                        )
                 } else {
-                    artistState = artistState.copy(
-                        isLoading = false,
-                        artist = resp.data,
-                        errorMessage = null,
-                    )
+                    artistState =
+                        artistState.copy(
+                            isLoading = false,
+                            artist = resp.data,
+                            errorMessage = null,
+                        )
                     resp.data?.let { artist ->
                         prewarmArtwork(
                             listOf(artist.artworkUrl),
@@ -1035,38 +1130,43 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         val browseId = if (section == ArtistReleaseSection.ALBUMS) artist.albumsBrowseId else artist.singlesBrowseId
         val params = if (section == ArtistReleaseSection.ALBUMS) artist.albumsParams else artist.singlesParams
         artistState = artistState.copy(isLoadingReleases = true)
-        catalogClient.getArtistAlbums(
-            artistId = artist.artistId,
-            limit = 50,
-            browseId = browseId,
-            params = params,
-            section = section,
-        ).whenComplete { resp, _ ->
-            mainHandler.post {
-                if (artistState.artistId != artist.artistId) return@post
-                if (resp?.error?.errorType == MusicCatalogErrorType.CANCELLED) {
-                    artistState = artistState.copy(isLoadingReleases = false)
-                    return@post
-                }
-                if (resp != null && resp.isSuccess && resp.data != null) {
-                    artistState = if (section == ArtistReleaseSection.ALBUMS) {
-                        artistState.copy(isLoadingReleases = false, allAlbums = resp.data.items)
-                    } else {
-                        artistState.copy(isLoadingReleases = false, allSingles = resp.data.items)
+        catalogClient
+            .getArtistAlbums(
+                artistId = artist.artistId,
+                limit = 50,
+                browseId = browseId,
+                params = params,
+                section = section,
+            ).whenComplete { resp, _ ->
+                mainHandler.post {
+                    if (artistState.artistId != artist.artistId) return@post
+                    if (resp?.error?.errorType == MusicCatalogErrorType.CANCELLED) {
+                        artistState = artistState.copy(isLoadingReleases = false)
+                        return@post
                     }
-                    prewarmArtwork(
-                        resp.data.items.map { it.artworkUrl },
-                        ArtworkSizeTier.MEDIUM,
-                    )
-                } else {
-                    artistState = artistState.copy(isLoadingReleases = false)
-                    showMessage(resp?.error?.message ?: "Could not load more releases.")
+                    if (resp != null && resp.isSuccess && resp.data != null) {
+                        artistState =
+                            if (section == ArtistReleaseSection.ALBUMS) {
+                                artistState.copy(isLoadingReleases = false, allAlbums = resp.data.items)
+                            } else {
+                                artistState.copy(isLoadingReleases = false, allSingles = resp.data.items)
+                            }
+                        prewarmArtwork(
+                            resp.data.items.map { it.artworkUrl },
+                            ArtworkSizeTier.MEDIUM,
+                        )
+                    } else {
+                        artistState = artistState.copy(isLoadingReleases = false)
+                        showMessage(resp?.error?.message ?: "Could not load more releases.")
+                    }
                 }
             }
-        }
     }
 
-    fun loadAlbum(albumId: String, force: Boolean = false) {
+    fun loadAlbum(
+        albumId: String,
+        force: Boolean = false,
+    ) {
         if (!force && albumState.albumId == albumId && (albumState.album != null || albumState.isLoading)) {
             return
         }
@@ -1076,16 +1176,18 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                 if (albumState.albumId != albumId) return@post
                 if (resp?.error?.errorType == MusicCatalogErrorType.CANCELLED) return@post
                 if (err != null || !resp.isSuccess) {
-                    albumState = albumState.copy(
-                        isLoading = false,
-                        errorMessage = resp?.error?.message ?: "Could not load album.",
-                    )
+                    albumState =
+                        albumState.copy(
+                            isLoading = false,
+                            errorMessage = resp?.error?.message ?: "Could not load album.",
+                        )
                 } else {
-                    albumState = albumState.copy(
-                        isLoading = false,
-                        album = resp.data,
-                        errorMessage = null,
-                    )
+                    albumState =
+                        albumState.copy(
+                            isLoading = false,
+                            album = resp.data,
+                            errorMessage = null,
+                        )
                     resp.data?.let { album ->
                         prewarmArtwork(
                             listOf(album.artworkUrl),
@@ -1101,30 +1203,39 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun loadPlaylist(playlistId: String, force: Boolean = false) {
-        if (!force && playlistState.playlistId == playlistId && (playlistState.playlist != null || playlistState.isLoading)) {
+    fun loadPlaylist(
+        playlistId: String,
+        force: Boolean = false,
+    ) {
+        if (!force &&
+            playlistState.playlistId == playlistId &&
+            (playlistState.playlist != null || playlistState.isLoading)
+        ) {
             return
         }
         playlistState = PlaylistUiState(playlistId = playlistId, isLoading = true)
         val requestId = ++playlistDetailRequestId
         playlistPageRequestId += 1L
-        catalogClient.getPlaylist(playlistId, limit = PLAYLIST_PAGE_SIZE, offset = 0)
+        catalogClient
+            .getPlaylist(playlistId, limit = PLAYLIST_PAGE_SIZE, offset = 0)
             .whenComplete { resp, err ->
                 mainHandler.post {
                     if (requestId != playlistDetailRequestId || playlistState.playlistId != playlistId) return@post
                     if (resp?.error?.errorType == MusicCatalogErrorType.CANCELLED) return@post
                     if (err != null || !resp.isSuccess) {
-                        playlistState = playlistState.copy(
-                            isLoading = false,
-                            errorMessage = resp?.error?.message ?: "Could not load playlist.",
-                        )
+                        playlistState =
+                            playlistState.copy(
+                                isLoading = false,
+                                errorMessage = resp?.error?.message ?: "Could not load playlist.",
+                            )
                     } else {
-                        playlistState = playlistState.copy(
-                            isLoading = false,
-                            playlist = resp.data,
-                            errorMessage = null,
-                            paginationError = null,
-                        )
+                        playlistState =
+                            playlistState.copy(
+                                isLoading = false,
+                                playlist = resp.data,
+                                errorMessage = null,
+                                paginationError = null,
+                            )
                         resp.data?.let { playlist ->
                             prewarmArtwork(
                                 listOf(playlist.artworkUrl),
@@ -1147,7 +1258,8 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         val playlistId = current.playlistId
         val pageRequestId = ++playlistPageRequestId
         playlistState = playlistState.copy(isLoadingMore = true, paginationError = null)
-        catalogClient.getPlaylistPage(playlistId, limit = PLAYLIST_PAGE_SIZE, offset = nextOffset)
+        catalogClient
+            .getPlaylistPage(playlistId, limit = PLAYLIST_PAGE_SIZE, offset = nextOffset)
             .whenComplete { resp, err ->
                 mainHandler.post {
                     if (pageRequestId != playlistPageRequestId || playlistState.playlistId != playlistId) return@post
@@ -1156,27 +1268,30 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                         return@post
                     }
                     if (err != null || resp == null || !resp.isSuccess || resp.data == null) {
-                        playlistState = playlistState.copy(
-                            isLoadingMore = false,
-                            paginationError = resp?.error?.message ?: "Failed to load more tracks.",
-                        )
+                        playlistState =
+                            playlistState.copy(
+                                isLoadingMore = false,
+                                paginationError = resp?.error?.message ?: "Failed to load more tracks.",
+                            )
                     } else {
                         val latest = playlistState.playlist ?: return@post
                         if (latest.tracks.size != nextOffset || resp.data.offset != nextOffset) {
                             playlistState = playlistState.copy(isLoadingMore = false)
                             return@post
                         }
-                        val merged = latest.copy(
-                            tracks = latest.tracks + resp.data.tracks,
-                            hasMore = resp.data.hasMore,
-                            nextOffset = resp.data.nextOffset,
-                            offset = resp.data.offset,
-                        )
-                        playlistState = playlistState.copy(
-                            isLoadingMore = false,
-                            playlist = merged,
-                            paginationError = null,
-                        )
+                        val merged =
+                            latest.copy(
+                                tracks = latest.tracks + resp.data.tracks,
+                                hasMore = resp.data.hasMore,
+                                nextOffset = resp.data.nextOffset,
+                                offset = resp.data.offset,
+                            )
+                        playlistState =
+                            playlistState.copy(
+                                isLoadingMore = false,
+                                playlist = merged,
+                                paginationError = null,
+                            )
                         prewarmArtwork(
                             resp.data.tracks.map { it.artworkUrl },
                             ArtworkSizeTier.SMALL,
@@ -1196,31 +1311,40 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             showMessage(track.unavailableReason ?: "Track is unavailable for playback.")
             return
         }
-        val startIndex = contextTracks.indexOfFirst { it == track }.let { found ->
-            if (found >= 0) found else contextTracks.indexOfFirst { it.providerId != null && it.providerId == track.providerId }
-        }
+        val startIndex =
+            contextTracks.indexOfFirst { it == track }.let { found ->
+                if (found >=
+                    0
+                ) {
+                    found
+                } else {
+                    contextTracks.indexOfFirst { it.providerId != null && it.providerId == track.providerId }
+                }
+            }
         prewarmArtwork(
             listOf(track.artworkUrl),
             ArtworkSizeTier.SMALL,
             ArtworkSizeTier.HERO,
         )
-        val playFuture: java.util.concurrent.CompletableFuture<*> = if (contextTracks.size > 1 && startIndex >= 0) {
-            catalogClient.playCatalogTracks(
-                contextTracks,
-                startIndex,
-                playbackController,
-                contextType = contextType,
-                sourceId = sourceId,
-            )
-        } else {
-            val singleType = if (contextType.isProtectedCollection) contextType else PlaybackContextType.STANDALONE_SONG
-            catalogClient.playCatalogTrack(
-                track,
-                playbackController,
-                contextType = singleType,
-                sourceId = sourceId,
-            )
-        }
+        val playFuture: java.util.concurrent.CompletableFuture<*> =
+            if (contextTracks.size > 1 && startIndex >= 0) {
+                catalogClient.playCatalogTracks(
+                    contextTracks,
+                    startIndex,
+                    playbackController,
+                    contextType = contextType,
+                    sourceId = sourceId,
+                )
+            } else {
+                val singleType =
+                    if (contextType.isProtectedCollection) contextType else PlaybackContextType.STANDALONE_SONG
+                catalogClient.playCatalogTrack(
+                    track,
+                    playbackController,
+                    contextType = singleType,
+                    sourceId = sourceId,
+                )
+            }
         playFuture.whenComplete { _, err ->
             if (err != null) {
                 showMessage("Could not play track.")
@@ -1240,11 +1364,12 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
         val origin = if (contextType.isProtectedCollection) QueueEntryOrigin.COLLECTION else QueueEntryOrigin.MANUAL
         val entry = raw.copy(origin = origin)
-        val hint = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = track.providerId ?: entry.mediaId,
-            sourceId = sourceId,
-        )
+        val hint =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = track.providerId ?: entry.mediaId,
+                sourceId = sourceId,
+            )
         playbackController.addQueueEntry(entry, contextHint = hint).whenComplete { _, err ->
             if (err != null) {
                 showMessage("Could not add track to queue.")
@@ -1320,8 +1445,7 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun isAlbumLiked(album: MusicAlbum): Boolean =
-        isLiked("album:${album.albumId.trim()}")
+    fun isAlbumLiked(album: MusicAlbum): Boolean = isLiked("album:${album.albumId.trim()}")
 
     fun toggleAlbumLike(album: MusicAlbum) {
         val id = album.albumId.trim()
@@ -1332,8 +1456,7 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun isHomeAlbumLiked(albumId: String): Boolean =
-        isLiked("album:${albumId.trim()}")
+    fun isHomeAlbumLiked(albumId: String): Boolean = isLiked("album:${albumId.trim()}")
 
     fun toggleHomeAlbumLike(item: HomeFeedItem) {
         val id = item.id.trim()
@@ -1344,8 +1467,7 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun isPlaylistLiked(playlist: MusicPlaylist): Boolean =
-        isLiked("playlist:${playlist.playlistId.trim()}")
+    fun isPlaylistLiked(playlist: MusicPlaylist): Boolean = isLiked("playlist:${playlist.playlistId.trim()}")
 
     fun togglePlaylistLike(playlist: MusicPlaylist) {
         val id = playlist.playlistId.trim()
@@ -1356,8 +1478,7 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun isHomePlaylistLiked(playlistId: String): Boolean =
-        isLiked("playlist:${playlistId.trim()}")
+    fun isHomePlaylistLiked(playlistId: String): Boolean = isLiked("playlist:${playlistId.trim()}")
 
     fun toggleHomePlaylistLike(item: HomeFeedItem) {
         val id = item.id.trim()
@@ -1420,11 +1541,12 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch {
-            val created = libraryRepository.createCustomPlaylist(
-                name = cleanName,
-                pickedCoverUri = pickedCoverUri,
-                gradientIndex = gradientIndex,
-            )
+            val created =
+                libraryRepository.createCustomPlaylist(
+                    name = cleanName,
+                    pickedCoverUri = pickedCoverUri,
+                    gradientIndex = gradientIndex,
+                )
             if (initialTrack != null) {
                 libraryRepository.addTrackToCustomPlaylist(created.playlistId, initialTrack)
                 showMessage("Added \"${initialTrack.title}\" to \"$cleanName\".")
@@ -1434,7 +1556,10 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun addTrackToCustomPlaylist(playlist: CustomPlaylist, track: LibraryTrackItem) {
+    fun addTrackToCustomPlaylist(
+        playlist: CustomPlaylist,
+        track: LibraryTrackItem,
+    ) {
         viewModelScope.launch {
             val added = libraryRepository.addTrackToCustomPlaylist(playlist.playlistId, track)
             if (added) {
@@ -1445,7 +1570,10 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun removeTrackFromCustomPlaylist(playlistId: String, track: LibraryTrackItem) {
+    fun removeTrackFromCustomPlaylist(
+        playlistId: String,
+        track: LibraryTrackItem,
+    ) {
         viewModelScope.launch {
             libraryRepository.removeTrackFromCustomPlaylist(playlistId, track.trackKey)
             showMessage("Removed \"${track.title}\" from playlist.")
@@ -1472,30 +1600,34 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val targetEntry = tracks.getOrNull(startIndex)?.toQueueEntry()
-        val effectiveStart = if (targetEntry != null) {
-            entries.indexOfFirst { it.sourceUrl == targetEntry.sourceUrl && it.title == targetEntry.title }
-                .coerceAtLeast(0)
-        } else {
-            0
-        }
-        prewarmArtwork(tracks.map { it.artworkUrl }, ArtworkSizeTier.SMALL)
-        val ctx = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = entries[effectiveStart].mediaId,
-            sourceId = sourceId,
-        )
-        playbackController.replaceQueue(
-            entries = entries,
-            startIndex = effectiveStart,
-            autoPlay = true,
-            playbackContext = ctx,
-        ).whenComplete { _, err ->
-            if (err != null) {
-                showMessage("Could not play playlist.")
-            } else if (shuffle) {
-                playbackController.setShuffleEnabled(true)
+        val effectiveStart =
+            if (targetEntry != null) {
+                entries
+                    .indexOfFirst { it.sourceUrl == targetEntry.sourceUrl && it.title == targetEntry.title }
+                    .coerceAtLeast(0)
+            } else {
+                0
             }
-        }
+        prewarmArtwork(tracks.map { it.artworkUrl }, ArtworkSizeTier.SMALL)
+        val ctx =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = entries[effectiveStart].mediaId,
+                sourceId = sourceId,
+            )
+        playbackController
+            .replaceQueue(
+                entries = entries,
+                startIndex = effectiveStart,
+                autoPlay = true,
+                playbackContext = ctx,
+            ).whenComplete { _, err ->
+                if (err != null) {
+                    showMessage("Could not play playlist.")
+                } else if (shuffle) {
+                    playbackController.setShuffleEnabled(true)
+                }
+            }
     }
 
     fun addLibraryTracksToQueue(
@@ -1508,11 +1640,12 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             showMessage("No playable tracks to queue.")
             return
         }
-        val hint = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = entries.firstOrNull()?.mediaId,
-            sourceId = sourceId,
-        )
+        val hint =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = entries.firstOrNull()?.mediaId,
+                sourceId = sourceId,
+            )
         playbackController.addQueueEntries(entries, contextHint = hint).whenComplete { _, err ->
             if (err != null) {
                 showMessage("Could not queue playlist.")
@@ -1533,11 +1666,12 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val entry = raw.copy(origin = QueueEntryOrigin.COLLECTION)
-        val hint = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = entry.mediaId,
-            sourceId = sourceId,
-        )
+        val hint =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = entry.mediaId,
+                sourceId = sourceId,
+            )
         playbackController.addQueueEntry(entry, contextHint = hint).whenComplete { _, err ->
             if (err != null) {
                 showMessage("Could not add track to queue.")
@@ -1618,11 +1752,12 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         val current = queueSnapshot.currentIndex
         val index = if (current >= 0) (current + 1).coerceAtMost(queueSnapshot.entries.size) else 0
-        val hint = QueuePlaybackContext.create(
-            type = contextType,
-            initialSeedVideoId = entry.mediaId,
-            sourceId = sourceId,
-        )
+        val hint =
+            QueuePlaybackContext.create(
+                type = contextType,
+                initialSeedVideoId = entry.mediaId,
+                sourceId = sourceId,
+            )
         playbackController.insertQueueEntry(index, entry, contextHint = hint).whenComplete { _, err ->
             if (err != null) {
                 showMessage("Could not add track to queue.")
@@ -1650,14 +1785,21 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun likeKey(providerId: String?, sourceUrl: String?, title: String): String =
+    private fun likeKey(
+        providerId: String?,
+        sourceUrl: String?,
+        title: String,
+    ): String =
         providerId?.trim()?.takeIf { it.isNotEmpty() }
             ?: sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
             ?: title.trim()
 
     private fun isLiked(key: String): Boolean = key.isNotEmpty() && key in likedTrackKeys
 
-    private fun toggleLike(key: String, title: String): Boolean? {
+    private fun toggleLike(
+        key: String,
+        title: String,
+    ): Boolean? {
         if (key.isEmpty()) return null
         val likedNow = key !in likedTrackKeys
         likedTrackKeys = if (likedNow) likedTrackKeys + key else likedTrackKeys - key
@@ -1666,15 +1808,19 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         return likedNow
     }
 
-    private fun loadLikedTrackKeys(): Set<String> =
-        uiPrefs.getStringSet(LIKED_TRACK_KEYS_PREF, null)?.toSet().orEmpty()
+    private fun loadLikedTrackKeys(): Set<String> = uiPrefs.getStringSet(LIKED_TRACK_KEYS_PREF, null)?.toSet().orEmpty()
 
-    fun playAlbum(album: MusicAlbum, startIndex: Int = 0, shuffle: Boolean = false) {
-        val effectiveStart = if (startIndex in album.tracks.indices && album.tracks[startIndex].isPlayable) {
-            startIndex
-        } else {
-            album.tracks.indexOfFirst { it.isPlayable }
-        }
+    fun playAlbum(
+        album: MusicAlbum,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+    ) {
+        val effectiveStart =
+            if (startIndex in album.tracks.indices && album.tracks[startIndex].isPlayable) {
+                startIndex
+            } else {
+                album.tracks.indexOfFirst { it.isPlayable }
+            }
         if (effectiveStart < 0) {
             showMessage("No playable tracks in this album.")
             return
@@ -1688,14 +1834,14 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             album.tracks.map { it.artworkUrl },
             ArtworkSizeTier.SMALL,
         )
-        catalogClient.replaceQueueWithAlbum(
-            album,
-            playbackController,
-            effectiveStart,
-            autoPlay = true,
-            shuffleEnabled = shuffle,
-        )
-            .whenComplete { res, err ->
+        catalogClient
+            .replaceQueueWithAlbum(
+                album,
+                playbackController,
+                effectiveStart,
+                autoPlay = true,
+                shuffleEnabled = shuffle,
+            ).whenComplete { res, err ->
                 if (err != null) {
                     showMessage("Could not play album.")
                 } else if (res.skippedTracks.isNotEmpty()) {
@@ -1730,12 +1876,17 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
             return result
         }
         val allTracks = ArrayList(initial.tracks)
-        fun step(nextOffset: Int, pagesLoaded: Int) {
+
+        fun step(
+            nextOffset: Int,
+            pagesLoaded: Int,
+        ) {
             if (pagesLoaded >= 100) {
                 result.completeExceptionally(IllegalStateException("Playlist exceeded safe page limit."))
                 return
             }
-            catalogClient.getPlaylistPage(initial.playlistId, limit = PLAYLIST_PAGE_SIZE, offset = nextOffset)
+            catalogClient
+                .getPlaylistPage(initial.playlistId, limit = PLAYLIST_PAGE_SIZE, offset = nextOffset)
                 .whenComplete { resp, err ->
                     if (err != null || resp == null || !resp.isSuccess || resp.data == null) {
                         result.completeExceptionally(
@@ -1759,17 +1910,24 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         return result
     }
 
-    fun playPlaylist(playlist: MusicPlaylist, startIndex: Int = 0, shuffle: Boolean = false) {
+    fun playPlaylist(
+        playlist: MusicPlaylist,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+    ) {
         fetchAllPlaylistPages(playlist).whenComplete { fullPlaylist, fetchErr ->
             if (fetchErr != null || fullPlaylist == null) {
                 showMessage("Could not load full playlist. Please try again.")
                 return@whenComplete
             }
-            val effectiveStart = if (startIndex in fullPlaylist.tracks.indices && fullPlaylist.tracks[startIndex].isPlayable) {
-                startIndex
-            } else {
-                fullPlaylist.tracks.indexOfFirst { it.isPlayable }
-            }
+            val effectiveStart =
+                if (startIndex in fullPlaylist.tracks.indices &&
+                    fullPlaylist.tracks[startIndex].isPlayable
+                ) {
+                    startIndex
+                } else {
+                    fullPlaylist.tracks.indexOfFirst { it.isPlayable }
+                }
             if (effectiveStart < 0) {
                 showMessage("No playable tracks in this playlist.")
                 return@whenComplete
@@ -1783,19 +1941,20 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
                 fullPlaylist.tracks.map { it.artworkUrl },
                 ArtworkSizeTier.SMALL,
             )
-            catalogClient.replaceQueueWithPlaylist(
-                fullPlaylist,
-                playbackController,
-                effectiveStart,
-                autoPlay = true,
-                shuffleEnabled = shuffle,
-            ).whenComplete { res, err ->
-                if (err != null) {
-                    showMessage("Could not play playlist.")
-                } else if (res.skippedTracks.isNotEmpty()) {
-                    showMessage("Playing playlist (skipped ${res.skippedTracks.size} unavailable).")
+            catalogClient
+                .replaceQueueWithPlaylist(
+                    fullPlaylist,
+                    playbackController,
+                    effectiveStart,
+                    autoPlay = true,
+                    shuffleEnabled = shuffle,
+                ).whenComplete { res, err ->
+                    if (err != null) {
+                        showMessage("Could not play playlist.")
+                    } else if (res.skippedTracks.isNotEmpty()) {
+                        showMessage("Playing playlist (skipped ${res.skippedTracks.size} unavailable).")
+                    }
                 }
-            }
         }
     }
 
@@ -1822,7 +1981,10 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
     // Playback & queue controls
 
     fun togglePlayPause() {
-        if (playbackSnapshot.isPlaying || queueSnapshot.isResolving || (playbackSnapshot.playWhenReady && playbackSnapshot.state.name == "BUFFERING")) {
+        if (playbackSnapshot.isPlaying ||
+            queueSnapshot.isResolving ||
+            (playbackSnapshot.playWhenReady && playbackSnapshot.state.name == "BUFFERING")
+        ) {
             playbackController.pause()
         } else if (queueSnapshot.currentEntry != null && playbackSnapshot.activeStream == null) {
             playbackController.playCurrentQueueEntry()
@@ -1841,13 +2003,15 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
 
     fun seekTo(positionMs: Long) {
         if (playbackSnapshot.activeStream == null && queueSnapshot.currentEntry == null) return
-        val duration = playbackSnapshot.durationMs?.takeIf { it > 0L }
-            ?: queueSnapshot.currentEntry?.durationMs?.takeIf { it > 0L }
-        val clamped = if (duration != null) {
-            positionMs.coerceIn(0L, duration)
-        } else {
-            positionMs.coerceAtLeast(0L)
-        }
+        val duration =
+            playbackSnapshot.durationMs?.takeIf { it > 0L }
+                ?: queueSnapshot.currentEntry?.durationMs?.takeIf { it > 0L }
+        val clamped =
+            if (duration != null) {
+                positionMs.coerceIn(0L, duration)
+            } else {
+                positionMs.coerceAtLeast(0L)
+            }
         livePositionMs = clamped
         playbackController.seekTo(clamped)
     }
@@ -1857,11 +2021,12 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun cycleRepeatMode() {
-        val next = when (queueSnapshot.repeatMode) {
-            RepeatMode.OFF -> RepeatMode.ALL
-            RepeatMode.ALL -> RepeatMode.ONE
-            RepeatMode.ONE -> RepeatMode.OFF
-        }
+        val next =
+            when (queueSnapshot.repeatMode) {
+                RepeatMode.OFF -> RepeatMode.ALL
+                RepeatMode.ALL -> RepeatMode.ONE
+                RepeatMode.ONE -> RepeatMode.OFF
+            }
         playbackController.setRepeatMode(next)
     }
 
@@ -1873,7 +2038,10 @@ class AnsimuzAppViewModel(application: Application) : AndroidViewModel(applicati
         playbackController.removeQueueEntry(queueId)
     }
 
-    fun moveQueueEntry(fromIndex: Int, toIndex: Int) {
+    fun moveQueueEntry(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
         playbackController.moveQueueEntry(fromIndex, toIndex)
     }
 

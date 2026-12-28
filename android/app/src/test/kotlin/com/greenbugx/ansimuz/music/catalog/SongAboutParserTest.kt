@@ -8,7 +8,6 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SongAboutParserTest {
-
     @Test
     fun compactCountAndAlbumListeningSum() {
         assertEquals("950", SongAboutParser.normalizePlayCount("950"))
@@ -22,32 +21,33 @@ class SongAboutParserTest {
         assertEquals(true, SongAboutParser.isPlayOrViewCountText("7.2 lakh views"))
         assertEquals(false, SongAboutParser.isPlayOrViewCountText("Kumar Sanu"))
 
-        val tracks = listOf(
-            MusicCatalogTrack(
-                provider = MusicProvider.YOUTUBE_MUSIC,
-                providerId = "vid11111111",
-                title = "One",
-                playCount = "12M",
-                playability = TrackPlayability.PLAYABLE,
-                sourceUrl = "https://www.youtube.com/watch?v=vid11111111",
-            ),
-            MusicCatalogTrack(
-                provider = MusicProvider.YOUTUBE_MUSIC,
-                providerId = "vid22222222",
-                title = "Two",
-                playCount = "4.5M",
-                playability = TrackPlayability.PLAYABLE,
-                sourceUrl = "https://www.youtube.com/watch?v=vid22222222",
-            ),
-            MusicCatalogTrack(
-                provider = MusicProvider.YOUTUBE_MUSIC,
-                providerId = "vid33333333",
-                title = "Three",
-                playCount = "800K",
-                playability = TrackPlayability.PLAYABLE,
-                sourceUrl = "https://www.youtube.com/watch?v=vid33333333",
-            ),
-        )
+        val tracks =
+            listOf(
+                MusicCatalogTrack(
+                    provider = MusicProvider.YOUTUBE_MUSIC,
+                    providerId = "vid11111111",
+                    title = "One",
+                    playCount = "12M",
+                    playability = TrackPlayability.PLAYABLE,
+                    sourceUrl = "https://www.youtube.com/watch?v=vid11111111",
+                ),
+                MusicCatalogTrack(
+                    provider = MusicProvider.YOUTUBE_MUSIC,
+                    providerId = "vid22222222",
+                    title = "Two",
+                    playCount = "4.5M",
+                    playability = TrackPlayability.PLAYABLE,
+                    sourceUrl = "https://www.youtube.com/watch?v=vid22222222",
+                ),
+                MusicCatalogTrack(
+                    provider = MusicProvider.YOUTUBE_MUSIC,
+                    providerId = "vid33333333",
+                    title = "Three",
+                    playCount = "800K",
+                    playability = TrackPlayability.PLAYABLE,
+                    sourceUrl = "https://www.youtube.com/watch?v=vid33333333",
+                ),
+            )
         assertEquals("17M", SongAboutParser.sumAlbumListening(tracks))
         assertNull(
             SongAboutParser.sumAlbumListening(
@@ -66,7 +66,8 @@ class SongAboutParserTest {
 
     @Test
     fun parseWatchHtmlExtractsViewsLikesReleaseDateAndSkipsStubObjects() {
-        val html = """
+        val html =
+            """
             <html><head><script>
             var ytInitialPlayerResponse = {};
             var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abcdefghijk","viewCount":"2345678","shortDescription":"Provided to YouTube\n\nReleased on: 2021-07-16 · Tips\nAuto-generated"}};
@@ -77,7 +78,7 @@ class SongAboutParserTest {
               ]}}}}
             ]}}}}};
             </script></head></html>
-        """.trimIndent()
+            """.trimIndent()
 
         val parsed = SongAboutParser.parseWatchHtml(html, "abcdefghijk")!!
         assertEquals("2021-07-16", parsed.releaseDate)
@@ -93,7 +94,8 @@ class SongAboutParserTest {
 
     @Test
     fun parseCreditsJsonExtractsPerformedWrittenProducedOnly() {
-        val json = """
+        val json =
+            """
             {
               "contents": {
                 "singleColumnBrowseResultsRenderer": {
@@ -114,7 +116,7 @@ class SongAboutParserTest {
                 }
               }
             }
-        """.trimIndent()
+            """.trimIndent()
 
         val credits = SongAboutParser.parseCreditsJson(json)
         assertEquals("Alka Yagnik, Kumar Sanu", credits.performedBy)
@@ -124,7 +126,8 @@ class SongAboutParserTest {
 
     @Test
     fun extractAlbumAndCreditsEndpointFromNextJson() {
-        val nextJson = """
+        val nextJson =
+            """
             {
               "contents": {
                 "singleColumnMusicWatchNextResultsRenderer": {
@@ -176,12 +179,15 @@ class SongAboutParserTest {
                 }
               }
             }
-        """.trimIndent()
+            """.trimIndent()
 
         val nextInfo = SongAboutParser.extractFromNextJson(nextJson, "vid12345678")
         assertEquals("Aashiqui 2", nextInfo.albumTitle)
         assertEquals("2013", nextInfo.releaseYear)
-        assertEquals("vid12345678", SongAboutParser.extractYouTubeVideoId("https://www.youtube.com/watch?v=vid12345678"))
+        assertEquals(
+            "vid12345678",
+            SongAboutParser.extractYouTubeVideoId("https://www.youtube.com/watch?v=vid12345678"),
+        )
 
         val endpoint = SongAboutParser.findCreditsBrowseEndpoint(nextJson, "vid12345678")
         assertEquals("MPTCvid12345678", endpoint?.first)

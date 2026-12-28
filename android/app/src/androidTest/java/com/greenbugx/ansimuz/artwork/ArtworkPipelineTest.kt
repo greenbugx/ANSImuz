@@ -38,7 +38,6 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class ArtworkPipelineTest {
-
     @get:Rule
     val composeRule = createComposeRule()
 
@@ -84,25 +83,27 @@ class ArtworkPipelineTest {
     @Test
     fun modelsPreserveHighResArtworkAndImageLoaderHasBoundedCaches() {
         val highRes = "https://yt3.googleusercontent.com/cover=w1200-h1200-l90-rj"
-        val searchEntry = MusicSearchResult(
-            providerId = "v1",
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            title = "Song",
-            artists = listOf("Artist"),
-            artworkUrl = highRes,
-            sourceUrl = "https://www.youtube.com/watch?v=v1",
-            playability = TrackPlayability.PLAYABLE,
-        ).toQueueEntry()
+        val searchEntry =
+            MusicSearchResult(
+                providerId = "v1",
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                title = "Song",
+                artists = listOf("Artist"),
+                artworkUrl = highRes,
+                sourceUrl = "https://www.youtube.com/watch?v=v1",
+                playability = TrackPlayability.PLAYABLE,
+            ).toQueueEntry()
         assertEquals(highRes, searchEntry?.artworkUri)
 
-        val catalogEntry = MusicCatalogTrack(
-            provider = MusicProvider.YOUTUBE_MUSIC,
-            providerId = "v2",
-            title = "Track",
-            artworkUrl = highRes,
-            sourceUrl = "https://www.youtube.com/watch?v=v2",
-            playability = TrackPlayability.PLAYABLE,
-        ).toQueueEntry()
+        val catalogEntry =
+            MusicCatalogTrack(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "v2",
+                title = "Track",
+                artworkUrl = highRes,
+                sourceUrl = "https://www.youtube.com/watch?v=v2",
+                playability = TrackPlayability.PLAYABLE,
+            ).toQueueEntry()
         assertEquals(highRes, catalogEntry?.artworkUri)
 
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
@@ -135,8 +136,10 @@ class ArtworkPipelineTest {
 
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as AnsimuzApplication
         val searchClient = MusicSearchClient(app.musicBackend)
-        val resp = searchClient.searchTracks("never gonna give you up", MusicProvider.YOUTUBE_MUSIC, 3)
-            .get(30, TimeUnit.SECONDS)
+        val resp =
+            searchClient
+                .searchTracks("never gonna give you up", MusicProvider.YOUTUBE_MUSIC, 3)
+                .get(30, TimeUnit.SECONDS)
         assertTrue("Search failed: ${resp.error}", resp.isSuccess && resp.results.isNotEmpty())
         val rawUrl = resp.results.firstNotNullOfOrNull { it.artworkUrl }
         assertNotNull("Expected artworkUrl on search result", rawUrl)
@@ -146,26 +149,30 @@ class ArtworkPipelineTest {
         val loader = app.imageLoader
 
         runBlocking {
-            val smallResult = loader.execute(
-                ImageRequest.Builder(app)
-                    .data(smallUrl)
-                    .memoryCacheKey(smallUrl)
-                    .diskCacheKey(smallUrl)
-                    .size(Size(ArtworkSizeTier.SMALL.targetPx, ArtworkSizeTier.SMALL.targetPx))
-                    .precision(Precision.INEXACT)
-                    .build(),
-            ) as SuccessResult
+            val smallResult =
+                loader.execute(
+                    ImageRequest
+                        .Builder(app)
+                        .data(smallUrl)
+                        .memoryCacheKey(smallUrl)
+                        .diskCacheKey(smallUrl)
+                        .size(Size(ArtworkSizeTier.SMALL.targetPx, ArtworkSizeTier.SMALL.targetPx))
+                        .precision(Precision.INEXACT)
+                        .build(),
+                ) as SuccessResult
             val smallBmp = (smallResult.drawable as BitmapDrawable).bitmap
 
-            val heroResult = loader.execute(
-                ImageRequest.Builder(app)
-                    .data(heroUrl)
-                    .memoryCacheKey(heroUrl)
-                    .diskCacheKey(heroUrl)
-                    .size(Size(ArtworkSizeTier.HERO.targetPx, ArtworkSizeTier.HERO.targetPx))
-                    .precision(Precision.INEXACT)
-                    .build(),
-            ) as SuccessResult
+            val heroResult =
+                loader.execute(
+                    ImageRequest
+                        .Builder(app)
+                        .data(heroUrl)
+                        .memoryCacheKey(heroUrl)
+                        .diskCacheKey(heroUrl)
+                        .size(Size(ArtworkSizeTier.HERO.targetPx, ArtworkSizeTier.HERO.targetPx))
+                        .precision(Precision.INEXACT)
+                        .build(),
+                ) as SuccessResult
             val heroBmp = (heroResult.drawable as BitmapDrawable).bitmap
 
             // Verify hero artwork decoded genuinely high-resolution while small stayed compact.
@@ -174,15 +181,17 @@ class ArtworkPipelineTest {
             assertTrue("Expected distinct URLs for SMALL vs HERO", smallUrl != heroUrl)
 
             // Re-requesting HERO must hit Coil memory cache immediately.
-            val cached = loader.execute(
-                ImageRequest.Builder(app)
-                    .data(heroUrl)
-                    .memoryCacheKey(heroUrl)
-                    .diskCacheKey(heroUrl)
-                    .size(Size(ArtworkSizeTier.HERO.targetPx, ArtworkSizeTier.HERO.targetPx))
-                    .precision(Precision.INEXACT)
-                    .build(),
-            ) as SuccessResult
+            val cached =
+                loader.execute(
+                    ImageRequest
+                        .Builder(app)
+                        .data(heroUrl)
+                        .memoryCacheKey(heroUrl)
+                        .diskCacheKey(heroUrl)
+                        .size(Size(ArtworkSizeTier.HERO.targetPx, ArtworkSizeTier.HERO.targetPx))
+                        .precision(Precision.INEXACT)
+                        .build(),
+                ) as SuccessResult
             assertEquals("MEMORY_CACHE", cached.dataSource.name)
             android.util.Log.i(
                 "ArtworkPipelineTest",

@@ -280,7 +280,6 @@ data class SearchHistoryEntity(
 
 @Dao
 interface ListeningHistoryDao {
-
     @Upsert
     suspend fun upsertTrack(track: TrackEntity)
 
@@ -291,7 +290,10 @@ interface ListeningHistoryDao {
      * Atomically refreshes the song details and appends exactly one listen.
      */
     @Transaction
-    suspend fun recordPlay(track: TrackEntity, playedAtEpochMs: Long) {
+    suspend fun recordPlay(
+        track: TrackEntity,
+        playedAtEpochMs: Long,
+    ) {
         upsertTrack(track)
         insertPlay(PlayEntity(videoId = track.videoId, playedAtEpochMs = playedAtEpochMs))
     }
@@ -317,7 +319,10 @@ interface ListeningHistoryDao {
             "GROUP BY p.videoId " +
             "ORDER BY playCount DESC, lastPlayedAtEpochMs DESC LIMIT :limit",
     )
-    suspend fun speedDial(sinceEpochMs: Long, limit: Int): List<TrackPlayRow>
+    suspend fun speedDial(
+        sinceEpochMs: Long,
+        limit: Int,
+    ): List<TrackPlayRow>
 
     /** Recently played: latest listens, each song appearing only once. */
     @Query(
@@ -349,7 +354,11 @@ interface ListeningHistoryDao {
             "HAVING COUNT(p.id) >= :minPlays " +
             "ORDER BY playCount DESC, lastPlayedAtEpochMs DESC LIMIT :limit",
     )
-    suspend fun onRepeat(sinceEpochMs: Long, minPlays: Int, limit: Int): List<TrackPlayRow>
+    suspend fun onRepeat(
+        sinceEpochMs: Long,
+        minPlays: Int,
+        limit: Int,
+    ): List<TrackPlayRow>
 
     /**
      * Forgotten favourites: songs with at least [minPlays] plays overall that
@@ -363,7 +372,11 @@ interface ListeningHistoryDao {
             "HAVING COUNT(p.id) >= :minPlays AND MAX(p.playedAtEpochMs) < :beforeEpochMs " +
             "ORDER BY playCount DESC, lastPlayedAtEpochMs DESC LIMIT :limit",
     )
-    suspend fun forgottenFavourites(beforeEpochMs: Long, minPlays: Int, limit: Int): List<TrackPlayRow>
+    suspend fun forgottenFavourites(
+        beforeEpochMs: Long,
+        minPlays: Int,
+        limit: Int,
+    ): List<TrackPlayRow>
 
     @Upsert
     suspend fun upsertMapping(mapping: TrackMappingEntity)
@@ -400,7 +413,10 @@ interface ListeningHistoryDao {
             "GROUP BY t.artist " +
             "ORDER BY playCount DESC, lastPlayedAtEpochMs DESC LIMIT :limit",
     )
-    suspend fun topArtists(sinceEpochMs: Long, limit: Int): List<ArtistPlayRow>
+    suspend fun topArtists(
+        sinceEpochMs: Long,
+        limit: Int,
+    ): List<ArtistPlayRow>
 
     @Query("SELECT COUNT(*) FROM track_mapping")
     suspend fun mappingCount(): Int
@@ -495,16 +511,25 @@ interface ListeningHistoryDao {
     suspend fun maxPositionForCustomPlaylist(playlistId: String): Int
 
     @Query("SELECT COUNT(*) FROM custom_playlist_track WHERE playlistId = :playlistId AND trackKey = :trackKey")
-    suspend fun countCustomPlaylistTrack(playlistId: String, trackKey: String): Int
+    suspend fun countCustomPlaylistTrack(
+        playlistId: String,
+        trackKey: String,
+    ): Int
 
     @Insert
     suspend fun insertCustomPlaylistTrack(track: CustomPlaylistTrackEntity)
 
     @Query("UPDATE custom_playlist SET updatedAtEpochMs = :updatedAtEpochMs WHERE playlistId = :playlistId")
-    suspend fun touchCustomPlaylist(playlistId: String, updatedAtEpochMs: Long)
+    suspend fun touchCustomPlaylist(
+        playlistId: String,
+        updatedAtEpochMs: Long,
+    )
 
     @Transaction
-    suspend fun addTrackToCustomPlaylist(track: CustomPlaylistTrackEntity, nowMs: Long): Boolean {
+    suspend fun addTrackToCustomPlaylist(
+        track: CustomPlaylistTrackEntity,
+        nowMs: Long,
+    ): Boolean {
         if (countCustomPlaylistTrack(track.playlistId, track.trackKey) > 0) return false
         val nextPos = maxPositionForCustomPlaylist(track.playlistId) + 1
         insertCustomPlaylistTrack(track.copy(position = nextPos, addedAtEpochMs = nowMs))
@@ -513,7 +538,10 @@ interface ListeningHistoryDao {
     }
 
     @Query("DELETE FROM custom_playlist_track WHERE playlistId = :playlistId AND trackKey = :trackKey")
-    suspend fun removeTrackFromCustomPlaylist(playlistId: String, trackKey: String)
+    suspend fun removeTrackFromCustomPlaylist(
+        playlistId: String,
+        trackKey: String,
+    )
 
     @Query("SELECT * FROM liked_album ORDER BY likedAtEpochMs DESC")
     fun observeLikedAlbums(): Flow<List<LikedAlbumEntity>>
@@ -541,7 +569,10 @@ interface ListeningHistoryDao {
             "ORDER BY selectedAtEpochMs DESC, selectionSeq DESC " +
             "LIMIT :limit",
     )
-    fun observeSearchHistory(mediaType: String, limit: Int): Flow<List<SearchHistoryEntity>>
+    fun observeSearchHistory(
+        mediaType: String,
+        limit: Int,
+    ): Flow<List<SearchHistoryEntity>>
 
     @Query(
         "SELECT * FROM search_history " +
@@ -549,7 +580,10 @@ interface ListeningHistoryDao {
             "ORDER BY selectedAtEpochMs DESC, selectionSeq DESC " +
             "LIMIT :limit",
     )
-    suspend fun searchHistorySnapshot(mediaType: String, limit: Int): List<SearchHistoryEntity>
+    suspend fun searchHistorySnapshot(
+        mediaType: String,
+        limit: Int,
+    ): List<SearchHistoryEntity>
 
     @Query("SELECT * FROM search_history WHERE historyKey = :historyKey LIMIT 1")
     suspend fun searchHistoryForKey(historyKey: String): SearchHistoryEntity?
@@ -570,7 +604,10 @@ interface ListeningHistoryDao {
     suspend fun trimSearchHistoryTo(maxEntries: Int)
 
     @Transaction
-    suspend fun recordSearchHistoryEntry(entry: SearchHistoryEntity, maxEntries: Int) {
+    suspend fun recordSearchHistoryEntry(
+        entry: SearchHistoryEntity,
+        maxEntries: Int,
+    ) {
         val safeLimit = maxEntries.coerceAtLeast(1)
         val existing = searchHistoryForKey(entry.historyKey)
         val merged = if (existing != null) mergeSearchHistoryEntity(existing, entry) else entry
@@ -611,7 +648,6 @@ interface ListeningHistoryDao {
     exportSchema = true,
 )
 abstract class ListeningHistoryDatabase : RoomDatabase() {
-
     abstract fun listeningHistoryDao(): ListeningHistoryDao
 
     companion object {
@@ -621,197 +657,215 @@ abstract class ListeningHistoryDatabase : RoomDatabase() {
          * Adds provider mappings and the Home feed snapshot. Existing `track`
          * and `play` rows are kept exactly as they are; nothing destructive.
          */
-        val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `track_mapping` (" +
-                        "`monochromeId` TEXT NOT NULL, " +
-                        "`videoId` TEXT NOT NULL, " +
-                        "`title` TEXT NOT NULL, " +
-                        "`artist` TEXT NOT NULL, " +
-                        "`isrc` TEXT, " +
-                        "`score` REAL NOT NULL, " +
-                        "`matchedAtEpochMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`monochromeId`))",
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_track_mapping_videoId` ON `track_mapping` (`videoId`)")
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `feed_snapshot` (" +
-                        "`id` INTEGER NOT NULL, " +
-                        "`seedFingerprint` TEXT NOT NULL, " +
-                        "`fetchedAtEpochMs` INTEGER NOT NULL, " +
-                        "`expiresAtEpochMs` INTEGER NOT NULL, " +
-                        "`payloadJson` TEXT NOT NULL, " +
-                        "PRIMARY KEY(`id`))",
-                )
+        val MIGRATION_1_2 =
+            object : Migration(1, 2) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `track_mapping` (" +
+                            "`monochromeId` TEXT NOT NULL, " +
+                            "`videoId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`artist` TEXT NOT NULL, " +
+                            "`isrc` TEXT, " +
+                            "`score` REAL NOT NULL, " +
+                            "`matchedAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`monochromeId`))",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_track_mapping_videoId` ON `track_mapping` (`videoId`)",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `feed_snapshot` (" +
+                            "`id` INTEGER NOT NULL, " +
+                            "`seedFingerprint` TEXT NOT NULL, " +
+                            "`fetchedAtEpochMs` INTEGER NOT NULL, " +
+                            "`expiresAtEpochMs` INTEGER NOT NULL, " +
+                            "`payloadJson` TEXT NOT NULL, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                }
             }
-        }
 
         /**
          * Adds persisted Monochrome-to-YouTube album mappings and the lazily
          * populated album metadata cache. Listening history and the feed
          * snapshot from version 2 are preserved unchanged.
          */
-        val MIGRATION_2_3 = object : Migration(2, 3) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `album_mapping` (" +
-                        "`monochromeId` TEXT NOT NULL, " +
-                        "`albumId` TEXT NOT NULL, " +
-                        "`title` TEXT NOT NULL, " +
-                        "`artist` TEXT NOT NULL, " +
-                        "`score` REAL NOT NULL, " +
-                        "`matchedAtEpochMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`monochromeId`))",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_album_mapping_albumId` ON `album_mapping` (`albumId`)",
-                )
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `album_cache` (" +
-                        "`albumId` TEXT NOT NULL, " +
-                        "`payloadJson` TEXT NOT NULL, " +
-                        "`fetchedAtEpochMs` INTEGER NOT NULL, " +
-                        "`expiresAtEpochMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`albumId`))",
-                )
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `monochrome_album` (" +
-                        "`monochromeId` TEXT NOT NULL, " +
-                        "`title` TEXT NOT NULL, " +
-                        "`artist` TEXT NOT NULL, " +
-                        "`artworkUrl` TEXT NOT NULL, " +
-                        "`trackCount` INTEGER, " +
-                        "`releaseDate` TEXT, " +
-                        "`releaseType` TEXT, " +
-                        "`discoveredAtEpochMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`monochromeId`))",
-                )
+        val MIGRATION_2_3 =
+            object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `album_mapping` (" +
+                            "`monochromeId` TEXT NOT NULL, " +
+                            "`albumId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`artist` TEXT NOT NULL, " +
+                            "`score` REAL NOT NULL, " +
+                            "`matchedAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`monochromeId`))",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_album_mapping_albumId` ON `album_mapping` (`albumId`)",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `album_cache` (" +
+                            "`albumId` TEXT NOT NULL, " +
+                            "`payloadJson` TEXT NOT NULL, " +
+                            "`fetchedAtEpochMs` INTEGER NOT NULL, " +
+                            "`expiresAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`albumId`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `monochrome_album` (" +
+                            "`monochromeId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`artist` TEXT NOT NULL, " +
+                            "`artworkUrl` TEXT NOT NULL, " +
+                            "`trackCount` INTEGER, " +
+                            "`releaseDate` TEXT, " +
+                            "`releaseType` TEXT, " +
+                            "`discoveredAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`monochromeId`))",
+                    )
+                }
             }
-        }
 
         /**
          * Adds Library tables for liked songs, custom playlists + tracks,
          * liked albums, and liked playlists. All version 3 data is preserved.
          */
-        val MIGRATION_3_4 = object : Migration(3, 4) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `liked_song` (" +
-                        "`trackKey` TEXT NOT NULL, " +
-                        "`videoId` TEXT, " +
-                        "`title` TEXT NOT NULL, " +
-                        "`artist` TEXT NOT NULL, " +
-                        "`album` TEXT, " +
-                        "`artworkUrl` TEXT, " +
-                        "`sourceUrl` TEXT, " +
-                        "`durationMs` INTEGER, " +
-                        "`likedAtEpochMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`trackKey`))",
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_liked_song_likedAtEpochMs` ON `liked_song` (`likedAtEpochMs`)")
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `custom_playlist` (" +
-                        "`playlistId` TEXT NOT NULL, " +
-                        "`name` TEXT NOT NULL, " +
-                        "`customCoverPath` TEXT, " +
-                        "`gradientIndex` INTEGER NOT NULL, " +
-                        "`createdAtEpochMs` INTEGER NOT NULL, " +
-                        "`updatedAtEpochMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`playlistId`))",
-                )
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `custom_playlist_track` (" +
-                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
-                        "`playlistId` TEXT NOT NULL, " +
-                        "`trackKey` TEXT NOT NULL, " +
-                        "`videoId` TEXT, " +
-                        "`title` TEXT NOT NULL, " +
-                        "`artist` TEXT NOT NULL, " +
-                        "`album` TEXT, " +
-                        "`artworkUrl` TEXT, " +
-                        "`sourceUrl` TEXT, " +
-                        "`durationMs` INTEGER, " +
-                        "`position` INTEGER NOT NULL, " +
-                        "`addedAtEpochMs` INTEGER NOT NULL)",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_custom_playlist_track_playlistId` " +
-                        "ON `custom_playlist_track` (`playlistId`)",
-                )
-                db.execSQL(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_custom_playlist_track_playlistId_trackKey` " +
-                        "ON `custom_playlist_track` (`playlistId`, `trackKey`)",
-                )
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `liked_album` (" +
-                        "`albumId` TEXT NOT NULL, " +
-                        "`title` TEXT NOT NULL, " +
-                        "`artist` TEXT NOT NULL, " +
-                        "`artworkUrl` TEXT, " +
-                        "`year` TEXT, " +
-                        "`trackCount` INTEGER, " +
-                        "`likedAtEpochMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`albumId`))",
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_liked_album_likedAtEpochMs` ON `liked_album` (`likedAtEpochMs`)")
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `liked_playlist` (" +
-                        "`playlistId` TEXT NOT NULL, " +
-                        "`title` TEXT NOT NULL, " +
-                        "`owner` TEXT, " +
-                        "`artworkUrl` TEXT, " +
-                        "`trackCount` INTEGER, " +
-                        "`likedAtEpochMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`playlistId`))",
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_liked_playlist_likedAtEpochMs` ON `liked_playlist` (`likedAtEpochMs`)")
+        val MIGRATION_3_4 =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `liked_song` (" +
+                            "`trackKey` TEXT NOT NULL, " +
+                            "`videoId` TEXT, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`artist` TEXT NOT NULL, " +
+                            "`album` TEXT, " +
+                            "`artworkUrl` TEXT, " +
+                            "`sourceUrl` TEXT, " +
+                            "`durationMs` INTEGER, " +
+                            "`likedAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`trackKey`))",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_liked_song_likedAtEpochMs` " +
+                            "ON `liked_song` (`likedAtEpochMs`)",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `custom_playlist` (" +
+                            "`playlistId` TEXT NOT NULL, " +
+                            "`name` TEXT NOT NULL, " +
+                            "`customCoverPath` TEXT, " +
+                            "`gradientIndex` INTEGER NOT NULL, " +
+                            "`createdAtEpochMs` INTEGER NOT NULL, " +
+                            "`updatedAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`playlistId`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `custom_playlist_track` (" +
+                            "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                            "`playlistId` TEXT NOT NULL, " +
+                            "`trackKey` TEXT NOT NULL, " +
+                            "`videoId` TEXT, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`artist` TEXT NOT NULL, " +
+                            "`album` TEXT, " +
+                            "`artworkUrl` TEXT, " +
+                            "`sourceUrl` TEXT, " +
+                            "`durationMs` INTEGER, " +
+                            "`position` INTEGER NOT NULL, " +
+                            "`addedAtEpochMs` INTEGER NOT NULL)",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_custom_playlist_track_playlistId` " +
+                            "ON `custom_playlist_track` (`playlistId`)",
+                    )
+                    db.execSQL(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS `index_custom_playlist_track_playlistId_trackKey` " +
+                            "ON `custom_playlist_track` (`playlistId`, `trackKey`)",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `liked_album` (" +
+                            "`albumId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`artist` TEXT NOT NULL, " +
+                            "`artworkUrl` TEXT, " +
+                            "`year` TEXT, " +
+                            "`trackCount` INTEGER, " +
+                            "`likedAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`albumId`))",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_liked_album_likedAtEpochMs` " +
+                            "ON `liked_album` (`likedAtEpochMs`)",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `liked_playlist` (" +
+                            "`playlistId` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`owner` TEXT, " +
+                            "`artworkUrl` TEXT, " +
+                            "`trackCount` INTEGER, " +
+                            "`likedAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`playlistId`))",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_liked_playlist_likedAtEpochMs` " +
+                            "ON `liked_playlist` (`likedAtEpochMs`)",
+                    )
+                }
             }
-        }
 
         /**
          * Adds persistent Search History storage (`search_history`) indexed for
          * chronological recency queries while keeping all version 4 tables intact.
          */
-        val MIGRATION_4_5 = object : Migration(4, 5) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `search_history` (" +
-                        "`historyKey` TEXT NOT NULL, " +
-                        "`mediaType` TEXT NOT NULL, " +
-                        "`provider` TEXT NOT NULL, " +
-                        "`entityId` TEXT, " +
-                        "`title` TEXT NOT NULL, " +
-                        "`artistsJson` TEXT NOT NULL, " +
-                        "`album` TEXT, " +
-                        "`durationMs` INTEGER, " +
-                        "`artworkUrl` TEXT, " +
-                        "`sourceUrl` TEXT, " +
-                        "`selectedAtEpochMs` INTEGER NOT NULL, " +
-                        "`selectionSeq` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`historyKey`))",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_search_history_selectedAtEpochMs_selectionSeq` " +
-                        "ON `search_history` (`selectedAtEpochMs`, `selectionSeq`)",
-                )
-                db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_search_history_mediaType` " +
-                        "ON `search_history` (`mediaType`)",
-                )
+        val MIGRATION_4_5 =
+            object : Migration(4, 5) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `search_history` (" +
+                            "`historyKey` TEXT NOT NULL, " +
+                            "`mediaType` TEXT NOT NULL, " +
+                            "`provider` TEXT NOT NULL, " +
+                            "`entityId` TEXT, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`artistsJson` TEXT NOT NULL, " +
+                            "`album` TEXT, " +
+                            "`durationMs` INTEGER, " +
+                            "`artworkUrl` TEXT, " +
+                            "`sourceUrl` TEXT, " +
+                            "`selectedAtEpochMs` INTEGER NOT NULL, " +
+                            "`selectionSeq` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`historyKey`))",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_search_history_selectedAtEpochMs_selectionSeq` " +
+                            "ON `search_history` (`selectedAtEpochMs`, `selectionSeq`)",
+                    )
+                    db.execSQL(
+                        "CREATE INDEX IF NOT EXISTS `index_search_history_mediaType` " +
+                            "ON `search_history` (`mediaType`)",
+                    )
+                }
             }
-        }
 
         @Volatile
         private var instance: ListeningHistoryDatabase? = null
 
-        fun getInstance(context: Context): ListeningHistoryDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(
-                context.applicationContext,
-                ListeningHistoryDatabase::class.java,
-                DB_NAME,
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                .build().also { instance = it }
-        }
+        fun getInstance(context: Context): ListeningHistoryDatabase =
+            instance ?: synchronized(this) {
+                instance ?: Room
+                    .databaseBuilder(
+                        context.applicationContext,
+                        ListeningHistoryDatabase::class.java,
+                        DB_NAME,
+                    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .build()
+                    .also { instance = it }
+            }
     }
 }

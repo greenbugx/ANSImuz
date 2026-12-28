@@ -57,40 +57,43 @@ object AnsimuzMotion {
     val EmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val ExitEasing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
 
-    const val QuickDurationMs = 160
-    const val StandardDurationMs = 240
-    const val SlowDurationMs = 360
+    const val QUICK_DURATION_MS = 160
+    const val STANDARD_DURATION_MS = 240
+    const val SLOW_DURATION_MS = 360
 
-    val PlayerSheetSpring = spring<Float>(
-        dampingRatio = 0.88f,
-        stiffness = Spring.StiffnessMediumLow,
-    )
+    val PlayerSheetSpring =
+        spring<Float>(
+            dampingRatio = 0.88f,
+            stiffness = Spring.StiffnessMediumLow,
+        )
 
-    val PanelExpandSpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-    )
+    val PanelExpandSpring =
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        )
 
-    val SelectionSpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMedium,
-    )
+    val SelectionSpring =
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        )
 
-    fun <T> sizeChangeSpring(): FiniteAnimationSpec<T> = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-    )
+    fun <T> sizeChangeSpring(): FiniteAnimationSpec<T> =
+        spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        )
 
-    fun <T> standardTween(durationMs: Int = StandardDurationMs): TweenSpec<T> =
+    fun <T> standardTween(durationMs: Int = STANDARD_DURATION_MS): TweenSpec<T> =
         tween(durationMillis = durationMs, easing = StandardEasing)
 
-    fun <T> quickTween(): TweenSpec<T> =
-        tween(durationMillis = QuickDurationMs, easing = EmphasizedEasing)
+    fun <T> quickTween(): TweenSpec<T> = tween(durationMillis = QUICK_DURATION_MS, easing = EmphasizedEasing)
 
-    fun <T> colorTween(durationMs: Int = QuickDurationMs): TweenSpec<T> =
+    fun <T> colorTween(durationMs: Int = QUICK_DURATION_MS): TweenSpec<T> =
         tween(durationMillis = durationMs, easing = StandardEasing)
 
-    fun <T> exitTween(durationMs: Int = QuickDurationMs): TweenSpec<T> =
+    fun <T> exitTween(durationMs: Int = QUICK_DURATION_MS): TweenSpec<T> =
         tween(durationMillis = durationMs, easing = ExitEasing)
 }
 
@@ -99,13 +102,14 @@ internal val LocalReducedMotion = staticCompositionLocalOf<Boolean?> { null }
 private fun queryReducedMotion(context: Context): Boolean {
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
     val isLowRam = am?.isLowRamDevice == true
-    val animScale = runCatching {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        )
-    }.getOrDefault(1f)
+    val animScale =
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        }.getOrDefault(1f)
     return isLowRam || animScale <= 0f
 }
 
@@ -120,11 +124,12 @@ internal fun rememberObservedReducedMotion(): Boolean {
     DisposableEffect(context) {
         val resolver = context.contentResolver
         val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                reduced = queryReducedMotion(context)
+        val observer =
+            object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    reduced = queryReducedMotion(context)
+                }
             }
-        }
         try {
             resolver.registerContentObserver(uri, false, observer)
         } catch (_: Throwable) {
@@ -159,22 +164,25 @@ fun Modifier.pressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.94f,
     enabled: Boolean = true,
-): Modifier = this then PressScaleElement(
-    interactionSource = interactionSource,
-    pressedScale = pressedScale,
-    enabled = enabled,
-)
+): Modifier =
+    this then
+        PressScaleElement(
+            interactionSource = interactionSource,
+            pressedScale = pressedScale,
+            enabled = enabled,
+        )
 
 private data class PressScaleElement(
     val interactionSource: InteractionSource,
     val pressedScale: Float,
     val enabled: Boolean,
 ) : ModifierNodeElement<PressScaleNode>() {
-    override fun create(): PressScaleNode = PressScaleNode(
-        interactionSource = interactionSource,
-        pressedScale = pressedScale,
-        enabled = enabled,
-    )
+    override fun create(): PressScaleNode =
+        PressScaleNode(
+            interactionSource = interactionSource,
+            pressedScale = pressedScale,
+            enabled = enabled,
+        )
 
     override fun update(node: PressScaleNode) {
         node.update(
@@ -192,7 +200,6 @@ private class PressScaleNode(
 ) : Modifier.Node(),
     LayoutModifierNode,
     CompositionLocalConsumerModifierNode {
-
     private val scale = Animatable(1f)
     private var isPressed = false
     private var collectorJob: Job? = null
@@ -234,39 +241,42 @@ private class PressScaleNode(
     private fun startCollecting() {
         collectorJob?.cancel()
         val source = interactionSource
-        collectorJob = coroutineScope.launch {
-            val activePresses = ArrayList<PressInteraction.Press>(2)
-            source.interactions.collect { interaction ->
-                when (interaction) {
-                    is PressInteraction.Press -> activePresses.add(interaction)
-                    is PressInteraction.Release -> activePresses.remove(interaction.press)
-                    is PressInteraction.Cancel -> activePresses.remove(interaction.press)
-                }
-                val nowPressed = activePresses.isNotEmpty()
-                if (nowPressed != isPressed) {
-                    isPressed = nowPressed
-                    syncAnimation()
+        collectorJob =
+            coroutineScope.launch {
+                val activePresses = ArrayList<PressInteraction.Press>(2)
+                source.interactions.collect { interaction ->
+                    when (interaction) {
+                        is PressInteraction.Press -> activePresses.add(interaction)
+                        is PressInteraction.Release -> activePresses.remove(interaction.press)
+                        is PressInteraction.Cancel -> activePresses.remove(interaction.press)
+                    }
+                    val nowPressed = activePresses.isNotEmpty()
+                    if (nowPressed != isPressed) {
+                        isPressed = nowPressed
+                        syncAnimation()
+                    }
                 }
             }
-        }
     }
 
     private fun syncAnimation() {
-        val reducedMotion = currentValueOf(LocalReducedMotion)
-            ?: queryReducedMotion(currentValueOf(LocalContext))
+        val reducedMotion =
+            currentValueOf(LocalReducedMotion)
+                ?: queryReducedMotion(currentValueOf(LocalContext))
         val target = if (enabled && isPressed && !reducedMotion) pressedScale else 1f
         if (scale.targetValue == target) return
         animJob?.cancel()
-        animJob = coroutineScope.launch {
-            if (reducedMotion) {
-                scale.snapTo(target)
-            } else {
-                scale.animateTo(
-                    targetValue = target,
-                    animationSpec = AnsimuzMotion.SelectionSpring,
-                )
+        animJob =
+            coroutineScope.launch {
+                if (reducedMotion) {
+                    scale.snapTo(target)
+                } else {
+                    scale.animateTo(
+                        targetValue = target,
+                        animationSpec = AnsimuzMotion.SelectionSpring,
+                    )
+                }
             }
-        }
     }
 
     override fun MeasureScope.measure(
@@ -295,27 +305,31 @@ fun Modifier.shimmerSweep(
     shineColor: Color,
     bandWidth: Dp = 150.dp,
     sweepSpan: Dp = 420.dp,
-): Modifier = this.drawWithCache {
-    val bandPx = bandWidth.toPx().coerceAtLeast(1f)
-    val spanPx = sweepSpan.toPx().coerceAtLeast(bandPx)
-    val brush = Brush.horizontalGradient(
-        colors = listOf(Color.Transparent, shineColor, Color.Transparent),
-        startX = 0f,
-        endX = bandPx,
-    )
-    onDrawBehind {
-        drawRect(color = baseColor)
-        val p = progressProvider().coerceIn(0f, 1f)
-        val startX = -bandPx + (spanPx + bandPx * 2f) * p
-        translate(left = startX) {
-            drawRect(
-                brush = brush,
-                topLeft = androidx.compose.ui.geometry.Offset.Zero,
-                size = androidx.compose.ui.geometry.Size(bandPx, size.height),
+): Modifier =
+    this.drawWithCache {
+        val bandPx = bandWidth.toPx().coerceAtLeast(1f)
+        val spanPx = sweepSpan.toPx().coerceAtLeast(bandPx)
+        val brush =
+            Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, shineColor, Color.Transparent),
+                startX = 0f,
+                endX = bandPx,
             )
+        onDrawBehind {
+            drawRect(color = baseColor)
+            val p = progressProvider().coerceIn(0f, 1f)
+            val startX = -bandPx + (spanPx + bandPx * 2f) * p
+            translate(left = startX) {
+                drawRect(
+                    brush = brush,
+                    topLeft = androidx.compose.ui.geometry.Offset.Zero,
+                    size =
+                        androidx.compose.ui.geometry
+                            .Size(bandPx, size.height),
+                )
+            }
         }
     }
-}
 
 fun HapticFeedback.performSubtleTick() {
     performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -335,25 +349,27 @@ fun Modifier.fadingHorizontalEdges(edgeWidth: Dp = 14.dp): Modifier =
         .drawWithCache {
             val edgePx = edgeWidth.toPx().coerceAtMost(size.width * 0.2f)
             val canDrawEdges = edgePx > 0f && size.width > edgePx * 2f
-            val leftBrush = if (canDrawEdges) {
-                Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, Color.Black),
-                    startX = 0f,
-                    endX = edgePx,
-                )
-            } else {
-                null
-            }
+            val leftBrush =
+                if (canDrawEdges) {
+                    Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, Color.Black),
+                        startX = 0f,
+                        endX = edgePx,
+                    )
+                } else {
+                    null
+                }
             val rightStartX = size.width - edgePx
-            val rightBrush = if (canDrawEdges) {
-                Brush.horizontalGradient(
-                    colors = listOf(Color.Black, Color.Transparent),
-                    startX = rightStartX,
-                    endX = size.width,
-                )
-            } else {
-                null
-            }
+            val rightBrush =
+                if (canDrawEdges) {
+                    Brush.horizontalGradient(
+                        colors = listOf(Color.Black, Color.Transparent),
+                        startX = rightStartX,
+                        endX = size.width,
+                    )
+                } else {
+                    null
+                }
             onDrawWithContent {
                 drawContent()
                 if (leftBrush != null && rightBrush != null) {
