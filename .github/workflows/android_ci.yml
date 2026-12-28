@@ -28,13 +28,6 @@ jobs:
 
     env:
       GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dorg.gradle.workers.max=2"
-      # app/build.gradle.kts reads the release-signing properties during
-      # configuration. This job only verifies debug artifacts and never signs a
-      # release, so placeholder values are used instead of real secrets.
-      ORG_GRADLE_PROJECT_ANSIMUZ_RELEASE_STORE_FILE: "/tmp/ansimuz-ci-placeholder.jks"
-      ORG_GRADLE_PROJECT_ANSIMUZ_RELEASE_STORE_PASSWORD: "ci-placeholder"
-      ORG_GRADLE_PROJECT_ANSIMUZ_RELEASE_KEY_ALIAS: "ci-placeholder"
-      ORG_GRADLE_PROJECT_ANSIMUZ_RELEASE_KEY_PASSWORD: "ci-placeholder"
 
     steps:
       - name: Checkout repository

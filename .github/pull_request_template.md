@@ -84,7 +84,7 @@ What I ran and saw:
 Commands run:
 ```bash
 cd android
-./gradlew :app:ktlintCheck :app:detekt :app:lint :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:compileDebugAndroidTestKotlin
+./gradlew :app:ktlintCheck :app:detekt :app:lint :app:testDebugUnitTest :app:assembleDebug :app:compileDebugAndroidTestKotlin
 ```
 
 - [ ] `:app:ktlintCheck` passes (ktlint official style from `android/.editorconfig`)
@@ -92,7 +92,6 @@ cd android
 - [ ] `:app:lint` passes with no errors
 - [ ] `:app:testDebugUnitTest` passes
 - [ ] `:app:assembleDebug` succeeds
-- [ ] `:app:assembleRelease` succeeds
 - [ ] Instrumented tests still compile (`:app:compileDebugAndroidTestKotlin`)
 - [ ] Installed the build on a device or emulator and checked the change
 - [ ] No FATAL or unhandled exception in `logcat` after the check
@@ -100,7 +99,7 @@ cd android
 - [ ] No signed stream URL, header, cookie or token is persisted to disk, logs or prefs
 
 Device / emulator checked:
-<!-- e.g. "Pixel 7, Android 15 (API 35), release APK" -->
+<!-- e.g. "Pixel 7, Android 15 (API 35), debug APK" -->
 
 ### Website (TypeScript) - fill in if selected
 

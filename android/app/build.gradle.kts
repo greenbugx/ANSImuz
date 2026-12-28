@@ -50,11 +50,6 @@ val detektExcludes = "**/build/**,**/generated/**,**/.gradle/**"
 
 dependencies.add("detektCli", libs.detekt.cli)
 
-val releaseStoreFile = providers.gradleProperty("ANSIMUZ_RELEASE_STORE_FILE").get()
-val releaseStorePassword = providers.gradleProperty("ANSIMUZ_RELEASE_STORE_PASSWORD").get()
-val releaseKeyAlias = providers.gradleProperty("ANSIMUZ_RELEASE_KEY_ALIAS").get()
-val releaseKeyPassword = providers.gradleProperty("ANSIMUZ_RELEASE_KEY_PASSWORD").get()
-
 android {
     namespace = "com.greenbugx.ansimuz"
     compileSdk = 37
@@ -96,17 +91,24 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            storeFile =
-                file(
-                    providers.gradleProperty("ANSIMUZ_RELEASE_STORE_FILE").get(),
-                )
-            storePassword =
-                providers.gradleProperty("ANSIMUZ_RELEASE_STORE_PASSWORD").get()
-            keyAlias =
-                providers.gradleProperty("ANSIMUZ_RELEASE_KEY_ALIAS").get()
-            keyPassword =
-                providers.gradleProperty("ANSIMUZ_RELEASE_KEY_PASSWORD").get()
+        // Release signing requires all four ANSIMUZ_RELEASE_* Gradle properties.
+        // Debug, lint, and test tasks work for contributors without them.
+        val releaseStoreFile = providers.gradleProperty("ANSIMUZ_RELEASE_STORE_FILE").orNull
+        val releaseStorePassword = providers.gradleProperty("ANSIMUZ_RELEASE_STORE_PASSWORD").orNull
+        val releaseKeyAlias = providers.gradleProperty("ANSIMUZ_RELEASE_KEY_ALIAS").orNull
+        val releaseKeyPassword = providers.gradleProperty("ANSIMUZ_RELEASE_KEY_PASSWORD").orNull
+        if (
+            releaseStoreFile != null &&
+            releaseStorePassword != null &&
+            releaseKeyAlias != null &&
+            releaseKeyPassword != null
+        ) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
@@ -120,9 +122,11 @@ android {
                 "proguard-rules.pro",
             )
 
-            signingConfig = signingConfigs.getByName("release")
+            signingConfigs.findByName("release")?.let {
+                signingConfig = it
+            }
 
-            // Release APKs use the configured real release keystore.
+            // Owner release APKs are signed with the configured real keystore.
         }
     }
 }
