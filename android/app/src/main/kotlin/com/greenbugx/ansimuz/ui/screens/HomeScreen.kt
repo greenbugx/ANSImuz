@@ -582,6 +582,8 @@ private fun HomePullDownLoaderIndicator(
     }
 }
 
+private const val ON_REPEAT_TITLE = "On repeat"
+
 @Composable
 private fun HomeSectionView(
     section: HomeFeedSection,
@@ -610,47 +612,19 @@ private fun HomeSectionView(
 
         when (section.layout) {
             HomeSectionLayout.SONG_LIST -> {
-                val listState = rememberLazyListState()
-                val snapFling = rememberSnapFlingBehavior(lazyListState = listState)
-                val columns = remember(section.items) { section.items.chunked(4) }
-                LazyRow(
-                    state = listState,
-                    flingBehavior = snapFling,
-                    modifier = Modifier.fadingHorizontalEdges(14.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    itemsIndexed(
-                        items = columns,
-                        key = { idx, col -> col.firstOrNull()?.id ?: "empty:$idx" },
-                        contentType = { _, _ -> "song_column" },
-                    ) { _, col ->
-                        Column(
-                            modifier = Modifier.width(304.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            col.forEach { item ->
-                                val asTrack = item.toSearchResult() ?: return@forEach
-                                key(item.id) {
-                                    CompactFeedSongRow(
-                                        item = item,
-                                        liked = isTrackLiked(asTrack),
-                                        customPlaylists = customPlaylists,
-                                        onToggleLike = { onToggleTrackLike(asTrack) },
-                                        onPlay = { onPlayTrack(asTrack) },
-                                        onQueue = { onQueueTrack(asTrack) },
-                                        onPlayNext = { onPlayNextTrack(asTrack) },
-                                        onAddToCustomPlaylist = { pl -> onAddTrackToCustomPlaylist(pl, asTrack) },
-                                        onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
-                                            onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, asTrack)
-                                        },
-                                        onLoadSongAbout = onLoadSongAbout,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                SongListCarouselSection(
+                    section = section,
+                    isOnRepeat = section.title.trim().equals(ON_REPEAT_TITLE, ignoreCase = true),
+                    onPlayTrack = onPlayTrack,
+                    onQueueTrack = onQueueTrack,
+                    onPlayNextTrack = onPlayNextTrack,
+                    isTrackLiked = isTrackLiked,
+                    onToggleTrackLike = onToggleTrackLike,
+                    customPlaylists = customPlaylists,
+                    onAddTrackToCustomPlaylist = onAddTrackToCustomPlaylist,
+                    onCreateCustomPlaylistWithTrack = onCreateCustomPlaylistWithTrack,
+                    onLoadSongAbout = onLoadSongAbout,
+                )
             }
 
             HomeSectionLayout.GRID -> {
@@ -712,6 +686,65 @@ private fun HomeSectionView(
                                 onLoadSongAbout = onLoadSongAbout,
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongListCarouselSection(
+    section: HomeFeedSection,
+    isOnRepeat: Boolean,
+    onPlayTrack: (MusicSearchResult) -> Unit,
+    onQueueTrack: (MusicSearchResult) -> Unit,
+    onPlayNextTrack: (MusicSearchResult) -> Unit,
+    isTrackLiked: (MusicSearchResult) -> Boolean,
+    onToggleTrackLike: (MusicSearchResult) -> Unit,
+    customPlaylists: List<CustomPlaylist>,
+    onAddTrackToCustomPlaylist: (CustomPlaylist, MusicSearchResult) -> Unit,
+    onCreateCustomPlaylistWithTrack: (String, Uri?, Int, MusicSearchResult) -> Unit,
+    onLoadSongAbout: suspend (String) -> SongAboutDetails?,
+) {
+    val itemsPerSlide = if (isOnRepeat) 2 else 4
+    val listState = rememberLazyListState()
+    val snapFling = rememberSnapFlingBehavior(lazyListState = listState)
+    val columns = remember(section.items, itemsPerSlide) { section.items.chunked(itemsPerSlide) }
+    LazyRow(
+        state = listState,
+        flingBehavior = snapFling,
+        modifier = Modifier.fadingHorizontalEdges(14.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        itemsIndexed(
+            items = columns,
+            key = { idx, col -> col.firstOrNull()?.id ?: "empty:$idx" },
+            contentType = { _, _ -> if (isOnRepeat) "on_repeat_column" else "song_column" },
+        ) { _, col ->
+            Column(
+                modifier = Modifier.width(if (isOnRepeat) 320.dp else 304.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isOnRepeat) 12.dp else 10.dp),
+            ) {
+                col.forEach { item ->
+                    val asTrack = item.toSearchResult() ?: return@forEach
+                    key(item.id) {
+                        CompactFeedSongRow(
+                            item = item,
+                            liked = isTrackLiked(asTrack),
+                            customPlaylists = customPlaylists,
+                            onToggleLike = { onToggleTrackLike(asTrack) },
+                            onPlay = { onPlayTrack(asTrack) },
+                            onQueue = { onQueueTrack(asTrack) },
+                            onPlayNext = { onPlayNextTrack(asTrack) },
+                            onAddToCustomPlaylist = { pl -> onAddTrackToCustomPlaylist(pl, asTrack) },
+                            onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
+                                onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, asTrack)
+                            },
+                            onLoadSongAbout = onLoadSongAbout,
+                            largeCard = isOnRepeat,
+                        )
                     }
                 }
             }
@@ -1077,6 +1110,7 @@ private fun CompactFeedSongRow(
     onAddToCustomPlaylist: (CustomPlaylist) -> Unit = {},
     onCreateCustomPlaylist: (String, Uri?, Int) -> Unit = { _, _, _ -> },
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
+    largeCard: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
@@ -1100,11 +1134,13 @@ private fun CompactFeedSongRow(
             onDismiss = { showAddToPlaylist = false },
         )
     }
+    val artworkSize = if (largeCard) 128.dp else 52.dp
+    val artworkCorner = if (largeCard) 16.dp else 10.dp
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(if (largeCard) 16.dp else 12.dp))
                 .clickable(onClick = onPlay)
                 .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1112,27 +1148,27 @@ private fun CompactFeedSongRow(
         AnsimuzArtwork(
             url = item.artworkUrl,
             contentDescription = item.title,
-            sizeTier = ArtworkSizeTier.SMALL,
-            shape = RoundedCornerShape(10.dp),
-            placeholderIconSize = 20.dp,
-            modifier = Modifier.size(52.dp),
+            sizeTier = if (largeCard) ArtworkSizeTier.MEDIUM else ArtworkSizeTier.SMALL,
+            shape = RoundedCornerShape(artworkCorner),
+            placeholderIconSize = if (largeCard) 30.dp else 20.dp,
+            modifier = Modifier.size(artworkSize),
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(if (largeCard) 14.dp else 12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = if (largeCard) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
+                maxLines = if (largeCard) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (item.subtitle.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(if (largeCard) 4.dp else 2.dp))
                 Text(
                     text = item.subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (largeCard) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
