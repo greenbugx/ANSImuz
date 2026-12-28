@@ -697,4 +697,35 @@ class LyricsParsersAndMatchingTest {
         )
         assertEquals(badWordBoundary, LyricsBackgroundSplitter.splitLine(badWordBoundary))
     }
+
+    @Test
+    fun ttmlParserPreservesSeparateAgentIdOnNestedXBgSpan() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                <head>
+                    <metadata>
+                        <ttm:agent xml:id="v1" type="person"/>
+                        <ttm:agent xml:id="v2" type="person"/>
+                    </metadata>
+                </head>
+                <body>
+                    <div>
+                        <p begin="00:01.000" end="00:04.000" ttm:agent="v1">
+                            <span begin="00:01.000" end="00:02.500">First singer</span>
+                            <span ttm:role="x-bg" ttm:agent="v2" begin="00:02.600" end="00:04.000">(Second answers)</span>
+                        </p>
+                        <p begin="00:04.500" end="00:07.000" ttm:agent="v2">
+                            <span begin="00:04.500" end="00:07.000">Second singer lead</span>
+                        </p>
+                    </div>
+                </body>
+            </tt>
+        """.trimIndent()
+
+        val (_, lines) = TtmlParser.parse(ttml)
+        assertEquals(2, lines.size)
+        assertEquals(0, lines[0].singer)
+        assertEquals(1, lines[0].background?.singer)
+        assertEquals(1, lines[1].singer)
+    }
 }

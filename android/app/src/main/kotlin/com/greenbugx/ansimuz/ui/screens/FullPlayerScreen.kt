@@ -1041,16 +1041,20 @@ fun FullPlayerScreen(
                             alpha = if (ep > 0.01f) 1f else (1f - qw * 1.4f).coerceIn(0f, 1f)
                         },
                     verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
                         text = title,
                         style = LocalAnsimuzTypography.current.playerHeroTitle,
                         color = colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.graphicsLayer {
+                            val ep = expandPProvider()
+                            val eased = ep * ep * (3f - 2f * ep)
+                            val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
+                            translationX = centerOffset * (1f - eased)
+                        },
                     )
                     if (artist.isNotBlank()) {
                         Spacer(Modifier.height(2.dp))
@@ -1058,10 +1062,14 @@ fun FullPlayerScreen(
                             text = artist,
                             style = MaterialTheme.typography.bodyMedium,
                             color = colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.graphicsLayer {
+                                val ep = expandPProvider()
+                                val eased = ep * ep * (3f - 2f * ep)
+                                val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
+                                translationX = centerOffset * (1f - eased)
+                            },
                         )
                     }
                 }

@@ -60,6 +60,19 @@ internal data class LyricsInstrumentalBreak(
     val endMs: Long,
 )
 
+internal enum class LyricsHorizontalAlignment {
+    CENTER,
+    LEFT,
+    RIGHT,
+}
+
+internal fun resolveMultiSingerHorizontalAlignment(singerSlot: Int): LyricsHorizontalAlignment =
+    when (Math.floorMod(singerSlot, 3)) {
+        0 -> LyricsHorizontalAlignment.LEFT
+        1 -> LyricsHorizontalAlignment.RIGHT
+        else -> LyricsHorizontalAlignment.CENTER
+    }
+
 internal data class LyricsRenderLine(
     val index: Int,
     val stableKey: String,
@@ -68,6 +81,7 @@ internal data class LyricsRenderLine(
     val endMs: Long?,
     val isBackground: Boolean,
     val singer: Int,
+    val horizontalAlignment: LyricsHorizontalAlignment = LyricsHorizontalAlignment.CENTER,
     val isWordSynced: Boolean = false,
     val segments: List<LyricsRenderSegment>,
     val wordSpans: List<LyricsRenderWordSpan>,
@@ -251,9 +265,11 @@ internal fun buildLyricsPresentationModel(
         )
     }
 
+    val alignedLines = applySingerHorizontalAlignments(renderLines)
+
     // Build sorted timed-line index array (preserving monotonic order) + prefix-max end times
     // so overlapping line detection does not scan the entire list on every frame.
-    val timedList = renderLines
+    val timedList = alignedLines
         .filter { it.startMs != null && it.text.isNotBlank() }
         .sortedWith(compareBy<LyricsRenderLine> { it.startMs ?: 0L }.thenBy { it.index })
 
@@ -274,10 +290,56 @@ internal fun buildLyricsPresentationModel(
         source = result.source,
         offsetMs = offsetMs,
         introGapEndMs = introGapEndMs,
-        lines = renderLines,
+        lines = alignedLines,
         timedIndices = timedIndices,
         maxEndPrefixMs = maxEndPrefix,
     )
+}
+
+/**
+ * Assigns horizontal alignment per singer only when two or more distinct lead singers exist.
+ * Single-singer tracks and tracks without distinct multi-singer metadata stay centered.
+ * When multi-singer data is present, singers cycle in first-appearance order:
+ * 1st -> Left, 2nd -> Right, 3rd -> Center, 4th -> Left, 5th -> Right, 6th -> Center, etc.
+ */
+internal fun applySingerHorizontalAlignments(
+    lines: List<LyricsRenderLine>,
+): List<LyricsRenderLine> {
+    if (lines.isEmpty()) return lines
+
+    val singerSlotByRawId = LinkedHashMap<Int, Int>()
+    for (line in lines) {
+        if (!line.isBackground && line.text.isNotBlank() && !singerSlotByRawId.containsKey(line.singer)) {
+            singerSlotByRawId[line.singer] = singerSlotByRawId.size
+        }
+    }
+    if (singerSlotByRawId.size < 2) {
+        return lines
+    }
+
+    return lines.map { line ->
+        if (line.text.isBlank()) {
+            line
+        } else {
+            val ownSlot = singerSlotByRawId[line.singer]
+            val ownAlignment = ownSlot?.let(::resolveMultiSingerHorizontalAlignment)
+                ?: LyricsHorizontalAlignment.CENTER
+            val updatedBg = line.background?.let { bg ->
+                val bgSlot = singerSlotByRawId[bg.singer] ?: ownSlot
+                val bgAlignment = bgSlot?.let(::resolveMultiSingerHorizontalAlignment)
+                    ?: ownAlignment
+                if (bg.horizontalAlignment == bgAlignment) bg else bg.copy(horizontalAlignment = bgAlignment)
+            }
+            if (line.horizontalAlignment == ownAlignment && updatedBg === line.background) {
+                line
+            } else {
+                line.copy(
+                    horizontalAlignment = ownAlignment,
+                    background = updatedBg,
+                )
+            }
+        }
+    }
 }
 
 internal fun isInstrumentalNoteOnlyText(text: String): Boolean {

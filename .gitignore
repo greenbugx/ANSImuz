@@ -43,6 +43,7 @@ Desktop.ini
 .ruff_cache/
 .coverage
 htmlcov/
+report.txt
 
 # Nix
 result

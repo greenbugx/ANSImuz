@@ -626,34 +626,40 @@ private fun LyricsLoadedViewport(
     }
 
     val typography = MaterialTheme.typography
-    val primaryLineStyle = remember(typography) {
-        typography.headlineSmall.copy(
-            fontWeight = FontWeight.Bold,
-            fontSize = 23.sp,
-            lineHeight = 32.sp,
-            letterSpacing = (-0.2).sp,
-            textAlign = TextAlign.Center,
-            textDirection = TextDirection.Content,
+    val primaryStyles = remember(typography) {
+        AlignedLyricTextStyles.fromBase(
+            typography.headlineSmall.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 23.sp,
+                lineHeight = 32.sp,
+                letterSpacing = (-0.2).sp,
+                textAlign = TextAlign.Center,
+                textDirection = TextDirection.Content,
+            ),
         )
     }
-    val backgroundLineStyle = remember(typography) {
-        typography.titleMedium.copy(
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 17.sp,
-            lineHeight = 23.sp,
-            letterSpacing = (-0.1).sp,
-            textAlign = TextAlign.Center,
-            textDirection = TextDirection.Content,
+    val backgroundStyles = remember(typography) {
+        AlignedLyricTextStyles.fromBase(
+            typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                lineHeight = 23.sp,
+                letterSpacing = (-0.1).sp,
+                textAlign = TextAlign.Center,
+                textDirection = TextDirection.Content,
+            ),
         )
     }
-    val plainLineStyle = remember(typography) {
-        typography.titleMedium.copy(
-            fontWeight = FontWeight.Medium,
-            fontSize = 18.sp,
-            lineHeight = 28.sp,
-            letterSpacing = 0.sp,
-            textAlign = TextAlign.Center,
-            textDirection = TextDirection.Content,
+    val plainStyles = remember(typography) {
+        AlignedLyricTextStyles.fromBase(
+            typography.titleMedium.copy(
+                fontWeight = FontWeight.Medium,
+                fontSize = 18.sp,
+                lineHeight = 28.sp,
+                letterSpacing = 0.sp,
+                textAlign = TextAlign.Center,
+                textDirection = TextDirection.Content,
+            ),
         )
     }
 
@@ -771,8 +777,10 @@ private fun LyricsLoadedViewport(
                 } else if (model.syncType == SyncType.PLAIN) {
                     PlainLyricLineItem(
                         line = line,
-                        textStyle = plainLineStyle,
-                        bgTextStyle = backgroundLineStyle,
+                        textStyle = plainStyles.forAlignment(line.horizontalAlignment),
+                        bgTextStyle = backgroundStyles.forAlignment(
+                            line.background?.horizontalAlignment ?: line.horizontalAlignment,
+                        ),
                         textColor = plainTextColor,
                     )
                 } else {
@@ -780,6 +788,14 @@ private fun LyricsLoadedViewport(
                     val focusIndex = if (activeSelection.focusIndex >= 0) activeSelection.focusIndex else 0
                     val distance = kotlin.math.abs(index - focusIndex)
                     val lineStartMs = line.startMs
+                    val leadStyle = if (line.isBackground) {
+                        backgroundStyles.forAlignment(line.horizontalAlignment)
+                    } else {
+                        primaryStyles.forAlignment(line.horizontalAlignment)
+                    }
+                    val attachedBgStyle = backgroundStyles.forAlignment(
+                        line.background?.horizontalAlignment ?: line.horizontalAlignment,
+                    )
                     SyncedLyricLineItem(
                         line = line,
                         syncType = model.syncType,
@@ -794,8 +810,8 @@ private fun LyricsLoadedViewport(
                         ),
                         allowDistantBlur = allowDistantBlur,
                         reducedMotion = reducedMotion,
-                        textStyle = if (line.isBackground) backgroundLineStyle else primaryLineStyle,
-                        attachedBgTextStyle = backgroundLineStyle,
+                        textStyle = leadStyle,
+                        attachedBgTextStyle = attachedBgStyle,
                         brightColor = brightAccentColor,
                         activeDimColor = activeDimColor,
                         inactiveColor = inactiveBaseColor,
@@ -847,6 +863,7 @@ private fun PlainLyricLineItem(
             color = ColorProducer { textColor },
             modifier = Modifier
                 .fillMaxWidth()
+                .duetLanePadding(line.horizontalAlignment)
                 .padding(vertical = 2.dp),
         )
     } else {
@@ -863,14 +880,18 @@ private fun PlainLyricLineItem(
                 text = line.text,
                 style = textStyle,
                 color = ColorProducer { textColor },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .duetLanePadding(line.horizontalAlignment),
             )
             Spacer(Modifier.height(4.dp))
             BasicText(
                 text = bg.text,
                 style = bgTextStyle,
                 color = ColorProducer { textColor.copy(alpha = 0.72f) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .duetLanePadding(bg.horizontalAlignment),
             )
         }
     }
@@ -1132,8 +1153,9 @@ private fun SyncedLyricLineItem(
                 color = lineColorProducer,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .duetLanePadding(line.horizontalAlignment)
                     .graphicsLayer {
-                        transformOrigin = TransformOrigin.Center
+                        transformOrigin = line.horizontalAlignment.toScaleTransformOrigin()
                         alpha = animatedAlphaState.value
                         scaleX = animatedScaleState.value
                         scaleY = animatedScaleState.value
@@ -1155,12 +1177,14 @@ private fun SyncedLyricLineItem(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .duetLanePadding(attachedBg.horizontalAlignment)
                         .revealCenteredBackgroundVocal(
                             openState = bgOpenState,
                             reducedMotion = reducedMotion,
                             density = density,
+                            transformOrigin = attachedBg.horizontalAlignment.toPopupTransformOrigin(),
                         ),
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = attachedBg.horizontalAlignment.toBoxAlignment(),
                 ) {
                     BasicText(
                         text = attachedBg.text,
@@ -1288,11 +1312,58 @@ private fun MidSongInstrumentalNoteRow(
     }
 }
 
+private val DUET_LANE_SIDE_PADDING = 44.dp
+
+private class AlignedLyricTextStyles(
+    val center: TextStyle,
+    val left: TextStyle,
+    val right: TextStyle,
+) {
+    fun forAlignment(alignment: LyricsHorizontalAlignment): TextStyle = when (alignment) {
+        LyricsHorizontalAlignment.CENTER -> center
+        LyricsHorizontalAlignment.LEFT -> left
+        LyricsHorizontalAlignment.RIGHT -> right
+    }
+
+    companion object {
+        fun fromBase(centerStyle: TextStyle): AlignedLyricTextStyles = AlignedLyricTextStyles(
+            center = centerStyle,
+            left = centerStyle.copy(textAlign = TextAlign.Left),
+            right = centerStyle.copy(textAlign = TextAlign.Right),
+        )
+    }
+}
+
+private fun Modifier.duetLanePadding(alignment: LyricsHorizontalAlignment): Modifier = when (alignment) {
+    LyricsHorizontalAlignment.CENTER -> this
+    LyricsHorizontalAlignment.LEFT -> padding(end = DUET_LANE_SIDE_PADDING)
+    LyricsHorizontalAlignment.RIGHT -> padding(start = DUET_LANE_SIDE_PADDING)
+}
+
+private fun LyricsHorizontalAlignment.toScaleTransformOrigin(): TransformOrigin = when (this) {
+    LyricsHorizontalAlignment.CENTER -> TransformOrigin.Center
+    LyricsHorizontalAlignment.LEFT -> TransformOrigin(0f, 0.5f)
+    LyricsHorizontalAlignment.RIGHT -> TransformOrigin(1f, 0.5f)
+}
+
+private fun LyricsHorizontalAlignment.toPopupTransformOrigin(): TransformOrigin = when (this) {
+    LyricsHorizontalAlignment.CENTER -> TransformOrigin(0.5f, 0f)
+    LyricsHorizontalAlignment.LEFT -> TransformOrigin(0f, 0f)
+    LyricsHorizontalAlignment.RIGHT -> TransformOrigin(1f, 0f)
+}
+
+private fun LyricsHorizontalAlignment.toBoxAlignment(): Alignment = when (this) {
+    LyricsHorizontalAlignment.CENTER -> Alignment.Center
+    LyricsHorizontalAlignment.LEFT -> Alignment.CenterStart
+    LyricsHorizontalAlignment.RIGHT -> Alignment.CenterEnd
+}
+
 private fun Modifier.revealCenteredBackgroundVocal(
     openState: androidx.compose.runtime.State<Float>,
     reducedMotion: Boolean,
     density: Density,
     activeAlpha: Float = BACKING_ACTIVE_ALPHA,
+    transformOrigin: TransformOrigin = TransformOrigin(0.5f, 0f),
 ): Modifier = this.layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
     val baseStyle = computeBackgroundVocalVisualStyle(
@@ -1310,8 +1381,7 @@ private fun Modifier.revealCenteredBackgroundVocal(
                 translationY = risePx
                 scaleX = baseStyle.scale
                 scaleY = baseStyle.scale
-                // Scale cleanly from the top-center below the centered lead line.
-                transformOrigin = TransformOrigin(0.5f, 0f)
+                this.transformOrigin = transformOrigin
             }
         }
     }
@@ -1431,9 +1501,9 @@ private fun Modifier.lyricWaveDrawCache(
                 val ur = cache.unmappedRows[r]
                 clipRect(
                     left = ur.rowLeft - 4f,
-                    top = ur.rowTop - maxLift - 4f,
+                    top = ur.rowTop,
                     right = ur.rowRight + 4f,
-                    bottom = ur.rowBottom + 4f,
+                    bottom = ur.rowBottom,
                 ) {
                     drawText(textLayoutResult = layout, color = dimColor)
                 }
@@ -1448,9 +1518,9 @@ private fun Modifier.lyricWaveDrawCache(
                 }
                 clipRect(
                     left = wb.clipLeft,
-                    top = wb.rowTop - maxLift - 4f,
+                    top = wb.rowTop - liftPx,
                     right = wb.clipRight,
-                    bottom = wb.rowBottom + 4f,
+                    bottom = wb.rowBottom - liftPx,
                 ) {
                     translate(top = -liftPx) {
                         drawText(textLayoutResult = layout, color = dimColor)
@@ -1474,8 +1544,8 @@ private fun Modifier.lyricWaveDrawCache(
                 } else {
                     0f
                 }
-                val clipTop = seg.rowTop - maxLift - 4f
-                val clipBottom = seg.rowBottom + 4f
+                val clipTop = seg.rowTop - liftPx
+                val clipBottom = seg.rowBottom - liftPx
 
                 if (progress >= 1f) {
                     clipRect(
@@ -1495,14 +1565,13 @@ private fun Modifier.lyricWaveDrawCache(
                         brightColor = brightColor,
                         liftPx = liftPx,
                         clipLeft = seg.clipLeft,
-                        clipTop = clipTop,
+                        rowTop = seg.rowTop,
                         clipRight = seg.clipRight,
-                        clipBottom = clipBottom,
+                        rowBottom = seg.rowBottom,
                         sweepLeft = seg.highlightLeft,
                         sweepRight = seg.highlightRight,
                         isRtl = seg.isRtl,
                         progress = progress,
-                        featherPx = feather,
                     )
                 }
             }
@@ -1519,16 +1588,14 @@ private fun Modifier.lyricWaveDrawCache(
                 if (progress <= 0f) continue
 
                 val clipLeft = rb.rowLeft - 4f
-                val clipTop = rb.rowTop - 4f
                 val clipRight = rb.rowRight + 4f
-                val clipBottom = rb.rowBottom + 4f
 
                 if (progress >= 1f) {
                     clipRect(
                         left = clipLeft,
-                        top = clipTop,
+                        top = rb.rowTop,
                         right = clipRight,
-                        bottom = clipBottom,
+                        bottom = rb.rowBottom,
                     ) {
                         drawText(textLayoutResult = layout, color = brightColor)
                     }
@@ -1539,14 +1606,13 @@ private fun Modifier.lyricWaveDrawCache(
                         brightColor = brightColor,
                         liftPx = 0f,
                         clipLeft = clipLeft,
-                        clipTop = clipTop,
+                        rowTop = rb.rowTop,
                         clipRight = clipRight,
-                        clipBottom = clipBottom,
+                        rowBottom = rb.rowBottom,
                         sweepLeft = rb.rowLeft,
                         sweepRight = rb.rowRight,
                         isRtl = rb.isRtl,
                         progress = progress,
-                        featherPx = feather,
                     )
                 }
             }
@@ -1560,43 +1626,48 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMaskedSweepSegm
     brightColor: Color,
     liftPx: Float,
     clipLeft: Float,
-    clipTop: Float,
+    rowTop: Float,
     clipRight: Float,
-    clipBottom: Float,
+    rowBottom: Float,
     sweepLeft: Float,
     sweepRight: Float,
     isRtl: Boolean,
     progress: Float,
-    featherPx: Float,
 ) {
     val span = (sweepRight - sweepLeft).coerceAtLeast(1f)
-    val layerRect = Rect(clipLeft, clipTop, clipRight, clipBottom)
+    val effectiveFeather = minOf(cache.featherPx, (span * 0.65f).coerceAtLeast(4f))
+    val featherScale = (effectiveFeather / cache.featherPx).coerceIn(0.05f, 1f)
+    val layerTop = rowTop - liftPx
+    val layerBottom = rowBottom - liftPx
+    val layerRect = Rect(clipLeft, layerTop, clipRight, layerBottom)
     val canvas = drawContext.canvas
     canvas.saveLayer(layerRect, cache.layerPaint)
     try {
-        clipRect(left = clipLeft, top = clipTop, right = clipRight, bottom = clipBottom) {
+        clipRect(left = clipLeft, top = layerTop, right = clipRight, bottom = layerBottom) {
             translate(top = -liftPx) {
                 drawText(textLayoutResult = layout, color = brightColor)
             }
-            val travel = span + featherPx
+            val travel = span + effectiveFeather
             if (!isRtl) {
-                val maskX = (sweepLeft - featherPx) + travel * progress
-                cache.ltrMaskMatrix.setTranslate(maskX, 0f)
+                val maskX = (sweepLeft - effectiveFeather) + travel * progress
+                cache.ltrMaskMatrix.setScale(featherScale, 1f)
+                cache.ltrMaskMatrix.postTranslate(maskX, 0f)
                 cache.ltrShader.setLocalMatrix(cache.ltrMaskMatrix)
                 drawRect(
                     brush = cache.ltrMaskBrush,
-                    topLeft = Offset(clipLeft, clipTop),
-                    size = Size(clipRight - clipLeft, clipBottom - clipTop),
+                    topLeft = Offset(clipLeft, layerTop),
+                    size = Size(clipRight - clipLeft, layerBottom - layerTop),
                     blendMode = BlendMode.DstIn,
                 )
             } else {
                 val maskX = sweepRight - travel * progress
-                cache.rtlMaskMatrix.setTranslate(maskX, 0f)
+                cache.rtlMaskMatrix.setScale(featherScale, 1f)
+                cache.rtlMaskMatrix.postTranslate(maskX, 0f)
                 cache.rtlShader.setLocalMatrix(cache.rtlMaskMatrix)
                 drawRect(
                     brush = cache.rtlMaskBrush,
-                    topLeft = Offset(clipLeft, clipTop),
-                    size = Size(clipRight - clipLeft, clipBottom - clipTop),
+                    topLeft = Offset(clipLeft, layerTop),
+                    size = Size(clipRight - clipLeft, layerBottom - layerTop),
                     blendMode = BlendMode.DstIn,
                 )
             }

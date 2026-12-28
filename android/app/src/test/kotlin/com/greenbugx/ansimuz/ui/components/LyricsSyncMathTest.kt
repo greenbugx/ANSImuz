@@ -669,4 +669,124 @@ class LyricsSyncMathTest {
         assertEquals(7_000L, withBgLongAfter.lines[0].trailingBreak?.startMs)
         assertEquals(14_000L, withBgLongAfter.lines[0].trailingBreak?.endMs)
     }
+
+    @Test
+    fun singleSingerAndSoloWithBackingChoirRemainCentered() {
+        val soloModel = buildLyricsPresentationModel(
+            resultOf(
+                SyncType.LINE,
+                listOf(
+                    LyricLine(text = "Line one", startMs = 1_000L, endMs = 3_000L, singer = 0),
+                    LyricLine(
+                        text = "Line two",
+                        startMs = 3_000L,
+                        endMs = 5_000L,
+                        singer = 0,
+                        background = LyricLine(
+                            text = "(ooh)",
+                            startMs = 3_500L,
+                            endMs = 5_000L,
+                            isBackground = true,
+                            singer = 1,
+                        ),
+                    ),
+                    LyricLine(
+                        text = "(standalone choir)",
+                        startMs = 5_000L,
+                        endMs = 7_000L,
+                        isBackground = true,
+                        singer = 1,
+                    ),
+                ),
+            ),
+        )
+
+        assertTrue(soloModel.lines.all { it.horizontalAlignment == LyricsHorizontalAlignment.CENTER })
+        assertEquals(
+            LyricsHorizontalAlignment.CENTER,
+            soloModel.lines[1].background?.horizontalAlignment,
+        )
+    }
+
+    @Test
+    fun multiSingerAlignmentCyclesLeftRightCenterAndPreservesBackgroundSingers() {
+        val duetAndBeyond = buildLyricsPresentationModel(
+            resultOf(
+                SyncType.LINE,
+                listOf(
+                    LyricLine(
+                        text = "Singer A opens",
+                        startMs = 1_000L,
+                        endMs = 3_000L,
+                        singer = 10, // 1st distinct lead -> slot 0 -> LEFT
+                        background = LyricLine(
+                            text = "(A echo)",
+                            startMs = 2_000L,
+                            endMs = 3_000L,
+                            isBackground = true,
+                            singer = 10,
+                        ),
+                    ),
+                    LyricLine(
+                        text = "Singer B replies",
+                        startMs = 3_000L,
+                        endMs = 5_000L,
+                        singer = 20, // 2nd distinct lead -> slot 1 -> RIGHT
+                        background = LyricLine(
+                            text = "(A answers B)",
+                            startMs = 4_000L,
+                            endMs = 5_000L,
+                            isBackground = true,
+                            singer = 10, // Cross-singer bg owned by Singer A -> LEFT
+                        ),
+                    ),
+                    LyricLine(
+                        text = "Singer C enters",
+                        startMs = 5_000L,
+                        endMs = 7_000L,
+                        singer = 30, // 3rd distinct lead -> slot 2 -> CENTER
+                    ),
+                    LyricLine(
+                        text = "Singer D wraps to left",
+                        startMs = 7_000L,
+                        endMs = 9_000L,
+                        singer = 40, // 4th distinct lead -> slot 3 -> LEFT
+                        background = LyricLine(
+                            text = "(unknown choir)",
+                            startMs = 8_000L,
+                            endMs = 9_000L,
+                            isBackground = true,
+                            singer = 999, // Unknown bg agent falls back to parent lead -> LEFT
+                        ),
+                    ),
+                    LyricLine(
+                        text = "Singer E wraps to right",
+                        startMs = 9_000L,
+                        endMs = 11_000L,
+                        singer = 50, // 5th distinct lead -> slot 4 -> RIGHT
+                    ),
+                    LyricLine(
+                        text = "Singer F wraps to center",
+                        startMs = 11_000L,
+                        endMs = 13_000L,
+                        singer = 60, // 6th distinct lead -> slot 5 -> CENTER
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(LyricsHorizontalAlignment.LEFT, duetAndBeyond.lines[0].horizontalAlignment)
+        assertEquals(LyricsHorizontalAlignment.LEFT, duetAndBeyond.lines[0].background?.horizontalAlignment)
+
+        assertEquals(LyricsHorizontalAlignment.RIGHT, duetAndBeyond.lines[1].horizontalAlignment)
+        assertEquals(LyricsHorizontalAlignment.LEFT, duetAndBeyond.lines[1].background?.horizontalAlignment)
+
+        assertEquals(LyricsHorizontalAlignment.CENTER, duetAndBeyond.lines[2].horizontalAlignment)
+
+        assertEquals(LyricsHorizontalAlignment.LEFT, duetAndBeyond.lines[3].horizontalAlignment)
+        assertEquals(LyricsHorizontalAlignment.LEFT, duetAndBeyond.lines[3].background?.horizontalAlignment)
+
+        assertEquals(LyricsHorizontalAlignment.RIGHT, duetAndBeyond.lines[4].horizontalAlignment)
+        assertEquals(LyricsHorizontalAlignment.CENTER, duetAndBeyond.lines[5].horizontalAlignment)
+    }
 }

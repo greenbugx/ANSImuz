@@ -34,6 +34,7 @@ internal object TtmlParser {
         val isBackground: Boolean,
         val isBgRoot: Boolean,
         val hasTimedAttrs: Boolean,
+        val singerOverride: Int?,
     )
 
     private data class LeafSegment(
@@ -42,6 +43,7 @@ internal object TtmlParser {
         val endMs: Long?,
         val hasSpanTiming: Boolean,
         val isBackground: Boolean,
+        val singerOverride: Int? = null,
     )
 
     private class ParagraphState(
@@ -162,6 +164,12 @@ internal object TtmlParser {
                                         val effectiveEnd = spanEnd ?: parent?.endMs
                                         val hasTimedAttrs = effectiveStart != null || effectiveEnd != null
                                         val isBgRoot = (role == "x-bg") && (parent?.isBackground != true)
+                                        val spanAgent = parser.attr("ttm:agent", "agent")?.trim()
+                                        val spanSingerOverride = if (!spanAgent.isNullOrEmpty()) {
+                                            agentOrder.getOrPut(spanAgent) { agentOrder.size }
+                                        } else {
+                                            parent?.singerOverride
+                                        }
                                         spanStack += SpanFrame(
                                             startMs = effectiveStart,
                                             endMs = effectiveEnd,
@@ -169,6 +177,7 @@ internal object TtmlParser {
                                             isBackground = (role == "x-bg") || (parent?.isBackground == true),
                                             isBgRoot = isBgRoot,
                                             hasTimedAttrs = hasTimedAttrs,
+                                            singerOverride = spanSingerOverride,
                                         )
                                     }
                                 }
@@ -184,6 +193,7 @@ internal object TtmlParser {
                                         endMs = null,
                                         hasSpanTiming = false,
                                         isBackground = currentSpan?.isBackground ?: activeP.isBackground,
+                                        singerOverride = currentSpan?.singerOverride,
                                     )
                                 }
                             }
@@ -205,6 +215,7 @@ internal object TtmlParser {
                                     endMs = currentSpan?.endMs,
                                     hasSpanTiming = currentSpan?.hasTimedAttrs == true,
                                     isBackground = currentSpan?.isBackground ?: activeP.isBackground,
+                                    singerOverride = currentSpan?.singerOverride,
                                 )
                             }
                         }
@@ -327,20 +338,27 @@ internal object TtmlParser {
                 ?: bgSegments.mapNotNull { it.endMs }.maxOrNull()
                 ?: state.endMs
 
+            val leadSinger = leadSegments
+                .firstNotNullOfOrNull { if (it.text.isNotBlank()) it.singerOverride else null }
+                ?: state.singer
+            val bgSinger = bgSegments
+                .firstNotNullOfOrNull { if (it.text.isNotBlank()) it.singerOverride else null }
+                ?: leadSinger
+
             return LyricLine(
                 text = leadText,
                 startMs = leadStart,
                 endMs = leadEnd,
                 words = leadWords,
                 isBackground = false,
-                singer = state.singer,
+                singer = leadSinger,
                 background = LyricLine(
                     text = bgText,
                     startMs = bgStart,
                     endMs = bgEnd,
                     words = bgWords,
                     isBackground = true,
-                    singer = state.singer,
+                    singer = bgSinger,
                     background = null,
                 ),
             )
@@ -355,6 +373,7 @@ internal object TtmlParser {
         val hasAnyWordSync = state.segments.any { it.hasSpanTiming && it.text.isNotBlank() && it.startMs != null }
         val nonBlankSegments = state.segments.filter { it.text.isNotBlank() }
         val allBg = state.isBackground || (nonBlankSegments.isNotEmpty() && nonBlankSegments.all { it.isBackground })
+        val resolvedSinger = nonBlankSegments.firstNotNullOfOrNull { it.singerOverride } ?: state.singer
 
         val words = if (hasAnyWordSync) {
             buildWords(state.segments)
@@ -371,7 +390,7 @@ internal object TtmlParser {
             endMs = effectiveEnd,
             words = words,
             isBackground = allBg,
-            singer = state.singer,
+            singer = resolvedSinger,
             background = null,
         )
     }
