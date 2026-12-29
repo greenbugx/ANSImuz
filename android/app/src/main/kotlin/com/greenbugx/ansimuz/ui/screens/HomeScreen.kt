@@ -724,7 +724,7 @@ private fun SongListCarouselSection(
             contentType = { _, _ -> if (isOnRepeat) "on_repeat_column" else "song_column" },
         ) { _, col ->
             Column(
-                modifier = Modifier.width(if (isOnRepeat) 320.dp else 304.dp),
+                modifier = Modifier.width(304.dp),
                 verticalArrangement = Arrangement.spacedBy(if (isOnRepeat) 12.dp else 10.dp),
             ) {
                 col.forEach { item ->
