@@ -119,10 +119,11 @@ data class ResolvedAudioStream(
     val elapsedMs: Long,
     val contentLengthBytes: Long? = null,
     val rangeChunkSizeBytes: Long? = null,
+    val requestedQuality: EffectiveAudioQuality? = null,
 ) {
     override fun toString(): String =
         "ResolvedAudioStream(videoId=$videoId, title=$title, ext=$ext, acodec=$audioCodec, " +
             "abr=$audioBitrateKbps, durationS=$durationSeconds, expiresAt=$expiresAtEpochSeconds, " +
-            "headerCount=${headers.size}, url=<redacted>, ytdlpVersion=$ytdlpVersion, " +
-            "jsRuntime=$jsRuntime, elapsedMs=$elapsedMs)"
+            "requestedQuality=$requestedQuality, headerCount=${headers.size}, url=<redacted>, " +
+            "ytdlpVersion=$ytdlpVersion, jsRuntime=$jsRuntime, elapsedMs=$elapsedMs)"
 }

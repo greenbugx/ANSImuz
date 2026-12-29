@@ -1,6 +1,8 @@
 package com.greenbugx.ansimuz.music.stream
 
+import android.util.Log
 import com.greenbugx.ansimuz.core.network.BackendHttp
+import com.greenbugx.ansimuz.music.EffectiveAudioQuality
 import com.greenbugx.ansimuz.music.MusicBackendErrorType
 import com.greenbugx.ansimuz.music.MusicBackendException
 import com.greenbugx.ansimuz.music.ResolvedAudioStream
@@ -39,9 +41,28 @@ import kotlin.time.Instant
  * - Memory-only: resolved URLs are cached briefly in memory, never in Room or
  *   preferences.
  */
-class InnerTubeXStreamResolver(
+class InnerTubeXStreamResolver internal constructor(
     private val http: BackendHttp,
+    private val extractorOverride: (suspend (videoId: String, audioQuality: AudioQuality) -> ExtractedStream)?,
+    private val nowMs: () -> Long,
 ) : AudioStreamResolver {
+    constructor(http: BackendHttp) : this(
+        http = http,
+        extractorOverride = null,
+        nowMs = System::currentTimeMillis,
+    )
+
+    private data class StreamCacheKey(
+        val videoId: String,
+        val quality: EffectiveAudioQuality,
+    )
+
+    private data class CachedStreamEntry(
+        val stream: ResolvedAudioStream,
+        val generation: Long,
+        val lastAccessGeneration: Long,
+    )
+
     private val initLock = Mutex()
     private val flightLock = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -52,8 +73,10 @@ class InnerTubeXStreamResolver(
     @Volatile
     private var extractor: InnerTubeExtractor? = null
 
-    private val cache = ConcurrentHashMap<String, ResolvedAudioStream>()
-    private val flights = HashMap<String, Deferred<ResolvedAudioStream>>()
+    private val cache = ConcurrentHashMap<StreamCacheKey, CachedStreamEntry>()
+    private val flights = HashMap<StreamCacheKey, Deferred<ResolvedAudioStream>>()
+    private val flightGeneration = AtomicLong()
+    private val minValidGenerationByVideo = ConcurrentHashMap<String, Long>()
     private val cacheHits = AtomicLong()
     private val cacheMisses = AtomicLong()
     private val singleFlightJoined = AtomicLong()
@@ -90,13 +113,14 @@ class InnerTubeXStreamResolver(
     }
 
     /**
-     * Resolves [videoId] to a stream. [dataSaver] lowers the requested audio
-     * quality on metered connections. Concurrent requests for the same active
-     * video id share one extraction.
+     * Resolves [videoId] to a stream for the explicit [quality]. Concurrent
+     * requests for the same `(videoId, quality)` pair share one extraction unless
+     * [forceRefresh] is true, while different qualities stay strictly isolated.
      */
     override suspend fun resolve(
         videoId: String,
-        dataSaver: Boolean,
+        quality: EffectiveAudioQuality,
+        forceRefresh: Boolean,
     ): ResolvedAudioStream =
         withContext(Dispatchers.IO) {
             val cleanId = videoId.trim()
@@ -106,27 +130,41 @@ class InnerTubeXStreamResolver(
                     "The requested item has no valid YouTube video id.",
                 )
             }
-            cache[cleanId]?.let { cached ->
-                if (!isExpired(cached)) {
-                    cacheHits.incrementAndGet()
-                    return@withContext cached
+            val key = StreamCacheKey(videoId = cleanId, quality = quality)
+            if (forceRefresh) {
+                cache.remove(key)
+            } else {
+                cache[key]?.let { cached ->
+                    if (!isExpired(cached.stream)) {
+                        cacheHits.incrementAndGet()
+                        val accessGen = flightGeneration.incrementAndGet()
+                        cache[key] = cached.copy(lastAccessGeneration = accessGen)
+                        safeDebugLog(
+                            "Stream cache hit: videoId=$cleanId, quality=$quality, " +
+                                "codec=${cached.stream.audioCodec}, bitrateKbps=${cached.stream.audioBitrateKbps}, " +
+                                "ext=${cached.stream.ext}",
+                        )
+                        return@withContext cached.stream
+                    }
+                    cache.remove(key)
                 }
-                cache.remove(cleanId)
             }
             val flight =
                 flightLock.withLock {
-                    val existing = flights[cleanId]
+                    val existing = if (forceRefresh) null else flights[key]
                     if (existing != null && !existing.isCompleted) {
                         singleFlightJoined.incrementAndGet()
+                        safeDebugLog("Joining in-flight extraction: videoId=$cleanId, quality=$quality")
                         existing
                     } else {
                         cacheMisses.incrementAndGet()
-                        val created = scope.async { extractAndCache(cleanId, dataSaver) }
-                        flights[cleanId] = created
+                        val generation = flightGeneration.incrementAndGet()
+                        val created = scope.async { extractAndCache(key, generation) }
+                        flights[key] = created
                         created.invokeOnCompletion {
                             scope.launch {
                                 flightLock.withLock {
-                                    if (flights[cleanId] === created) flights.remove(cleanId)
+                                    if (flights[key] === created) flights.remove(key)
                                 }
                             }
                         }
@@ -137,25 +175,35 @@ class InnerTubeXStreamResolver(
         }
 
     private suspend fun extractAndCache(
-        cleanId: String,
-        dataSaver: Boolean,
+        key: StreamCacheKey,
+        generation: Long,
     ): ResolvedAudioStream {
-        val startedAt = System.currentTimeMillis()
+        val startedAt = nowMs()
+        val innerTubeQuality = key.quality.toInnerTubeX()
+        safeDebugLog(
+            "Starting stream extraction: videoId=${key.videoId}, effectiveQuality=${key.quality}, " +
+                "innerTubeQuality=$innerTubeQuality, gen=$generation",
+        )
         val stream =
             try {
                 withTimeoutOrNull(EXTRACTION_TIMEOUT_MS) {
-                    extractor().extract(
-                        videoId = cleanId,
-                        hints =
-                            ContentHints(wantVideo = false).withStreamCapabilities(
-                                allowHls = false,
-                                allowSabr = false,
-                                allowBoundedRange = true,
-                                allowProgressive = false,
-                                allowWebmVideo = false,
-                            ),
-                        audioQuality = if (dataSaver) AudioQuality.LOW else AudioQuality.HIGH,
-                    )
+                    val override = extractorOverride
+                    if (override != null) {
+                        override(key.videoId, innerTubeQuality)
+                    } else {
+                        extractor().extract(
+                            videoId = key.videoId,
+                            hints =
+                                ContentHints(wantVideo = false).withStreamCapabilities(
+                                    allowHls = false,
+                                    allowSabr = false,
+                                    allowBoundedRange = true,
+                                    allowProgressive = false,
+                                    allowWebmVideo = false,
+                                ),
+                            audioQuality = innerTubeQuality,
+                        )
+                    }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -177,28 +225,53 @@ class InnerTubeXStreamResolver(
                 )
             }
 
+        val elapsedMs = (nowMs() - startedAt).coerceAtLeast(0L)
         val resolved =
             stream.toResolved(
-                videoId = cleanId,
-                elapsedMs = System.currentTimeMillis() - startedAt,
+                videoId = key.videoId,
+                elapsedMs = elapsedMs,
+                requestedQuality = key.quality,
             )
         resolveSuccesses.incrementAndGet()
-        pruneExpiredAndBoundCache(keepKey = cleanId)
-        cache[cleanId] = resolved
+        safeDebugLog(
+            "Stream extracted: videoId=${key.videoId}, requestedQuality=${key.quality}, " +
+                "codec=${resolved.audioCodec}, bitrateKbps=${resolved.audioBitrateKbps}, " +
+                "ext=${resolved.ext}, elapsedMs=$elapsedMs",
+        )
+        val evictedAt = minValidGenerationByVideo[key.videoId] ?: 0L
+        if (generation > evictedAt) {
+            pruneExpiredAndBoundCache(keepKey = key)
+            cache.compute(key) { _, existing ->
+                if (existing != null && existing.generation > generation && !isExpired(existing.stream)) {
+                    existing
+                } else {
+                    CachedStreamEntry(
+                        stream = resolved,
+                        generation = generation,
+                        lastAccessGeneration = generation,
+                    )
+                }
+            }
+        }
         return resolved
     }
 
-    private fun pruneExpiredAndBoundCache(keepKey: String) {
+    private fun pruneExpiredAndBoundCache(keepKey: StreamCacheKey) {
         val iter = cache.entries.iterator()
         while (iter.hasNext()) {
             val entry = iter.next()
-            if (isExpired(entry.value)) {
+            if (isExpired(entry.value.stream)) {
                 iter.remove()
             }
         }
-        if (cache.size >= MAX_MEMORY_CACHE_ENTRIES) {
-            val victim = cache.entries.firstOrNull { it.key != keepKey }?.key
-            if (victim != null) cache.remove(victim)
+        while (cache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+            val victim =
+                cache.entries
+                    .filter { it.key != keepKey }
+                    .minByOrNull { it.value.lastAccessGeneration }
+                    ?.key
+                    ?: break
+            cache.remove(victim)
         }
     }
 
@@ -214,7 +287,11 @@ class InnerTubeXStreamResolver(
     }
 
     override fun evict(videoId: String) {
-        cache.remove(videoId)
+        val cleanId = videoId.trim()
+        minValidGenerationByVideo[cleanId] = flightGeneration.incrementAndGet()
+        for (quality in EffectiveAudioQuality.entries) {
+            cache.remove(StreamCacheKey(videoId = cleanId, quality = quality))
+        }
     }
 
     /** Number of memory-only resolved streams kept for the active lifecycle. */
@@ -234,6 +311,7 @@ class InnerTubeXStreamResolver(
     fun close() {
         cache.clear()
         flights.clear()
+        minValidGenerationByVideo.clear()
         extractor = null
         scope.cancel()
         innerTube?.close()
@@ -242,12 +320,19 @@ class InnerTubeXStreamResolver(
 
     private fun isExpired(stream: ResolvedAudioStream): Boolean {
         val expiresAt = stream.expiresAtEpochSeconds ?: return false
-        return expiresAt - EXPIRY_SKEW_SECONDS <= System.currentTimeMillis() / 1000L
+        return expiresAt - EXPIRY_SKEW_SECONDS <= nowMs() / 1000L
     }
+
+    private fun EffectiveAudioQuality.toInnerTubeX(): AudioQuality =
+        when (this) {
+            EffectiveAudioQuality.HIGH -> AudioQuality.HIGH
+            EffectiveAudioQuality.LOW -> AudioQuality.LOW
+        }
 
     private fun ExtractedStream.toResolved(
         videoId: String,
         elapsedMs: Long,
+        requestedQuality: EffectiveAudioQuality,
     ): ResolvedAudioStream {
         val effectiveRangeChunkBytes =
             when {
@@ -271,7 +356,16 @@ class InnerTubeXStreamResolver(
             elapsedMs = elapsedMs,
             contentLengthBytes = contentLengthBytes?.takeIf { it > 0L },
             rangeChunkSizeBytes = effectiveRangeChunkBytes,
+            requestedQuality = requestedQuality,
         )
+    }
+
+    private fun safeDebugLog(message: String) {
+        try {
+            Log.d(TAG, message)
+        } catch (_: Throwable) {
+            // Ignored on plain JVM unit tests where android.util.Log is stubbed.
+        }
     }
 
     private fun Instant.epochSeconds(): Long = toEpochMilliseconds() / 1000L
@@ -303,10 +397,11 @@ class InnerTubeXStreamResolver(
     }
 
     companion object {
+        private const val TAG = "InnerTubeXStreamResolver"
         const val LIBRARY_VERSION = "0.14.0+c49be6d7"
         private const val EXTRACTION_TIMEOUT_MS = 45_000L
         private const val EXPIRY_SKEW_SECONDS = 60L
-        private const val MAX_MEMORY_CACHE_ENTRIES = 64
+        internal const val MAX_MEMORY_CACHE_ENTRIES = 64
         private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{6,32}$")
 
         /** Extracts a video id from a YouTube/YouTube Music watch URL. */

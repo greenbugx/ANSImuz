@@ -9,7 +9,7 @@ import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
-import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
@@ -76,13 +76,32 @@ class AnsimuzPlaybackController(
     private var detectedSampleRateHz: Int? = null
     private var detectedChannelCount: Int? = null
     private var lastControllerExtras: Bundle = Bundle.EMPTY
+    private var lastObservedStreamGeneration: Long = -1L
     private var pendingLocalSeekMs: Long? = null
     private var pendingLocalSeekSeq: Long = 0L
     private var inFlightLocalSeeks: Int = 0
 
     private val playerListener =
         object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) = publishPlaybackState()
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_IDLE -> clearDetectedAudioFormat()
+                    Player.STATE_READY -> mediaController?.currentTracks?.let(::updateDetectedAudioFormat)
+                }
+                publishPlaybackState()
+            }
+
+            override fun onMediaItemTransition(
+                mediaItem: MediaItem?,
+                reason: Int,
+            ) {
+                if (mediaItem == null) {
+                    clearDetectedAudioFormat()
+                } else {
+                    mediaController?.currentTracks?.let(::updateDetectedAudioFormat)
+                }
+                publishPlaybackState()
+            }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) = publishPlaybackState()
 
@@ -125,6 +144,11 @@ class AnsimuzPlaybackController(
                 extras: Bundle,
             ) {
                 lastControllerExtras = extras
+                val newGeneration = PlaybackSessionContract.decodeGeneration(extras)
+                if (newGeneration != lastObservedStreamGeneration) {
+                    lastObservedStreamGeneration = newGeneration
+                    updateDetectedAudioFormat(controller.currentTracks)
+                }
                 if (inFlightLocalSeeks == 0) {
                     pendingLocalSeekMs = null
                 }
@@ -227,6 +251,7 @@ class AnsimuzPlaybackController(
                         lastConnectDurationMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
                         mediaController = controller
                         lastControllerExtras = controller.sessionExtras
+                        lastObservedStreamGeneration = PlaybackSessionContract.decodeGeneration(lastControllerExtras)
                         updateDetectedAudioFormat(controller.currentTracks)
                         controller.addListener(playerListener)
                         setConnectionState(PlaybackConnectionState.CONNECTED, null)
@@ -566,6 +591,11 @@ class AnsimuzPlaybackController(
             MediaController.releaseFuture(future)
         }
         connectingOrConnected.set(false)
+        clearDetectedAudioFormat()
+        lastObservedStreamGeneration = -1L
+    }
+
+    private fun clearDetectedAudioFormat() {
         detectedMimeType = null
         detectedCodecs = null
         detectedBitrate = null
@@ -592,17 +622,7 @@ class AnsimuzPlaybackController(
     }
 
     private fun updateDetectedAudioFormat(tracks: Tracks) {
-        var selected: Format? = null
-        for (group in tracks.groups) {
-            if (group.type != C.TRACK_TYPE_AUDIO) continue
-            for (index in 0 until group.length) {
-                if (group.isTrackSelected(index)) {
-                    selected = group.getTrackFormat(index)
-                    break
-                }
-            }
-            if (selected != null) break
-        }
+        val selected = AudioFormatMetadata.extractSelectedAudioTrackFormat(tracks)
         detectedMimeType = selected?.sampleMimeType
         detectedCodecs = selected?.codecs
         detectedBitrate = selected?.bitrate?.takeIf { it > 0 }

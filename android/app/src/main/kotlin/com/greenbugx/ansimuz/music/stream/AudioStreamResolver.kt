@@ -1,5 +1,6 @@
 package com.greenbugx.ansimuz.music.stream
 
+import com.greenbugx.ansimuz.music.EffectiveAudioQuality
 import com.greenbugx.ansimuz.music.ResolvedAudioStream
 
 /**
@@ -9,7 +10,8 @@ import com.greenbugx.ansimuz.music.ResolvedAudioStream
 interface AudioStreamResolver {
     suspend fun resolve(
         videoId: String,
-        dataSaver: Boolean = false,
+        quality: EffectiveAudioQuality = EffectiveAudioQuality.HIGH,
+        forceRefresh: Boolean = false,
     ): ResolvedAudioStream
 
     fun evict(videoId: String)

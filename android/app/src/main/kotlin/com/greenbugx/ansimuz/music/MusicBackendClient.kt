@@ -3,6 +3,7 @@ package com.greenbugx.ansimuz.music
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
+import android.util.Log
 import com.greenbugx.ansimuz.core.network.BackendHttp
 import com.greenbugx.ansimuz.core.network.BackendHttpException
 import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
@@ -44,9 +45,40 @@ import java.util.concurrent.atomic.AtomicReference
  * - Cancelling a returned future suppresses result delivery and stale work.
  * - JSON envelopes keep the shapes the existing catalog and search clients parse.
  */
-class MusicBackendClient(
+class MusicBackendClient internal constructor(
     context: Context,
+    private val http: BackendHttp,
+    private val streamResolver: AudioStreamResolver,
+    private val audioQualityPreferences: AudioQualityPreferenceStore,
+    private val meteredNetworkProvider: () -> Boolean,
 ) {
+    private constructor(
+        context: Context,
+        http: BackendHttp,
+        audioQualityPreferences: AudioQualityPreferenceStore,
+    ) : this(
+        context = context,
+        http = http,
+        streamResolver = InnerTubeXStreamResolver(http),
+        audioQualityPreferences = audioQualityPreferences,
+        meteredNetworkProvider = { isActiveNetworkMetered(context.applicationContext) },
+    )
+
+    constructor(context: Context) : this(
+        context = context,
+        http = BackendHttp(),
+        audioQualityPreferences = SharedPrefsAudioQualityPreferenceStore(context.applicationContext),
+    )
+
+    constructor(
+        context: Context,
+        audioQualityPreferences: AudioQualityPreferenceStore,
+    ) : this(
+        context = context,
+        http = BackendHttp(),
+        audioQualityPreferences = audioQualityPreferences,
+    )
+
     private val appContext: Context = context.applicationContext
     private val threadCounter = AtomicInteger(0)
     private val executor: ExecutorService =
@@ -65,9 +97,7 @@ class MusicBackendClient(
             Thread(runnable, "ansimuz-music-prefetch").apply { isDaemon = true }
         }
 
-    private val http = BackendHttp()
     private val catalog = InnerTubeCatalog(http)
-    private val streamResolver: AudioStreamResolver = InnerTubeXStreamResolver(http)
 
     /** Room-backed Home feed cache and recommendation coordinator. */
     val homeFeed: HomeFeedRepository =
@@ -217,13 +247,29 @@ class MusicBackendClient(
                             MusicBackendErrorType.INVALID_URL,
                             "The requested item has no valid YouTube video id.",
                         )
+                val savedPreference = audioQualityPreferences.getPreference()
+                val meteredAtStart =
+                    if (savedPreference == AudioQualityPreference.AUTO) {
+                        meteredNetworkProvider()
+                    } else {
+                        null
+                    }
+                val effectiveQuality = savedPreference.resolveEffectiveQuality(isMetered = meteredAtStart == true)
+                safeDebugLog(
+                    "Resolving stream: videoId=$videoId, background=$background, " +
+                        "forceRefresh=$forceRefresh, savedPreference=$savedPreference, " +
+                        "meteredNetwork=$meteredAtStart, effectiveQuality=$effectiveQuality",
+                )
                 val stream =
                     try {
                         runBlocking {
                             val deferred =
                                 async {
-                                    if (forceRefresh) streamResolver.evict(videoId)
-                                    streamResolver.resolve(videoId, dataSaver = isMeteredNetwork())
+                                    streamResolver.resolve(
+                                        videoId = videoId,
+                                        quality = effectiveQuality,
+                                        forceRefresh = forceRefresh,
+                                    )
                                 }
                             jobRef.set(deferred)
                             if (cancelled.get() || future.isCancelled) deferred.cancel()
@@ -233,6 +279,12 @@ class MusicBackendClient(
                         future.cancel(true)
                         return@execute
                     }
+                safeDebugLog(
+                    "Stream resolved: videoId=$videoId, snapshotPref=$savedPreference, " +
+                        "effectiveQuality=$effectiveQuality, returnedQuality=${stream.requestedQuality}, " +
+                        "codec=${stream.audioCodec}, bitrateKbps=${stream.audioBitrateKbps}, " +
+                        "ext=${stream.ext}, elapsedMs=${stream.elapsedMs}",
+                )
                 if (!cancelled.get() && !future.isCancelled) {
                     future.complete(stream)
                 }
@@ -261,11 +313,17 @@ class MusicBackendClient(
     ): CompletableFuture<ResolvedAudioStream> =
         resolveYouTubeStream(url = url, background = background, forceRefresh = true)
 
-    private fun isMeteredNetwork(): Boolean =
-        runCatching {
-            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            cm?.isActiveNetworkMetered == true
-        }.getOrDefault(false)
+    fun evictCachedStream(videoId: String) {
+        streamResolver.evict(videoId)
+    }
+
+    private fun safeDebugLog(message: String) {
+        try {
+            Log.d(TAG, message)
+        } catch (_: Throwable) {
+            // Ignored on plain JVM unit tests where android.util.Log is stubbed.
+        }
+    }
 
     private fun resolverStatus(): ResolverStatus =
         ResolverStatus(
@@ -525,12 +583,19 @@ class MusicBackendClient(
             }.toString()
 
     companion object {
+        private const val TAG = "MusicBackendClient"
         private const val EXECUTOR_THREAD_NAME = "ansimuz-music-backend"
         private const val BACKEND_POOL_SIZE = 3
         private const val MAX_FEED_SECTION_ITEMS = 15
         private const val RADIO_ITEM_LIMIT = 12
         private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{6,32}$")
         internal const val FEED_TIMEOUT_SECONDS = 90L
+
+        private fun isActiveNetworkMetered(appContext: Context): Boolean =
+            runCatching {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.isActiveNetworkMetered == true
+            }.getOrDefault(false)
 
         /** Timeout helper kept for callers that block on backend futures. */
         fun awaitJson(future: CompletableFuture<String>): String? =

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -36,11 +39,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.greenbugx.ansimuz.music.AudioQualityPreference
+import com.greenbugx.ansimuz.playback.AudioFormatMetadata
 import com.greenbugx.ansimuz.playback.PlaybackConnectionState
 import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
@@ -60,6 +71,8 @@ fun SettingsScreen(
     onOpenResolverBackend: () -> Unit,
     bottomPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    audioQualityPreference: AudioQualityPreference = AudioQualityPreference.AUTO,
+    onSelectAudioQuality: (AudioQualityPreference) -> Unit = {},
 ) {
     val context = LocalContext.current
     val appVersion =
@@ -96,6 +109,16 @@ fun SettingsScreen(
                 title = "Settings",
                 onBack = onBack,
             )
+        }
+
+        item(key = "audio_quality_section", contentType = "settings_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsCategoryTitle("Audio Quality")
+                AudioQualitySettingsCard(
+                    selectedQuality = audioQualityPreference,
+                    onSelectQuality = onSelectAudioQuality,
+                )
+            }
         }
 
         item(key = "others_section", contentType = "settings_section") {
@@ -158,6 +181,149 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun AudioQualitySettingsCard(
+    selectedQuality: AudioQualityPreference,
+    onSelectQuality: (AudioQualityPreference) -> Unit,
+) {
+    val reducedMotion = rememberReducedMotion()
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "Stream quality",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Choose how ANSImuz selects audio streams for playback.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(14.dp))
+            AudioQualitySegmentedToggle(
+                selectedQuality = selectedQuality,
+                reducedMotion = reducedMotion,
+                onSelectQuality = onSelectQuality,
+            )
+            Spacer(Modifier.height(14.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AudioQualityOptionExplanation(
+                    label = "AUTO",
+                    description = "Automatically selects HIGH on unmetered networks and LOW on metered networks.",
+                )
+                AudioQualityOptionExplanation(
+                    label = "HIGH",
+                    description = "Always requests HIGH stream quality, regardless of the active network type.",
+                )
+                AudioQualityOptionExplanation(
+                    label = "LOW",
+                    description = "Always requests LOW stream quality, regardless of the active network type.",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioQualitySegmentedToggle(
+    selectedQuality: AudioQualityPreference,
+    reducedMotion: Boolean,
+    onSelectQuality: (AudioQualityPreference) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp)
+                    .selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AudioQualityPreference.entries.forEach { option ->
+                val selected = selectedQuality == option
+                val interactionSource = remember { MutableInteractionSource() }
+                val bgColor by animateColorAsState(
+                    targetValue =
+                        if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.Transparent
+                        },
+                    animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+                    label = "audio_quality_segment_bg",
+                )
+                val fgColor by animateColorAsState(
+                    targetValue =
+                        if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
+                    label = "audio_quality_segment_fg",
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 46.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(bgColor)
+                            .selectable(
+                                selected = selected,
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.RadioButton,
+                                onClick = { onSelectQuality(option) },
+                            ).padding(horizontal = 8.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = fgColor,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioQualityOptionExplanation(
+    label: String,
+    description: String,
+) {
+    val labelColor = MaterialTheme.colorScheme.onSurface
+    val bodyColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(
+        text =
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = labelColor)) {
+                    append("$label: ")
+                }
+                withStyle(SpanStyle(color = bodyColor)) {
+                    append(description)
+                }
+            },
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 @Composable
@@ -381,18 +547,48 @@ fun SettingsPlaybackServiceScreen(
                         label = "State",
                         value = playback.state.name,
                     )
-                    playback.detectedMimeType?.let { mime ->
+                    val formatDisplay =
+                        remember(
+                            playback.detectedMimeType,
+                            playback.detectedCodecs,
+                            playback.detectedSampleRateHz,
+                            playback.detectedBitrate,
+                            playback.detectedChannelCount,
+                        ) {
+                            AudioFormatMetadata.resolve(playback)
+                        }
+                    val primaryFormatLabel =
+                        formatDisplay.codec ?: formatDisplay.rawMimeType?.let { "Audio" }
+                    primaryFormatLabel?.let { label ->
                         SettingsInfoRow(
                             icon = AnsimuzIcons.MusicNote,
                             label = "Format",
-                            value = mime,
+                            value = label,
                         )
                     }
-                    playback.detectedSampleRateHz?.let { rate ->
+                    formatDisplay.sampleRateLabel?.let { rate ->
                         SettingsInfoRow(
                             icon = AnsimuzIcons.Equalizer,
                             label = "Sample rate",
-                            value = "$rate Hz",
+                            value = rate,
+                        )
+                    }
+                    formatDisplay.bitrateLabel?.let { bitrate ->
+                        SettingsInfoRow(
+                            label = "Bitrate",
+                            value = bitrate,
+                        )
+                    }
+                    formatDisplay.channelLabel?.let { channels ->
+                        SettingsInfoRow(
+                            label = "Channels",
+                            value = channels,
+                        )
+                    }
+                    formatDisplay.rawMimeType?.let { mime ->
+                        SettingsInfoRow(
+                            label = "MIME type",
+                            value = mime,
                         )
                     }
                     if (connectionState != PlaybackConnectionState.CONNECTED) {

@@ -15,7 +15,9 @@ import com.greenbugx.ansimuz.history.SearchHistoryRepository
 import com.greenbugx.ansimuz.home.HomeFeedRepository
 import com.greenbugx.ansimuz.lyrics.DefaultLyricsRepository
 import com.greenbugx.ansimuz.lyrics.LyricsRepository
+import com.greenbugx.ansimuz.music.AudioQualityPreferenceStore
 import com.greenbugx.ansimuz.music.MusicBackendClient
+import com.greenbugx.ansimuz.music.SharedPrefsAudioQualityPreferenceStore
 import com.greenbugx.ansimuz.ui.components.StaticBrandLogoCache
 import com.greenbugx.ansimuz.ui.theme.AnsimuzFonts
 import java.io.File
@@ -36,6 +38,14 @@ class AnsimuzApplication :
     Application(),
     ImageLoaderFactory {
     /**
+     * Authoritative persisted audio stream quality preference shared between
+     * Settings UI/ViewModel and [musicBackend].
+     */
+    val audioQualityPreferences: AudioQualityPreferenceStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SharedPrefsAudioQualityPreferenceStore(this)
+    }
+
+    /**
      * Lazily obtained process-wide [MusicBackendClient] backed by the native
      * Kotlin catalog and stream stack.
      *
@@ -43,7 +53,10 @@ class AnsimuzApplication :
      * session is created on first use, off the main thread.
      */
     val musicBackend: MusicBackendClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        MusicBackendClient(this)
+        MusicBackendClient(
+            context = this,
+            audioQualityPreferences = audioQualityPreferences,
+        )
     }
 
     /** Room-backed Home feed cache and history-seeded recommendation feed. */
@@ -94,7 +107,7 @@ class AnsimuzApplication :
         super.onCreate()
         StaticBrandLogoCache.prewarm(this, "images/logo_dark.json")
         AnsimuzFonts.prewarm(this)
-        getSharedPreferences("ansimuz_ui_prefs", Context.MODE_PRIVATE)
+        audioQualityPreferences.getPreference()
     }
 
     override fun newImageLoader(): ImageLoader {

@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -140,6 +139,23 @@ class Media3PlaybackEngine internal constructor(
         object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (isEventStale()) return
+                when (playbackState) {
+                    Player.STATE_IDLE -> clearDetectedAudioFormat()
+                    Player.STATE_READY -> updateDetectedAudioFormat(player.currentTracks)
+                }
+                publishCurrentState()
+            }
+
+            override fun onMediaItemTransition(
+                mediaItem: MediaItem?,
+                reason: Int,
+            ) {
+                if (isEventStale()) return
+                if (mediaItem == null) {
+                    clearDetectedAudioFormat()
+                } else {
+                    updateDetectedAudioFormat(player.currentTracks)
+                }
                 publishCurrentState()
             }
 
@@ -493,17 +509,7 @@ class Media3PlaybackEngine internal constructor(
     }
 
     private fun updateDetectedAudioFormat(tracks: Tracks) {
-        var selected: Format? = null
-        for (group in tracks.groups) {
-            if (group.type != C.TRACK_TYPE_AUDIO) continue
-            for (index in 0 until group.length) {
-                if (group.isTrackSelected(index)) {
-                    selected = group.getTrackFormat(index)
-                    break
-                }
-            }
-            if (selected != null) break
-        }
+        val selected = AudioFormatMetadata.extractSelectedAudioTrackFormat(tracks)
         detectedMimeType = selected?.sampleMimeType
         detectedCodecs = selected?.codecs
         detectedBitrate = selected?.bitrate?.takeIf { it > 0 }

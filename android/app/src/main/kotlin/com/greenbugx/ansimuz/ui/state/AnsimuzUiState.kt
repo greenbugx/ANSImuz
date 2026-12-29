@@ -6,6 +6,7 @@ import com.greenbugx.ansimuz.library.CustomPlaylist
 import com.greenbugx.ansimuz.library.LibraryTrackItem
 import com.greenbugx.ansimuz.library.LikedAlbumItem
 import com.greenbugx.ansimuz.library.LikedPlaylistItem
+import com.greenbugx.ansimuz.music.AudioQualityPreference
 import com.greenbugx.ansimuz.music.BackendDebugMetrics
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicAlbumSummary
@@ -147,6 +148,7 @@ data class LibraryUiState(
 @Immutable
 data class SettingsUiState(
     val themePreference: ThemePreference = ThemePreference.DARK,
+    val audioQualityPreference: AudioQualityPreference = AudioQualityPreference.AUTO,
     val isLoadingStatus: Boolean = false,
     val resolverStatus: ResolverStatus? = null,
     val debugMetrics: BackendDebugMetrics? = null,

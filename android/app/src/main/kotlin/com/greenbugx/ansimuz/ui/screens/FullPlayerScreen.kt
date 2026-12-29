@@ -7,11 +7,16 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -119,6 +124,9 @@ import com.greenbugx.ansimuz.app.AnsimuzApplication
 import com.greenbugx.ansimuz.lyrics.LyricsRepository
 import com.greenbugx.ansimuz.music.SongAboutDetails
 import com.greenbugx.ansimuz.music.catalog.SongAboutParser
+import com.greenbugx.ansimuz.playback.AudioFormatCodecGroup
+import com.greenbugx.ansimuz.playback.AudioFormatMetadata
+import com.greenbugx.ansimuz.playback.AudioTrackFormatDisplay
 import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.playback.PlaybackState
 import com.greenbugx.ansimuz.playback.QueueEntry
@@ -1258,7 +1266,16 @@ private fun ControlsCard(
         animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
         label = "like_tint",
     )
-    val qualityBadge = resolveStreamQualityBadge(playback)
+    val formatDisplay =
+        remember(
+            playback.detectedMimeType,
+            playback.detectedCodecs,
+            playback.detectedSampleRateHz,
+            playback.detectedBitrate,
+            playback.detectedChannelCount,
+        ) {
+            AudioFormatMetadata.resolve(playback)
+        }
     Surface(
         color = colorScheme.surface,
         shape = RoundedCornerShape(36.dp),
@@ -1354,9 +1371,9 @@ private fun ControlsCard(
                         .height(18.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (qualityBadge != null) {
+                if (formatDisplay.badgeLabel != null) {
                     StreamQualityIndicator(
-                        badge = qualityBadge,
+                        formatDisplay = formatDisplay,
                         streamGeneration = playback.streamGeneration,
                     )
                 }
@@ -1834,57 +1851,73 @@ private fun InlineQueueRow(
     }
 }
 
-private data class StreamQualityBadge(
-    val label: String,
-    val popupText: String,
-    val isHiRes: Boolean,
-)
-
-private fun formatSampleRateKhz(sampleRateHz: Int): String {
-    val whole = sampleRateHz / 1000
-    val tenths = (sampleRateHz % 1000) / 100
-    return if (tenths == 0) "$whole" else "$whole.$tenths"
-}
-
-private fun resolveStreamQualityBadge(playback: PlaybackSnapshot): StreamQualityBadge? {
-    val sampleRateHz = playback.detectedSampleRateHz ?: return null
-    if (sampleRateHz <= 0) return null
-    val isHiRes = sampleRateHz > 44_100
-    val bits = if (isHiRes) 24 else 16
-    val khz = formatSampleRateKhz(sampleRateHz)
-    return StreamQualityBadge(
-        label = "FLAC $bits/${khz}k",
-        popupText = if (isHiRes) "Hi-Res Lossless" else "Lossless",
-        isHiRes = isHiRes,
-    )
-}
+private val AudioFormatColorSilver = Color(0xFFAEB8C4)
+private val AudioFormatColorRubyRed = Color(0xFFD94B5B)
+private val AudioFormatColorPurple = Color(0xFF9B83CF)
+private val AudioFormatColorGold = Color(0xFFEFBF04)
+private const val AUDIO_BADGE_POPUP_AUTO_DISMISS_MS = 2_500L
+private const val AUDIO_BADGE_POPUP_ENTER_MS = 180
+private const val AUDIO_BADGE_POPUP_EXIT_MS = 150
+private const val AUDIO_BADGE_POPUP_INITIAL_SCALE = 0.86f
+private const val AUDIO_BADGE_POPUP_EXIT_SCALE = 0.88f
+private const val AUDIO_BADGE_POPUP_SPRING_DAMPING = 0.72f
 
 @Composable
 private fun StreamQualityIndicator(
-    badge: StreamQualityBadge,
+    formatDisplay: AudioTrackFormatDisplay,
     streamGeneration: Long,
 ) {
+    val badgeLabel = formatDisplay.badgeLabel ?: return
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
+    val reducedMotion = rememberReducedMotion()
     var showPopup by remember(streamGeneration) { mutableStateOf(false) }
+    val popupVisibleState = remember(streamGeneration) { MutableTransitionState(false) }
+    popupVisibleState.targetState = showPopup
 
+    LaunchedEffect(showPopup, streamGeneration) {
+        if (showPopup) {
+            kotlinx.coroutines.delay(AUDIO_BADGE_POPUP_AUTO_DISMISS_MS)
+            showPopup = false
+        }
+    }
+
+    val baseColor =
+        when (formatDisplay.codecGroup) {
+            AudioFormatCodecGroup.STANDARD_LOSSY -> AudioFormatColorSilver
+            AudioFormatCodecGroup.MODERN_LOSSY -> AudioFormatColorRubyRed
+            AudioFormatCodecGroup.SURROUND_MULTICHANNEL -> AudioFormatColorPurple
+            AudioFormatCodecGroup.LOSSLESS_UNCOMPRESSED -> AudioFormatColorGold
+            null -> AudioFormatColorSilver
+        }
     val containerColor =
-        if (badge.isHiRes) {
-            if (isDark) Color(0xFFD4AF37).copy(alpha = 0.18f) else Color(0xFFD4AF37).copy(alpha = 0.22f)
+        if (isDark) {
+            baseColor.copy(alpha = 0.16f)
         } else {
-            colorScheme.surfaceVariant
+            baseColor.copy(alpha = 0.14f)
         }
     val borderColor =
-        if (badge.isHiRes) {
-            if (isDark) Color(0xFFE5B842).copy(alpha = 0.45f) else Color(0xFFB5850A).copy(alpha = 0.45f)
+        if (isDark) {
+            baseColor.copy(alpha = 0.36f)
         } else {
-            colorScheme.outline
+            baseColor.copy(alpha = 0.44f)
         }
     val labelColor =
-        if (badge.isHiRes) {
-            if (isDark) Color(0xFFF5C857) else Color(0xFF8A6200)
+        if (isDark) {
+            baseColor
         } else {
-            colorScheme.onSurface.copy(alpha = 0.78f)
+            Color(ColorUtils.blendARGB(baseColor.toArgb(), Color.Black.toArgb(), 0.36f))
+        }
+    val accessibilitySummary =
+        remember(badgeLabel, formatDisplay.supportingDetailsLabel) {
+            buildString {
+                append("Selected audio track format: ")
+                append(badgeLabel)
+                formatDisplay.supportingDetailsLabel?.let {
+                    append(", ")
+                    append(it)
+                }
+            }
         }
     val gapPx = with(LocalDensity.current) { 6.dp.roundToPx() }
     val popupPositionProvider =
@@ -1915,13 +1948,15 @@ private fun StreamQualityIndicator(
             modifier =
                 Modifier
                     .clip(RoundedCornerShape(5.dp))
-                    .clickable(
+                    .semantics {
+                        contentDescription = accessibilitySummary
+                    }.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { showPopup = !showPopup },
         ) {
             Text(
-                text = badge.label,
+                text = badgeLabel,
                 color = labelColor,
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
@@ -1932,24 +1967,87 @@ private fun StreamQualityIndicator(
             )
         }
 
-        if (showPopup) {
-            Popup(
+        if (popupVisibleState.currentState || popupVisibleState.targetState) {
+            AudioFormatBadgePopup(
+                popupVisibleState = popupVisibleState,
                 popupPositionProvider = popupPositionProvider,
+                popupTitle = formatDisplay.qualityLabel ?: badgeLabel,
+                supportingDetailsLabel = formatDisplay.supportingDetailsLabel,
+                reducedMotion = reducedMotion,
                 onDismissRequest = { showPopup = false },
-                properties = PopupProperties(focusable = true),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioFormatBadgePopup(
+    popupVisibleState: MutableTransitionState<Boolean>,
+    popupPositionProvider: PopupPositionProvider,
+    popupTitle: String,
+    supportingDetailsLabel: String?,
+    reducedMotion: Boolean,
+    onDismissRequest: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Popup(
+        popupPositionProvider = popupPositionProvider,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        AnimatedVisibility(
+            visibleState = popupVisibleState,
+            enter =
+                if (reducedMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(AUDIO_BADGE_POPUP_ENTER_MS)) +
+                        scaleIn(
+                            initialScale = AUDIO_BADGE_POPUP_INITIAL_SCALE,
+                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            animationSpec =
+                                spring(
+                                    dampingRatio = AUDIO_BADGE_POPUP_SPRING_DAMPING,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                        )
+                },
+            exit =
+                if (reducedMotion) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(tween(AUDIO_BADGE_POPUP_EXIT_MS)) +
+                        scaleOut(
+                            targetScale = AUDIO_BADGE_POPUP_EXIT_SCALE,
+                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            animationSpec = tween(AUDIO_BADGE_POPUP_EXIT_MS),
+                        )
+                },
+        ) {
+            Surface(
+                color = colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, colorScheme.outline),
+                shadowElevation = 6.dp,
             ) {
-                Surface(
-                    color = colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, colorScheme.outline),
-                    shadowElevation = 6.dp,
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = badge.popupText,
+                        text = popupTitle,
                         style = MaterialTheme.typography.labelMedium,
                         color = colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
+                    supportingDetailsLabel?.let { details ->
+                        Text(
+                            text = details,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

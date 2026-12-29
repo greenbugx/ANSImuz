@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -27,6 +30,7 @@ import com.greenbugx.ansimuz.lyrics.LyricsTextNormalizer
 import com.greenbugx.ansimuz.lyrics.LyricsTrack
 import com.greenbugx.ansimuz.lyrics.LyricsUiState
 import com.greenbugx.ansimuz.lyrics.SyncType
+import com.greenbugx.ansimuz.music.AudioQualityPreference
 import com.greenbugx.ansimuz.music.CatalogArtistRef
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicAlbumSummary
@@ -36,6 +40,7 @@ import com.greenbugx.ansimuz.music.MusicPlaylist
 import com.greenbugx.ansimuz.music.MusicProvider
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.TrackPlayability
+import com.greenbugx.ansimuz.playback.PlaybackConnectionState
 import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.playback.PlaybackState
 import com.greenbugx.ansimuz.playback.QueueEntry
@@ -50,6 +55,8 @@ import com.greenbugx.ansimuz.ui.screens.HomeScreen
 import com.greenbugx.ansimuz.ui.screens.PlaylistScreen
 import com.greenbugx.ansimuz.ui.screens.QueueScreen
 import com.greenbugx.ansimuz.ui.screens.SearchScreen
+import com.greenbugx.ansimuz.ui.screens.SettingsPlaybackServiceScreen
+import com.greenbugx.ansimuz.ui.screens.SettingsScreen
 import com.greenbugx.ansimuz.ui.state.AlbumUiState
 import com.greenbugx.ansimuz.ui.state.ArtistUiState
 import com.greenbugx.ansimuz.ui.state.HomeMood
@@ -613,5 +620,199 @@ class AnsimuzUiTest {
         assertTrue(nav.popBackStack())
         assertEquals(AnsimuzDestination.Home, nav.currentDestination)
         assertFalse(nav.popBackStack())
+    }
+
+    @Test
+    fun settingsScreenRendersAudioQualitySectionFirstWithToggleOrderDescriptionsAndRestoredSelection() {
+        var selectedQuality by mutableStateOf(AudioQualityPreference.AUTO)
+        var recreationToken by mutableIntStateOf(0)
+
+        composeRule.setContent {
+            AnsimuzTheme {
+                androidx.compose.runtime.key(recreationToken) {
+                    SettingsScreen(
+                        onBack = {},
+                        audioQualityPreference = selectedQuality,
+                        onSelectAudioQuality = { selectedQuality = it },
+                        onOpenAppearance = {},
+                        onOpenPlaybackService = {},
+                        onOpenResolverBackend = {},
+                        bottomPadding = PaddingValues(0.dp),
+                    )
+                }
+            }
+        }
+
+        // Section ordering: Audio Quality first after Settings header, above Others and Developer.
+        val audioHeaderTop = composeRule.onNodeWithText("Audio Quality").getUnclippedBoundsInRoot().top
+        val othersHeaderTop = composeRule.onNodeWithText("Others").getUnclippedBoundsInRoot().top
+        val devHeaderTop = composeRule.onNodeWithText("Developer").getUnclippedBoundsInRoot().top
+        assertTrue(audioHeaderTop < othersHeaderTop)
+        assertTrue(othersHeaderTop < devHeaderTop)
+
+        composeRule.onNodeWithText("Stream quality").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Choose how ANSImuz selects audio streams for playback.")
+            .assertIsDisplayed()
+
+        // Segmented toggle options in exact order: AUTO, HIGH, LOW.
+        val autoLeft = composeRule.onNodeWithText("AUTO").getUnclippedBoundsInRoot().left
+        val highLeft = composeRule.onNodeWithText("HIGH").getUnclippedBoundsInRoot().left
+        val lowLeft = composeRule.onNodeWithText("LOW").getUnclippedBoundsInRoot().left
+        assertTrue(autoLeft < highLeft)
+        assertTrue(highLeft < lowLeft)
+
+        // Single selection + always-visible option explanations.
+        composeRule.onNodeWithText("AUTO").assertIsSelected()
+        composeRule.onNodeWithText("HIGH").assertIsNotSelected()
+        composeRule.onNodeWithText("LOW").assertIsNotSelected()
+
+        composeRule
+            .onNodeWithText("AUTO: Automatically selects HIGH on unmetered networks and LOW on metered networks.")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("HIGH: Always requests HIGH stream quality, regardless of the active network type.")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("LOW: Always requests LOW stream quality, regardless of the active network type.")
+            .assertIsDisplayed()
+
+        // Selecting HIGH selects only HIGH while keeping all explanations visible.
+        composeRule.onNodeWithText("HIGH").performClick()
+        composeRule.waitForIdle()
+        assertEquals(AudioQualityPreference.HIGH, selectedQuality)
+        composeRule.onNodeWithText("AUTO").assertIsNotSelected()
+        composeRule.onNodeWithText("HIGH").assertIsSelected()
+        composeRule.onNodeWithText("LOW").assertIsNotSelected()
+        composeRule
+            .onNodeWithText("LOW: Always requests LOW stream quality, regardless of the active network type.")
+            .assertIsDisplayed()
+
+        // Simulate recreation preserving LOW selection.
+        composeRule.onNodeWithText("LOW").performClick()
+        composeRule.runOnIdle { recreationToken++ }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("LOW").assertIsSelected()
+        composeRule.onNodeWithText("AUTO").assertIsNotSelected()
+        composeRule.onNodeWithText("HIGH").assertIsNotSelected()
+
+        // Existing Others & Developer cards remain present.
+        composeRule.onNodeWithText("Appearance").assertIsDisplayed()
+        composeRule.onNodeWithText("Playback Service").assertIsDisplayed()
+        composeRule.onNodeWithText("Resolver Backend").assertIsDisplayed()
+    }
+
+    @Test
+    fun fullPlayerAndPlaybackServiceDisplayAccurateNormalizedAudioFormatAndClearOnTrackSwitch() {
+        var playback by mutableStateOf(
+            PlaybackSnapshot(
+                state = PlaybackState.PLAYING,
+                isPlaying = true,
+                streamGeneration = 1L,
+                durationMs = 180_000L,
+                detectedMimeType = "audio/mp4a-latm",
+                detectedCodecs = "mp4a.40.2",
+                detectedBitrate = 128_000,
+                detectedSampleRateHz = 44_100,
+                detectedChannelCount = 2,
+            ),
+        )
+        var showServiceScreen by mutableStateOf(false)
+        val queue =
+            QueueSnapshot(
+                entries =
+                    listOf(
+                        QueueEntry(
+                            queueId = "q1",
+                            sourceUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                            title = "Track One",
+                            artist = "Artist",
+                            mediaId = "dQw4w9WgXcQ",
+                        ),
+                    ),
+                currentIndex = 0,
+            )
+
+        composeRule.setContent {
+            AnsimuzTheme {
+                if (!showServiceScreen) {
+                    FullPlayerScreen(
+                        playback = playback,
+                        queue = queue,
+                        livePositionMs = 10_000L,
+                        onDismiss = {},
+                        onTogglePlayPause = {},
+                        onPrevious = {},
+                        onNext = {},
+                        onSeekTo = {},
+                        onToggleShuffle = {},
+                        onCycleRepeat = {},
+                        onOpenQueue = {},
+                        onRetryCurrent = {},
+                    )
+                } else {
+                    SettingsPlaybackServiceScreen(
+                        connectionState = PlaybackConnectionState.CONNECTED,
+                        playback = playback,
+                        onBack = {},
+                        onReconnect = {},
+                        bottomPadding = PaddingValues(0.dp),
+                    )
+                }
+            }
+        }
+
+        // AAC 44.1 kHz badge shown accurately with "Lossy" popup classification + channel details.
+        composeRule.onNodeWithText("AAC · 44.1 kHz").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Lossy").assertIsDisplayed()
+        composeRule.onNodeWithText("128 kbps · Stereo").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("FLAC 16/44.1k").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Lossless").fetchSemanticsNodes().isEmpty())
+
+        // Switch to Opus 48 kHz: badge updates, stale AAC clears, no Hi-Res Lossless claim.
+        composeRule.runOnIdle {
+            playback =
+                PlaybackSnapshot(
+                    state = PlaybackState.PLAYING,
+                    isPlaying = true,
+                    streamGeneration = 2L,
+                    durationMs = 200_000L,
+                    detectedMimeType = "audio/opus",
+                    detectedCodecs = "opus",
+                    detectedBitrate = 160_000,
+                    detectedSampleRateHz = 48_000,
+                    detectedChannelCount = 2,
+                )
+        }
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText("AAC · 44.1 kHz").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("Opus · 48 kHz").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Lossy").assertIsDisplayed()
+        composeRule.onNodeWithText("160 kbps · Stereo").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Hi-Res Lossless").fetchSemanticsNodes().isEmpty())
+
+        // Popup auto-dismisses after 2.5 seconds (plus exit animation).
+        composeRule.mainClock.advanceTimeBy(2_750L)
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText("160 kbps · Stereo").fetchSemanticsNodes().isEmpty())
+
+        // Playback Service screen displays the same normalized codec identity alongside diagnostic MIME.
+        composeRule.runOnIdle { showServiceScreen = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Opus").assertIsDisplayed()
+        composeRule.onNodeWithText("48 kHz").assertIsDisplayed()
+        composeRule.onNodeWithText("160 kbps").assertIsDisplayed()
+        composeRule.onNodeWithText("Stereo").assertIsDisplayed()
+        composeRule.onNodeWithText("audio/opus").assertIsDisplayed()
+
+        // Empty/missing metadata safely omits badge without crashing.
+        composeRule.runOnIdle {
+            showServiceScreen = false
+            playback = PlaybackSnapshot(streamGeneration = 3L)
+        }
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText("Opus · 48 kHz").fetchSemanticsNodes().isEmpty())
     }
 }

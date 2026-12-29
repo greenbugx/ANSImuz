@@ -28,6 +28,7 @@ import com.greenbugx.ansimuz.library.LibraryTrackItem
 import com.greenbugx.ansimuz.library.LikedAlbumItem
 import com.greenbugx.ansimuz.library.LikedPlaylistItem
 import com.greenbugx.ansimuz.music.ArtistReleaseSection
+import com.greenbugx.ansimuz.music.AudioQualityPreference
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicCatalogClient
 import com.greenbugx.ansimuz.music.MusicCatalogErrorType
@@ -121,11 +122,17 @@ class AnsimuzAppViewModel(
         )
 
     private val uiPrefs = app.getSharedPreferences("ansimuz_ui_prefs", Context.MODE_PRIVATE)
+    private val audioQualityPreferences = app.audioQualityPreferences
 
     var likedTrackKeys by mutableStateOf(loadLikedTrackKeys())
         private set
 
-    var settingsState by mutableStateOf(SettingsUiState(themePreference = loadThemePreference()))
+    var settingsState by mutableStateOf(
+        SettingsUiState(
+            themePreference = loadThemePreference(),
+            audioQualityPreference = audioQualityPreferences.getPreference(),
+        ),
+    )
         private set
 
     var snackbarMessage by mutableStateOf<String?>(null)
@@ -193,6 +200,7 @@ class AnsimuzAppViewModel(
         playbackController.addQueueListener(queueListener)
         playbackController.addConnectionListener(connectionListener)
         playbackController.connect()
+        observeAudioQualityPreference()
         observeHistorySections()
         observeSearchHistory()
         observeLibrary()
@@ -312,6 +320,21 @@ class AnsimuzAppViewModel(
     }
 
     // Theme & settings
+
+    private fun observeAudioQualityPreference() {
+        viewModelScope.launch {
+            audioQualityPreferences.currentPreference.collect { pref ->
+                if (settingsState.audioQualityPreference != pref) {
+                    settingsState = settingsState.copy(audioQualityPreference = pref)
+                }
+            }
+        }
+    }
+
+    fun setAudioQualityPreference(preference: AudioQualityPreference) {
+        audioQualityPreferences.setPreference(preference)
+        settingsState = settingsState.copy(audioQualityPreference = preference)
+    }
 
     private fun loadThemePreference(): ThemePreference {
         val raw = uiPrefs.getString("theme_preference", ThemePreference.SYSTEM.name)

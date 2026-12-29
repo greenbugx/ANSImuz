@@ -559,6 +559,8 @@ fun AnsimuzAppShell(
                             AnsimuzDestination.Settings ->
                                 SettingsScreen(
                                     onBack = { navigator.popBackStack() },
+                                    audioQualityPreference = viewModel.settingsState.audioQualityPreference,
+                                    onSelectAudioQuality = viewModel::setAudioQualityPreference,
                                     onOpenAppearance = { navigator.navigate(AnsimuzDestination.SettingsAppearance) },
                                     onOpenPlaybackService = {
                                         navigator.navigate(
