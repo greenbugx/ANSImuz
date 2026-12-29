@@ -1,11 +1,12 @@
 use crate::config::DiscordConfig;
-use crate::discord::activity::{PlaybackInfo, build_activity};
+use crate::discord::activity::{ANIMATED_SMALL_IMAGE, PlaybackInfo, build_activity};
+use crate::discord::artwork::build_http_client;
 use crate::discord::artwork::types::{ArtworkError, ArtworkRequest, ArtworkResult};
 use crate::discord::artwork::worker::{ArtworkEvent, ArtworkWorker};
 use crate::discord::client::DiscordClient;
 use std::collections::VecDeque;
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -99,6 +100,82 @@ pub(crate) fn log_discord(msg: &str) {
     }
 }
 
+fn is_gif_content_type(value: &str) -> bool {
+    let mime = value.split(';').next().unwrap_or("").trim();
+    mime.eq_ignore_ascii_case("image/gif")
+        || mime.eq_ignore_ascii_case("application/octet-stream")
+        || mime.eq_ignore_ascii_case("binary/octet-stream")
+}
+
+/// Checks the hosted animation once during Discord worker startup.
+/// A successful response must have a GIF-compatible content type and a valid GIF signature.
+fn probe_animated_small_image() -> bool {
+    let client = match build_http_client(Duration::from_secs(2), Duration::from_secs(4), None) {
+        Ok(client) => client,
+        Err(err) => {
+            log_discord(&format!(
+                "[Discord RPC] Failed to create animated image probe client: {err}"
+            ));
+            return false;
+        }
+    };
+
+    let mut response = match client.get(ANIMATED_SMALL_IMAGE).send() {
+        Ok(response) if response.status().is_success() => response,
+        Ok(response) => {
+            log_discord(&format!(
+                "[Discord RPC] Animated image probe returned HTTP {}",
+                response.status()
+            ));
+            return false;
+        }
+        Err(err) => {
+            log_discord(&format!("[Discord RPC] Animated image probe failed: {err}"));
+            return false;
+        }
+    };
+
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok());
+
+    if !content_type.is_some_and(is_gif_content_type) {
+        log_discord(&format!(
+            "[Discord RPC] Animated image probe returned unexpected content type: {}",
+            content_type.unwrap_or("<missing>")
+        ));
+        return false;
+    }
+
+    let mut signature = [0_u8; 6];
+    if response.read_exact(&mut signature).is_err() {
+        log_discord("[Discord RPC] Animated image probe returned an incomplete GIF");
+        return false;
+    }
+
+    let valid_signature = signature == *b"GIF87a" || signature == *b"GIF89a";
+    if !valid_signature {
+        log_discord("[Discord RPC] Animated image probe returned an invalid GIF signature");
+    }
+    valid_signature
+}
+
+/// Applies the animated overlay only when the caller has not supplied a custom image.
+fn apply_animated_small_image_if_unset(playback: &mut PlaybackInfo) -> bool {
+    let has_custom_image = playback
+        .small_image
+        .as_deref()
+        .is_some_and(|image| !image.trim().is_empty());
+
+    if has_custom_image {
+        return false;
+    }
+
+    playback.small_image = Some(ANIMATED_SMALL_IMAGE.to_string());
+    true
+}
+
 #[derive(Debug)]
 pub(crate) enum DiscordCommand {
     TrackChanged {
@@ -120,6 +197,9 @@ pub(crate) enum DiscordCommand {
     ArtworkResolved {
         generation: u64,
         result: Result<ArtworkResult, ArtworkError>,
+    },
+    SmallImageAvailabilityResolved {
+        available: bool,
     },
 }
 
@@ -256,6 +336,26 @@ fn run_worker_loop(
     let mut last_sync: Option<(Instant, Duration)> = None;
     let mut artwork_pending_until: Option<Instant> = None;
     let mut sync_scheduler = SyncScheduler::default();
+    let mut animated_small_image_available = false;
+
+    // Probe the hosted GIF off the playback path. If this fails, build_activity()
+    // naturally retains the registered "logo" application asset as its fallback.
+    let image_probe_sender = internal_sender.clone();
+    let image_probe_handle = match thread::Builder::new()
+        .name("discord-small-image-probe".to_string())
+        .spawn(move || {
+            let available = probe_animated_small_image();
+            let _ = image_probe_sender
+                .send(DiscordCommand::SmallImageAvailabilityResolved { available });
+        }) {
+        Ok(handle) => Some(handle),
+        Err(err) => {
+            log_discord(&format!(
+                "[Discord RPC] Failed to start animated image probe: {err}"
+            ));
+            None
+        }
+    };
 
     // Dedicated artwork worker keeping network operations off the playback path
     let mut artwork_worker = if config.artwork_enabled {
@@ -329,6 +429,11 @@ fn run_worker_loop(
         match receiver.recv_timeout(timeout) {
             Ok(cmd) => match cmd {
                 DiscordCommand::TrackChanged { playback, artwork } => {
+                    let mut playback = *playback;
+                    if animated_small_image_available {
+                        apply_animated_small_image_if_unset(&mut playback);
+                    }
+
                     sync_scheduler.cancel_pending();
                     // Generation tracking
                     current_generation += 1;
@@ -390,7 +495,37 @@ fn run_worker_loop(
                         last_sync = None;
                     }
 
-                    current_playback = Some(*playback);
+                    current_playback = Some(playback);
+                }
+                DiscordCommand::SmallImageAvailabilityResolved { available } => {
+                    animated_small_image_available = available;
+
+                    if available {
+                        log_discord("[Discord RPC] Animated small-image overlay is available");
+
+                        if let Some(info) = current_playback.as_mut()
+                            && apply_animated_small_image_if_unset(info)
+                            && let Some(pos) = info.position
+                        {
+                            // One-time visual update after startup probing.
+                            // Reuse normal publishing so sync bookkeeping stays consistent.
+                            publish_playback_and_record(
+                                &mut client,
+                                &mut connected,
+                                &connected_flag,
+                                &mut next_reconnect_at,
+                                &mut current_backoff,
+                                Some(&mut sync_scheduler),
+                                &mut last_sync,
+                                info,
+                                pos,
+                            );
+                        }
+                    } else {
+                        log_discord(
+                            "[Discord RPC] Using registered application logo as small-image fallback",
+                        );
+                    }
                 }
                 DiscordCommand::ArtworkResolved { generation, result } => {
                     // Only apply resolved artwork if generation matches currently playing track
@@ -595,6 +730,14 @@ fn run_worker_loop(
                 break;
             }
         }
+    }
+
+    // The probe has bounded connect/request timeouts, so joining it is safe and
+    // prevents leaving a detached background thread during worker shutdown.
+    if let Some(handle) = image_probe_handle
+        && handle.join().is_err()
+    {
+        log_discord("[Discord RPC] Animated image probe thread panicked");
     }
 }
 
@@ -975,6 +1118,39 @@ fn mark_disconnected(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gif_content_type_accepts_octet_stream_and_rejects_other_types() {
+        assert!(is_gif_content_type("image/gif"));
+        assert!(is_gif_content_type("IMAGE/GIF; charset=binary"));
+        assert!(is_gif_content_type("application/octet-stream"));
+        assert!(is_gif_content_type("binary/octet-stream"));
+        assert!(!is_gif_content_type("text/html"));
+        assert!(!is_gif_content_type("image/png"));
+        assert!(!is_gif_content_type(""));
+    }
+
+    #[test]
+    fn animated_small_image_is_applied_only_when_no_custom_image_exists() {
+        let mut default_playback = PlaybackInfo::new("Song", "Artist");
+        assert!(apply_animated_small_image_if_unset(&mut default_playback));
+        assert_eq!(
+            default_playback.small_image.as_deref(),
+            Some(ANIMATED_SMALL_IMAGE)
+        );
+
+        let mut custom_playback =
+            PlaybackInfo::new("Song", "Artist").with_small_image("custom_asset");
+        assert!(!apply_animated_small_image_if_unset(&mut custom_playback));
+        assert_eq!(custom_playback.small_image.as_deref(), Some("custom_asset"));
+    }
+
+    #[test]
+    fn animated_small_image_treats_blank_override_as_unset() {
+        let mut playback = PlaybackInfo::new("Song", "Artist").with_small_image("  ");
+        assert!(apply_animated_small_image_if_unset(&mut playback));
+        assert_eq!(playback.small_image.as_deref(), Some(ANIMATED_SMALL_IMAGE));
+    }
 
     #[test]
     fn test_worker_lifecycle_and_channel_drain() {

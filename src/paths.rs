@@ -102,14 +102,86 @@ pub fn overlay_base_dir() -> PathBuf {
     user_data_dir().join("ytdlp-overlay")
 }
 
-pub fn active_overlay_dir() -> Option<PathBuf> {
-    if let Ok(test_dir) = env::var("ANSIMUZ_OVERLAY_TEST_DIR") {
-        let candidate = PathBuf::from(test_dir);
-        if candidate.is_dir() {
-            return Some(candidate);
+fn is_self_test_mode() -> bool {
+    env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg.as_os_str() == std::ffi::OsStr::new("--self-test"))
+}
+
+fn read_version_file(path: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(path).ok()?;
+    for line in content.lines() {
+        let Some(rest) = line.trim().strip_prefix("__version__") else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim();
+        let quote = rest.chars().next()?;
+        if quote != '\'' && quote != '"' {
+            continue;
+        }
+        let value = rest[1..].split(quote).next()?.trim();
+        if !value.is_empty() {
+            return Some(value.to_string());
         }
     }
-    let pointer = overlay_base_dir().join("current");
+    None
+}
+
+fn push_venv_version_paths(paths: &mut Vec<PathBuf>, venv: &Path) {
+    paths.push(
+        venv.join("Lib")
+            .join("site-packages")
+            .join("yt_dlp")
+            .join("version.py"),
+    );
+    if let Ok(entries) = std::fs::read_dir(venv.join("lib")) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with("python") {
+                paths.push(
+                    entry
+                        .path()
+                        .join("site-packages")
+                        .join("yt_dlp")
+                        .join("version.py"),
+                );
+            }
+        }
+    }
+}
+
+fn bundled_ytdlp_version() -> Option<String> {
+    let mut paths = vec![
+        vendor_dir().join("yt_dlp").join("version.py"),
+        site_packages_dir().join("yt_dlp").join("version.py"),
+    ];
+    let local_venv = data_dir().join(".venv");
+    if local_venv.is_dir() {
+        push_venv_version_paths(&mut paths, &local_venv);
+    }
+    paths.iter().find_map(|path| read_version_file(path))
+}
+
+fn parse_version(version: &str) -> Vec<u64> {
+    version
+        .trim()
+        .split('.')
+        .map(|part| {
+            let digits: String = part.chars().filter(|c| c.is_ascii_digit()).collect();
+            digits.parse().unwrap_or(0)
+        })
+        .collect()
+}
+
+fn looks_like_version(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && value.chars().any(|c| c.is_ascii_digit())
+}
+
+fn overlay_version(base: &Path, pointer: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(pointer).ok()?;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -119,7 +191,50 @@ pub fn active_overlay_dir() -> Option<PathBuf> {
     let resolved = if candidate.is_absolute() {
         candidate
     } else {
-        overlay_base_dir().join(candidate)
+        base.join(candidate)
+    };
+    if let Some(version) = read_version_file(&resolved.join("yt_dlp").join("version.py")) {
+        return Some(version);
+    }
+    looks_like_version(trimmed).then(|| trimmed.to_string())
+}
+
+fn prune_stale_overlay(base: &Path) {
+    let Some(bundled) = bundled_ytdlp_version() else {
+        return;
+    };
+    let current = base.join("current");
+    let Some(overlay) = overlay_version(base, &current) else {
+        return;
+    };
+    if parse_version(&bundled) >= parse_version(&overlay) {
+        let _ = std::fs::remove_file(&current);
+        let _ = std::fs::remove_file(base.join("pending"));
+    }
+}
+
+pub fn active_overlay_dir() -> Option<PathBuf> {
+    if is_self_test_mode()
+        && let Ok(test_dir) = env::var("ANSIMUZ_OVERLAY_TEST_DIR")
+    {
+        let candidate = PathBuf::from(test_dir);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    let base = overlay_base_dir();
+    prune_stale_overlay(&base);
+    let pointer = base.join("current");
+    let raw = std::fs::read_to_string(pointer).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = PathBuf::from(trimmed);
+    let resolved = if candidate.is_absolute() {
+        candidate
+    } else {
+        base.join(candidate)
     };
     resolved.is_dir().then_some(resolved)
 }
@@ -223,6 +338,76 @@ mod tests {
         unsafe {
             std::env::remove_var("ANSIMUZ_DATA_DIR");
         }
+    }
+
+    #[test]
+    fn test_stale_overlay_pointers_removed_when_bundled_is_newer_or_equal() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base =
+            std::env::temp_dir().join(format!("ansimuz-stale-overlay-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let user_data = base.join("user_data");
+        let overlay_base = user_data.join("ytdlp-overlay");
+        let overlay = overlay_base.join("2026.11.23");
+
+        std::fs::create_dir_all(overlay.join("yt_dlp")).unwrap();
+        std::fs::create_dir_all(data.join("vendor").join("yt_dlp")).unwrap();
+        std::fs::write(
+            data.join("vendor").join("yt_dlp").join("version.py"),
+            "__version__ = '2026.12.01'\n",
+        )
+        .unwrap();
+        std::fs::write(
+            overlay.join("yt_dlp").join("version.py"),
+            "__version__ = '2026.11.23'\n",
+        )
+        .unwrap();
+        std::fs::write(overlay_base.join("current"), "2026.11.23\n").unwrap();
+        std::fs::write(overlay_base.join("pending"), "2026.11.23\n").unwrap();
+
+        unsafe {
+            std::env::set_var("ANSIMUZ_DATA_DIR", &data);
+            std::env::set_var("ANSIMUZ_USER_DATA_DIR", &user_data);
+            std::env::remove_var("ANSIMUZ_OVERLAY_TEST_DIR");
+        }
+
+        assert!(active_overlay_dir().is_none());
+        assert!(!overlay_base.join("current").exists());
+        assert!(!overlay_base.join("pending").exists());
+
+        unsafe {
+            std::env::remove_var("ANSIMUZ_DATA_DIR");
+            std::env::remove_var("ANSIMUZ_USER_DATA_DIR");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_overlay_test_dir_env_ignored_outside_self_test() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base =
+            std::env::temp_dir().join(format!("ansimuz-overlay-env-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("overlay");
+        let data = base.join("data");
+        let user_data = base.join("user_data");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&user_data).unwrap();
+
+        unsafe {
+            std::env::set_var("ANSIMUZ_DATA_DIR", &data);
+            std::env::set_var("ANSIMUZ_USER_DATA_DIR", &user_data);
+            std::env::set_var("ANSIMUZ_OVERLAY_TEST_DIR", &dir);
+        }
+        assert!(active_overlay_dir().is_none());
+        unsafe {
+            std::env::remove_var("ANSIMUZ_DATA_DIR");
+            std::env::remove_var("ANSIMUZ_USER_DATA_DIR");
+            std::env::remove_var("ANSIMUZ_OVERLAY_TEST_DIR");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

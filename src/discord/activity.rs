@@ -6,6 +6,8 @@ pub const ANSIMUZ_WEBSITE_URL: &str = "https://ansimuz.is-a.software";
 
 pub const DEFAULT_LARGE_IMAGE: &str = "logo";
 pub const DEFAULT_LARGE_TEXT: &str = "ANSImuz";
+pub const ANIMATED_SMALL_IMAGE: &str =
+    "https://raw.githubusercontent.com/greenbugx/ANSImuz/feat/android/assets/loader.gif";
 pub const DEFAULT_SMALL_IMAGE: &str = "logo";
 pub const DEFAULT_SMALL_TEXT: &str = "ANSImuz";
 
@@ -266,6 +268,13 @@ pub fn build_activity(info: &PlaybackInfo) -> Activity {
         .small_image
         .as_deref()
         .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            if info.is_paused && s.trim() == ANIMATED_SMALL_IMAGE {
+                DEFAULT_SMALL_IMAGE
+            } else {
+                s
+            }
+        })
         .unwrap_or(DEFAULT_SMALL_IMAGE);
 
     // small_text: ANSImuz
@@ -389,6 +398,52 @@ mod tests {
         assert_eq!(assets.large_text.as_deref(), Some("Movements"));
         assert_eq!(assets.small_image.as_deref(), Some(DEFAULT_SMALL_IMAGE));
         assert_eq!(assets.small_text.as_deref(), Some(DEFAULT_SMALL_TEXT));
+    }
+
+    #[test]
+    fn test_build_activity_uses_logo_while_paused_and_gif_when_resumed() {
+        let paused = PlaybackInfo::new("Song", "Artist")
+            .with_position(Duration::from_secs(45))
+            .with_duration(Duration::from_secs(200))
+            .with_small_image(ANIMATED_SMALL_IMAGE)
+            .with_paused(true);
+
+        let paused_activity = build_activity(&paused);
+        assert_eq!(
+            paused_activity
+                .assets
+                .as_ref()
+                .unwrap()
+                .small_image
+                .as_deref(),
+            Some(DEFAULT_SMALL_IMAGE)
+        );
+
+        let mut resumed = paused;
+        resumed.is_paused = false;
+        let resumed_activity = build_activity(&resumed);
+        assert_eq!(
+            resumed_activity
+                .assets
+                .as_ref()
+                .unwrap()
+                .small_image
+                .as_deref(),
+            Some(ANIMATED_SMALL_IMAGE)
+        );
+    }
+
+    #[test]
+    fn test_build_activity_preserves_custom_small_image_while_paused() {
+        let paused = PlaybackInfo::new("Song", "Artist")
+            .with_small_image("custom_asset")
+            .with_paused(true);
+
+        let activity = build_activity(&paused);
+        assert_eq!(
+            activity.assets.as_ref().unwrap().small_image.as_deref(),
+            Some("custom_asset")
+        );
     }
 
     #[test]

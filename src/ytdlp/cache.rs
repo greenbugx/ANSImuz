@@ -23,7 +23,7 @@ impl CacheEntry {
         }
         now.duration_since(self.inserted_at)
             .map(|elapsed| elapsed < self.ttl)
-            .unwrap_or(true)
+            .unwrap_or(false)
     }
 }
 
@@ -260,6 +260,17 @@ mod tests {
         );
         assert_eq!(extract_video_id("http://youtube.com/watch?v=123"), None);
         assert_eq!(extract_video_id("https://example.com/audio.mp3"), None);
+    }
+
+    #[test]
+    fn test_cache_clock_rollback_invalidates_entry() {
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let mut cache = ResolvedStreamCache::new(2);
+        cache.insert("vid1".into(), sample_stream("vid1", None), base);
+
+        let earlier = base - Duration::from_secs(60);
+        assert!(cache.get("vid1", earlier).is_none());
+        assert_eq!(cache.len(), 0);
     }
 
     #[test]
