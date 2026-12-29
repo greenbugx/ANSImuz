@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import http.client
 import itertools
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -10,6 +13,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from exceptions import ResolverOutdatedError, StreamUnavailableError, TrackNotFoundError
 from providers.ytdlp import errors, options, runtime
 
+_MAX_STREAM_ATTEMPTS = 3
+_STREAM_PROBE_TIMEOUT = 10.0
 _locks = {
     "interactive": threading.Lock(),
     "background": threading.Lock(),
@@ -53,6 +58,28 @@ def _get_ydl(kind: str, tier: str) -> Any:
         )
         _instances[key] = _create_ydl(params)
     return _instances[key]
+
+
+def _discard_ydl(kind: str, tier: str) -> None:
+    _instances.pop((kind, tier), None)
+
+
+def _is_stream_url_playable(url: str, headers: dict[str, Any] | None = None) -> bool:
+    req_headers = {
+        str(key): str(value)
+        for key, value in (headers or {}).items()
+        if str(key).lower() not in ("range", "host")
+    }
+    req_headers["Range"] = "bytes=0-"
+    request = urllib.request.Request(url, headers=req_headers, method="HEAD")
+    try:
+        with urllib.request.urlopen(request, timeout=_STREAM_PROBE_TIMEOUT) as response:
+            return 200 <= int(response.status) < 400
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return False
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException):
+        return False
 
 
 def _expires_at(url: str) -> int | None:
@@ -112,7 +139,13 @@ def _extract_info_with_tier(url: str, kind: str, tier: str) -> dict[str, Any]:
 
 
 def _extract_with_tier(url: str, kind: str, tier: str) -> dict[str, Any]:
-    return _extract_stream_fields(_extract_info_with_tier(url, kind, tier))
+    for _ in range(_MAX_STREAM_ATTEMPTS):
+        info = _extract_info_with_tier(url, kind, tier)
+        fields = _extract_stream_fields(info)
+        if _is_stream_url_playable(fields["url"], fields["headers"]):
+            return fields
+        _discard_ydl(kind, tier)
+    raise StreamUnavailableError("Resolved audio stream is not playable. Please try again.")
 
 
 def resolve_stream(url: str, *, background: bool = False) -> dict[str, Any]:

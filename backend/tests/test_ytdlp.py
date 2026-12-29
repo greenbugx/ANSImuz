@@ -224,6 +224,7 @@ class TestYtdlpResolverWithFakeYdl(unittest.TestCase):
 
     def test_resolve_stream_extracts_fields_and_parses_expire(self):
         import bridge
+        from providers.ytdlp import resolver
 
         fake_info = {
             "id": "Go2MaihKX9o",
@@ -259,7 +260,10 @@ class TestYtdlpResolverWithFakeYdl(unittest.TestCase):
 
         stdout = io.StringIO()
         stderr = io.StringIO()
-        with patch("yt_dlp.YoutubeDL", FakeYdl):
+        resolver.configure()
+        with patch("yt_dlp.YoutubeDL", FakeYdl), patch.object(
+            resolver, "_is_stream_url_playable", return_value=True
+        ):
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 result = bridge.resolve_stream("https://www.youtube.com/watch?v=Go2MaihKX9o")
 
@@ -300,7 +304,9 @@ class TestYtdlpResolverWithFakeYdl(unittest.TestCase):
                 }
 
         resolver.configure()
-        with patch("yt_dlp.YoutubeDL", EscalatingYdl):
+        with patch("yt_dlp.YoutubeDL", EscalatingYdl), patch.object(
+            resolver, "_is_stream_url_playable", return_value=True
+        ):
             res = resolver.resolve_stream("https://www.youtube.com/watch?v=vid1")
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0], options.TIER1_PLAYER_CLIENTS)
@@ -323,6 +329,125 @@ class TestYtdlpResolverWithFakeYdl(unittest.TestCase):
             with self.assertRaises(GeoBlockedError):
                 resolver.resolve_stream("https://www.youtube.com/watch?v=vid1")
         self.assertEqual(len(calls), 1)
+
+    def test_resolve_stream_recreates_ydl_when_probe_rejects_url(self):
+        from providers.ytdlp import resolver
+
+        bad_url = "https://rr1.googlevideo.com/videoplayback?expire=1795661741&itag=251"
+        good_url = "https://rr2.googlevideo.com/videoplayback?expire=1795661800&itag=251"
+        created = []
+
+        class FlippingYdl:
+            def __init__(self, _params):
+                self.index = len(created)
+                created.append(self)
+
+            def extract_info(self, _url, download=False):
+                stream_url = bad_url if self.index == 0 else good_url
+                return {
+                    "id": "vid1",
+                    "url": stream_url,
+                    "http_headers": {"User-Agent": "ANSImuz-Test/1.0"},
+                }
+
+        resolver.configure()
+        with patch("yt_dlp.YoutubeDL", FlippingYdl), patch.object(
+            resolver,
+            "_is_stream_url_playable",
+            side_effect=lambda url, headers=None: url == good_url,
+        ) as probe:
+            result = resolver.resolve_stream("https://www.youtube.com/watch?v=vid1")
+
+        self.assertEqual(result["url"], good_url)
+        self.assertEqual(len(created), 2)
+        self.assertIs(resolver._instances[("interactive", "tier1")], created[1])
+        self.assertEqual([call.args[0] for call in probe.call_args_list], [bad_url, good_url])
+        self.assertEqual(probe.call_args_list[0].args[1], {"User-Agent": "ANSImuz-Test/1.0"})
+
+        with patch("yt_dlp.YoutubeDL", FlippingYdl), patch.object(
+            resolver, "_is_stream_url_playable", return_value=True
+        ):
+            resolver.resolve_stream("https://www.youtube.com/watch?v=vid1")
+        self.assertEqual(len(created), 2)
+
+    def test_resolve_stream_bounded_retries_when_all_probes_fail(self):
+        from exceptions import StreamUnavailableError
+        from providers.ytdlp import resolver
+
+        created = []
+
+        class RejectedYdl:
+            def __init__(self, _params):
+                self.index = len(created)
+                created.append(self)
+
+            def extract_info(self, _url, download=False):
+                return {
+                    "id": "vid1",
+                    "url": f"https://rr1.googlevideo.com/videoplayback?itag=251&n={self.index}",
+                    "http_headers": {},
+                }
+
+        resolver.configure()
+        with patch("yt_dlp.YoutubeDL", RejectedYdl), patch.object(
+            resolver, "_is_stream_url_playable", return_value=False
+        ):
+            with self.assertRaises(StreamUnavailableError):
+                resolver.resolve_stream("https://www.youtube.com/watch?v=vid1")
+
+        self.assertEqual(len(created), resolver._MAX_STREAM_ATTEMPTS * 2)
+        self.assertNotIn(("interactive", "tier1"), resolver._instances)
+        self.assertNotIn(("interactive", "fallback"), resolver._instances)
+
+    def test_stream_url_probe_uses_open_range_head_and_requires_success(self):
+        import urllib.error
+        from providers.ytdlp import resolver
+
+        captured = []
+
+        class FakeResponse:
+            def __init__(self, status):
+                self.status = status
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        def fake_urlopen(request, timeout):
+            captured.append((request, timeout))
+            return FakeResponse(206)
+
+        with patch("providers.ytdlp.resolver.urllib.request.urlopen", side_effect=fake_urlopen):
+            self.assertTrue(
+                resolver._is_stream_url_playable(
+                    "https://rr1.googlevideo.com/videoplayback",
+                    {"User-Agent": "ANSImuz-Test/1.0", "Range": "bytes=0-1023"},
+                )
+            )
+
+        request, timeout = captured[0]
+        self.assertEqual(request.get_method(), "HEAD")
+        self.assertEqual(request.get_header("Range"), "bytes=0-")
+        self.assertEqual(request.get_header("User-agent"), "ANSImuz-Test/1.0")
+        self.assertEqual(timeout, resolver._STREAM_PROBE_TIMEOUT)
+
+        def forbidden(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(b""))
+
+        with patch("providers.ytdlp.resolver.urllib.request.urlopen", side_effect=forbidden):
+            self.assertFalse(
+                resolver._is_stream_url_playable("https://rr1.googlevideo.com/videoplayback", {})
+            )
+
+        def offline(request, timeout):
+            raise urllib.error.URLError("offline")
+
+        with patch("providers.ytdlp.resolver.urllib.request.urlopen", side_effect=offline):
+            self.assertFalse(
+                resolver._is_stream_url_playable("https://rr1.googlevideo.com/videoplayback", {})
+            )
 
     def test_apply_hermetic_globals_clears_plugin_dirs(self):
         import yt_dlp.globals
