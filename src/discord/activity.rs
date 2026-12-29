@@ -6,6 +6,8 @@ pub const ANSIMUZ_WEBSITE_URL: &str = "https://ansimuz.is-a.software";
 
 pub const DEFAULT_LARGE_IMAGE: &str = "logo";
 pub const DEFAULT_LARGE_TEXT: &str = "ANSImuz";
+pub const ANIMATED_SMALL_IMAGE: &str =
+    "https://raw.githubusercontent.com/greenbugx/ANSImuz/feat/android/assets/loader.gif";
 pub const DEFAULT_SMALL_IMAGE: &str = "logo";
 pub const DEFAULT_SMALL_TEXT: &str = "ANSImuz";
 
