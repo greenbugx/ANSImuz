@@ -173,7 +173,9 @@ def check_for_update(
     _atomic_write_text(root / "last_check", str(now))
 
     active_overlay = _read_pointer(root / "current")
-    effective_current = active_overlay or current_version
+    effective_current = current_version
+    if active_overlay and _parse_version(active_overlay) > _parse_version(effective_current):
+        effective_current = active_overlay
     update_available = _parse_version(release["version"]) > _parse_version(effective_current)
 
     return {

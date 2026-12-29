@@ -192,20 +192,54 @@ static LAST_YTDLP_CONFIG: LazyLock<
 
 static STARTUP_OVERLAY_VERIFIED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
+const PENDING_OVERLAY_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 fn should_skip_pending_overlay_check() -> bool {
     cfg!(test)
-        || std::env::var_os("ANSIMUZ_OVERLAY_TEST_DIR").is_some()
         || std::env::var_os("ANSIMUZ_SKIP_OVERLAY_CHECK").is_some()
-        || std::env::args().nth(1).as_deref() == Some("--self-test")
+        || std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg.as_os_str() == std::ffi::OsStr::new("--self-test"))
 }
 
 fn build_pending_overlay_check_cmd(exe: &std::path::Path) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("--self-test")
         .env("ANSIMUZ_SKIP_OVERLAY_CHECK", "1")
+        .env_remove("ANSIMUZ_OVERLAY_TEST_DIR")
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     cmd
+}
+
+fn wait_for_pending_overlay_check(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                let sleep_for = deadline
+                    .saturating_duration_since(now)
+                    .min(std::time::Duration::from_millis(50));
+                std::thread::sleep(sleep_for);
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 fn verify_pending_overlay_once() {
@@ -221,8 +255,10 @@ fn verify_pending_overlay_once() {
             return;
         };
         let ok = build_pending_overlay_check_cmd(&exe)
-            .status()
-            .map(|s| s.success())
+            .spawn()
+            .map(|mut child| {
+                wait_for_pending_overlay_check(&mut child, PENDING_OVERLAY_CHECK_TIMEOUT)
+            })
             .unwrap_or(false);
         if ok {
             let _ = std::fs::remove_file(pending);
