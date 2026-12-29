@@ -110,11 +110,7 @@ fn is_gif_content_type(value: &str) -> bool {
 /// Checks the hosted animation once during Discord worker startup.
 /// A successful response must have a GIF-compatible content type and a valid GIF signature.
 fn probe_animated_small_image() -> bool {
-    let client = match build_http_client(
-        Duration::from_secs(2),
-        Duration::from_secs(4),
-        None,
-    ) {
+    let client = match build_http_client(Duration::from_secs(2), Duration::from_secs(4), None) {
         Ok(client) => client,
         Err(err) => {
             log_discord(&format!(
@@ -134,9 +130,7 @@ fn probe_animated_small_image() -> bool {
             return false;
         }
         Err(err) => {
-            log_discord(&format!(
-                "[Discord RPC] Animated image probe failed: {err}"
-            ));
+            log_discord(&format!("[Discord RPC] Animated image probe failed: {err}"));
             return false;
         }
     };
@@ -351,11 +345,9 @@ fn run_worker_loop(
         .name("discord-small-image-probe".to_string())
         .spawn(move || {
             let available = probe_animated_small_image();
-            let _ = image_probe_sender.send(
-                DiscordCommand::SmallImageAvailabilityResolved { available },
-            );
-        })
-    {
+            let _ = image_probe_sender
+                .send(DiscordCommand::SmallImageAvailabilityResolved { available });
+        }) {
         Ok(handle) => Some(handle),
         Err(err) => {
             log_discord(&format!(
@@ -509,9 +501,7 @@ fn run_worker_loop(
                     animated_small_image_available = available;
 
                     if available {
-                        log_discord(
-                            "[Discord RPC] Animated small-image overlay is available"
-                        );
+                        log_discord("[Discord RPC] Animated small-image overlay is available");
 
                         if let Some(info) = current_playback.as_mut()
                             && apply_animated_small_image_if_unset(info)
@@ -533,7 +523,7 @@ fn run_worker_loop(
                         }
                     } else {
                         log_discord(
-                            "[Discord RPC] Using registered application logo as small-image fallback"
+                            "[Discord RPC] Using registered application logo as small-image fallback",
                         );
                     }
                 }
@@ -1152,10 +1142,7 @@ mod tests {
         let mut custom_playback =
             PlaybackInfo::new("Song", "Artist").with_small_image("custom_asset");
         assert!(!apply_animated_small_image_if_unset(&mut custom_playback));
-        assert_eq!(
-            custom_playback.small_image.as_deref(),
-            Some("custom_asset")
-        );
+        assert_eq!(custom_playback.small_image.as_deref(), Some("custom_asset"));
     }
 
     #[test]
