@@ -61,7 +61,6 @@ import com.greenbugx.ansimuz.ui.components.EmptyStateView
 import com.greenbugx.ansimuz.ui.components.ErrorStateView
 import com.greenbugx.ansimuz.ui.components.LoadingStateView
 import com.greenbugx.ansimuz.ui.components.albumAboutInfo
-import com.greenbugx.ansimuz.ui.components.formatDurationMs
 import com.greenbugx.ansimuz.ui.state.AlbumUiState
 import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
 import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
@@ -226,10 +225,9 @@ fun AlbumScreen(
                                     }
                                     val meta =
                                         listOfNotNull(
-                                            album.type,
-                                            album.year,
+                                            album.type?.takeIf { it.isNotBlank() },
+                                            album.year?.takeIf { it.isNotBlank() },
                                             "${album.trackCount} tracks",
-                                            album.durationMs?.let { formatDurationMs(it) },
                                         ).joinToString(" · ")
                                     Spacer(Modifier.height(4.dp))
                                     Text(

@@ -171,6 +171,7 @@ fun ArtistScreen(
                     }
                 ArtistBodyPhase.CONTENT -> {
                     val artist = state.artist ?: return@AnimatedContent
+                    val eps = state.allEps ?: artist.eps
                     val albums = state.allAlbums ?: artist.albums
                     val singles = state.allSingles ?: artist.singles
 
@@ -279,6 +280,23 @@ fun ArtistScreen(
                                         onLoadSongAbout = onLoadSongAbout,
                                         modifier = Modifier.padding(horizontal = 18.dp),
                                     )
+                                }
+                            }
+
+                            if (eps.isNotEmpty()) {
+                                item(key = "artist_eps_header", contentType = "artist_section_header") {
+                                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                                        ReleaseSectionHeader(
+                                            title = "EP's",
+                                            showLoadAll =
+                                                state.allEps == null && !artist.epsParams.isNullOrBlank(),
+                                            isLoading = state.isLoadingReleases,
+                                            onLoadAll = { onLoadAllReleases(ArtistReleaseSection.EPS) },
+                                        )
+                                    }
+                                }
+                                item(key = "artist_eps_row", contentType = "artist_releases_row") {
+                                    ReleaseHorizontalRow(items = eps, onOpenAlbum = onOpenAlbum)
                                 }
                             }
 

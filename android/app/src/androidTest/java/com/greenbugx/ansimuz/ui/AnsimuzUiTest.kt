@@ -283,10 +283,7 @@ class AnsimuzUiTest {
         composeRule.onAllNodesWithText("Search history").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
     }
 
-    @Test
-    fun artistAlbumAndPlaylistScreensRenderDataUnavailableTracksAndLoadMore() {
-        var openedAlbumId: String? = null
-        var loadMoreCalled = false
+    private fun artistAlbumPlaylistFixture(): Triple<MusicArtist, MusicAlbum, MusicPlaylist> {
         val tPlayable =
             MusicCatalogTrack(
                 provider = MusicProvider.YOUTUBE_MUSIC,
@@ -316,7 +313,27 @@ class AnsimuzUiTest {
                 name = "Artist One",
                 monthlyListeners = "1M",
                 topTracks = listOf(tPlayable),
+                eps =
+                    listOf(
+                        MusicAlbumSummary(
+                            MusicProvider.YOUTUBE_MUSIC,
+                            "EP1",
+                            "First EP",
+                            type = "EP",
+                            year = "2024",
+                        ),
+                    ),
                 albums = listOf(MusicAlbumSummary(MusicProvider.YOUTUBE_MUSIC, "ALB1", "First Album", year = "2024")),
+                singles =
+                    listOf(
+                        MusicAlbumSummary(
+                            MusicProvider.YOUTUBE_MUSIC,
+                            "SIG1",
+                            "First Single",
+                            type = "Single",
+                            year = "2025",
+                        ),
+                    ),
             )
         val album =
             MusicAlbum(
@@ -326,6 +343,7 @@ class AnsimuzUiTest {
                 type = "Album",
                 year = "2024",
                 artists = listOf(CatalogArtistRef("Artist One", "UC1")),
+                durationMs = 711_000L,
                 trackCount = 2,
                 tracks = listOf(tPlayable, tUnavailable),
             )
@@ -340,6 +358,14 @@ class AnsimuzUiTest {
                 nextOffset = 2,
                 tracks = listOf(tPlayable, tUnavailable),
             )
+        return Triple(artist, album, playlist)
+    }
+
+    @Test
+    fun artistAlbumAndPlaylistScreensRenderDataUnavailableTracksAndLoadMore() {
+        var openedAlbumId: String? = null
+        var loadMoreCalled = false
+        val (artist, album, playlist) = artistAlbumPlaylistFixture()
 
         var screenIndex by mutableIntStateOf(0)
         composeRule.setContent {
@@ -382,6 +408,8 @@ class AnsimuzUiTest {
             }
         }
         composeRule.onNodeWithText("Top tracks").assertIsDisplayed()
+        composeRule.onNodeWithText("EP's").assertIsDisplayed()
+        composeRule.onNodeWithText("First EP").assertIsDisplayed()
         composeRule.onNodeWithText("Albums").assertIsDisplayed()
         composeRule.onNodeWithText("First Album").assertIsDisplayed().performClick()
         assertEquals("ALB1", openedAlbumId)
@@ -389,6 +417,8 @@ class AnsimuzUiTest {
         // Album
         composeRule.runOnIdle { screenIndex = 1 }
         composeRule.onNodeWithText("First Album").assertIsDisplayed()
+        composeRule.onNodeWithText("Album · 2024 · 2 tracks").assertIsDisplayed()
+        composeRule.onNodeWithText("11:51", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Unavailable").assertIsDisplayed()
 
         // Playlist pagination & unavailable badge

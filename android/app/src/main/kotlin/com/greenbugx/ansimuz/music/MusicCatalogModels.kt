@@ -9,6 +9,7 @@ import com.greenbugx.ansimuz.playback.QueueEntry
 enum class ArtistReleaseSection(
     val id: String,
 ) {
+    EPS("eps"),
     ALBUMS("albums"),
     SINGLES("singles"),
 }
@@ -158,6 +159,9 @@ data class MusicArtist(
     val sourceUrl: String? = null,
     val topTracks: List<MusicCatalogTrack> = emptyList(),
     val songsPlaylistId: String? = null,
+    val eps: List<MusicAlbumSummary> = emptyList(),
+    val epsBrowseId: String? = null,
+    val epsParams: String? = null,
     val albums: List<MusicAlbumSummary> = emptyList(),
     val albumsBrowseId: String? = null,
     val albumsParams: String? = null,

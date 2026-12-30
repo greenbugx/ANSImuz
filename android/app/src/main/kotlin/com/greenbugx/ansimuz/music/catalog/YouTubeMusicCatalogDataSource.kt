@@ -19,6 +19,13 @@ data class MatchedAlbum(
     val artistNames: List<String>,
     val score: Double,
     val artworkUrl: String? = null,
+    val releaseType: String? = null,
+)
+
+/** Outcome of matching a Monochrome album against YouTube Music, preserving clean-miss vs failure. */
+data class AlbumMatchAttempt(
+    val matched: MatchedAlbum? = null,
+    val searchSucceeded: Boolean = true,
 )
 
 /**
@@ -60,6 +67,19 @@ interface YouTubeMusicCatalogDataSource {
     suspend fun matchTrack(track: MonochromeTrack): MatchedTrack?
 
     suspend fun matchAlbum(album: MonochromeAlbum): MatchedAlbum?
+
+    /**
+     * Attempts to match [album] while distinguishing a clean empty/miss result
+     * ([AlbumMatchAttempt.searchSucceeded] = true, `matched` = null) from a network/transport failure.
+     */
+    suspend fun matchAlbumAttempt(album: MonochromeAlbum): AlbumMatchAttempt {
+        val result = runCatching { matchAlbum(album) }
+        return if (result.isSuccess) {
+            AlbumMatchAttempt(matched = result.getOrNull(), searchSucceeded = true)
+        } else {
+            AlbumMatchAttempt(matched = null, searchSucceeded = false)
+        }
+    }
 
     /** Searches YouTube Music albums directly for a category/mood query. */
     suspend fun searchAlbums(

@@ -233,6 +233,12 @@ class HomeFeedRepositoryTest {
         var albumJsonCalls = 0
 
         @Volatile
+        var artistJsonCalls = 0
+
+        @Volatile
+        var artistAlbumsCalls = 0
+
+        @Volatile
         var radioItemsCalls = 0
 
         @Volatile
@@ -254,6 +260,13 @@ class HomeFeedRepositoryTest {
         var albumHandler: suspend (MonochromeAlbum) -> MatchedAlbum? = { null }
         var searchAlbumsHandler: suspend (String, Int) -> List<MatchedAlbum> = { _, _ -> emptyList() }
         var albumJsonHandler: suspend (String) -> String = { """{"ok":true}""" }
+        var artistJsonHandler: suspend (String) -> String = {
+            """{"ok":true,"artist":{"artistId":"UC1","name":"Artist",""" +
+                """"topTracks":[],"eps":[],"albums":[],"singles":[]}}"""
+        }
+        var artistAlbumsHandler: suspend (String, Int, String?, String?, String) -> String = { _, _, _, _, s ->
+            """{"ok":true,"artistId":"UC1","section":"$s","items":[],"itemCount":0}"""
+        }
         var radioItemsHandler: suspend (String, Int) -> String = { _, _ -> "[]" }
         var homeJsonHandler: suspend (Int) -> String = {
             """{"ok":true,"cacheStatus":"MISS","sections":[]}"""
@@ -293,7 +306,10 @@ class HomeFeedRepositoryTest {
             return albumJsonHandler(albumId)
         }
 
-        override suspend fun artistJson(artistId: String): String = error("unused")
+        override suspend fun artistJson(artistId: String): String {
+            artistJsonCalls++
+            return artistJsonHandler(artistId)
+        }
 
         override suspend fun artistAlbumsJson(
             artistId: String,
@@ -301,7 +317,10 @@ class HomeFeedRepositoryTest {
             browseId: String?,
             params: String?,
             section: String,
-        ): String = error("unused")
+        ): String {
+            artistAlbumsCalls++
+            return artistAlbumsHandler(artistId, limit, browseId, params, section)
+        }
 
         override suspend fun playlistJson(
             playlistId: String,
@@ -372,6 +391,15 @@ class HomeFeedRepositoryTest {
         playable = true,
     )
 
+    private fun matchedAlbumFor(album: MonochromeAlbum): MatchedAlbum =
+        MatchedAlbum(
+            albumId = "MPREb_${album.monochromeId.removePrefix("x:")}",
+            title = album.title,
+            artistNames = album.artistNames,
+            score = 1.0,
+            artworkUrl = album.artworkUrl,
+        )
+
     private fun album(index: Int) =
         MonochromeAlbum(
             monochromeId = "x:album-$index",
@@ -382,6 +410,43 @@ class HomeFeedRepositoryTest {
             releaseDate = "2024-01-01",
             releaseType = "Album",
         )
+
+    private fun playableAlbumJson(
+        albumId: String,
+        title: String,
+        explicitType: String? = null,
+        trackDurationsMs: List<Long>,
+    ): String {
+        val tracks =
+            org.json.JSONArray().apply {
+                trackDurationsMs.forEachIndexed { idx, dur ->
+                    put(
+                        JSONObject().apply {
+                            put("providerId", "vid_${albumId}_$idx")
+                            put("title", "Song $idx")
+                            put("durationMs", dur)
+                            put("playability", "PLAYABLE")
+                        },
+                    )
+                }
+            }
+        return JSONObject()
+            .apply {
+                put("ok", true)
+                put(
+                    "album",
+                    JSONObject().apply {
+                        put("albumId", albumId)
+                        put("title", title)
+                        explicitType?.let { put("type", it) }
+                        put("trackCount", trackDurationsMs.size)
+                        put("durationMs", trackDurationsMs.sum())
+                        put("artworkUrl", "https://cdn.example/$albumId.jpg")
+                        put("tracks", tracks)
+                    },
+                )
+            }.toString()
+    }
 
     private fun queueRadioItemsJson(): String =
         org.json
@@ -404,7 +469,7 @@ class HomeFeedRepositoryTest {
                 }
             }.toString()
 
-    private fun stalePayload(version: Int = 5): String =
+    private fun stalePayload(version: Int = 9): String =
         JSONObject()
             .apply {
                 put("version", version)
@@ -641,6 +706,7 @@ class HomeFeedRepositoryTest {
                 (0..3).map { album(it) }
             }
             val catalog = FakeCatalog()
+            catalog.albumHandler = ::matchedAlbumFor
             catalog.trackHandler = { track ->
                 val suffix = track.monochromeId.removePrefix("x:track-")
                 MatchedTrack(
@@ -668,7 +734,7 @@ class HomeFeedRepositoryTest {
                 HomeFeedRepository.MAX_RADIO_SEARCHES,
                 catalog.matchTrackCalls,
             )
-            assertEquals(0, catalog.matchAlbumCalls)
+            assertEquals(4, catalog.matchAlbumCalls)
             assertEquals(0, catalog.albumJsonCalls)
             assertEquals(0, catalog.radioItemsCalls)
             assertEquals(1, catalog.homeJsonCalls)
@@ -682,6 +748,7 @@ class HomeFeedRepositoryTest {
             val albumSection = section(feed.homeJson, "Recommended albums")
             assertEquals("album_row", albumSection.getString("layout"))
             assertEquals(4, albumSection.getJSONArray("items").length())
+            assertEquals("MPREb_album-0", albumSection.getJSONArray("items").getJSONObject(0).getString("id"))
             assertEquals(listOf("Recommended albums"), sectionTitles(feed.exploreJson!!))
             assertEquals(homeTitles, sectionTitles(feed.personalSectionsJson!!))
 
@@ -689,7 +756,8 @@ class HomeFeedRepositoryTest {
             assertEquals(1 + HomeFeedRepository.MAX_RADIO_SEARCHES, store.mappings.size)
             assertNull(store.mappings["x:track-7"])
             assertEquals(4, store.monoAlbums.size)
-            // Albums were persisted as display metadata only; no album pages fetched.
+            assertEquals(4, store.albumMappings.size)
+            // Clear 10+ track albums did not fetch full album pages during Home build.
             assertTrue(store.albumCaches.isEmpty())
 
             val saved = store.snapshotEntity!!
@@ -849,7 +917,11 @@ class HomeFeedRepositoryTest {
                         { _, _ -> throw BackendHttpException(BackendHttpException.Kind.SERVER_ERROR, "down") }
                     albumsHandler = { _, _ -> (0..3).map { album(it) } }
                 }
-            val repository = repo(store, monochrome)
+            val catalog =
+                FakeCatalog().apply {
+                    albumHandler = ::matchedAlbumFor
+                }
+            val repository = repo(store, monochrome, catalog)
             val feed = repository.load().get(5, TimeUnit.SECONDS)
             assertFalse(feed.fromCache)
             assertEquals(listOf("Recommended albums"), sectionTitles(feed.homeJson!!))
@@ -897,7 +969,11 @@ class HomeFeedRepositoryTest {
                     radioHandler = { _, _ -> listOf(track(0)) }
                     albumsHandler = { _, _ -> listOf(album(0)) }
                 }
-            val repository = repo(store, monochrome)
+            val catalog =
+                FakeCatalog().apply {
+                    albumHandler = ::matchedAlbumFor
+                }
+            val repository = repo(store, monochrome, catalog)
             val feed = repository.load().get(5, TimeUnit.SECONDS)
             assertEquals(
                 listOf("Because you played Seed Song", "Recommended albums"),
@@ -1108,7 +1184,7 @@ class HomeFeedRepositoryTest {
             assertEquals(listOf("New albums", "Featured playlists"), sectionTitles(feed.exploreJson!!))
             assertTrue(sectionTitles(feed.personalSectionsJson!!).isEmpty())
             assertEquals(1, store.snapshotWrites)
-            assertTrue(store.snapshotEntity!!.payloadJson.contains("\"version\":5"))
+            assertTrue(store.snapshotEntity!!.payloadJson.contains("\"version\":9"))
 
             // A fresh persisted generation renders with zero network requests.
             val cached = repository.load().get(5, TimeUnit.SECONDS)
@@ -1160,6 +1236,7 @@ class HomeFeedRepositoryTest {
             val catalog =
                 FakeCatalog().apply {
                     homeJsonHandler = { youtubeHomeEnvelope() }
+                    albumHandler = ::matchedAlbumFor
                 }
             val repository = repo(store, monochrome, catalog)
             val feed = repository.load().get(5, TimeUnit.SECONDS)
@@ -1190,6 +1267,18 @@ class HomeFeedRepositoryTest {
             listOf("A", "B", "Recommended albums", "C"),
             orderRecommendedAlbumsBeforeLast(
                 listOf("A", "Recommended albums", "B", "C"),
+            ) { it },
+        )
+        assertEquals(
+            listOf("A", "B", "Recommended EP's", "Recommended albums", "C"),
+            orderRecommendedAlbumsBeforeLast(
+                listOf("A", "Recommended albums", "B", "C", "Recommended EP's"),
+            ) { it },
+        )
+        assertEquals(
+            listOf("A", "B", "Recommended EPs", "Recommended albums", "C"),
+            orderRecommendedAlbumsBeforeLast(
+                listOf("A", "Recommended albums", "B", "C", "Recommended EPs"),
             ) { it },
         )
         val alreadyOrdered = listOf("A", "B", "Recommended albums", "C")
@@ -1260,7 +1349,7 @@ class HomeFeedRepositoryTest {
             assertEquals(1, monochrome.catalogCalls)
             assertEquals(3, catalog.matchTrackCalls)
             assertEquals(2, catalog.matchAlbumCalls)
-            assertEquals(0, catalog.searchAlbumsCalls)
+            assertEquals(2, catalog.searchAlbumsCalls)
             // Rendering the tab never resolves album pages, generic Home shelves,
             // watch queues, generic searches, or streams.
             assertEquals(0, catalog.albumJsonCalls)
@@ -1508,7 +1597,7 @@ class HomeFeedRepositoryTest {
             val repository = repo(store, monochrome, catalog)
 
             val json = repository.searchMoodFeedJson("sad songs", 25)
-            assertEquals(1, catalog.searchAlbumsCalls)
+            assertEquals(2, catalog.searchAlbumsCalls)
             assertEquals(0, catalog.albumJsonCalls)
 
             val albums = section(json, HomeFeedRepository.MOOD_ALBUMS_SECTION_TITLE).getJSONArray("items")
@@ -1636,6 +1725,7 @@ class HomeFeedRepositoryTest {
             val catalog =
                 FakeCatalog().apply {
                     homeJsonHandler = { youtubeHomeEnvelope() }
+                    albumHandler = ::matchedAlbumFor
                 }
             val repository = repo(store, monochrome, catalog)
             val feed = repository.load().get(5, TimeUnit.SECONDS)
@@ -1643,7 +1733,7 @@ class HomeFeedRepositoryTest {
             assertFalse(feed.fromCache)
             assertEquals(1, monochrome.catalogCalls)
             assertEquals(2, monochrome.albumsCalls)
-            assertEquals(0, catalog.matchAlbumCalls)
+            assertEquals(2, catalog.matchAlbumCalls)
             assertEquals(0, catalog.albumJsonCalls)
             assertEquals(0, catalog.matchTrackCalls)
             assertEquals(
@@ -1656,7 +1746,7 @@ class HomeFeedRepositoryTest {
             )
             assertEquals(2, store.monoAlbums.size)
             assertEquals(1, store.snapshotWrites)
-            assertTrue(store.snapshotEntity!!.payloadJson.contains("\"version\":5"))
+            assertTrue(store.snapshotEntity!!.payloadJson.contains("\"version\":9"))
         }
 
     @Test
@@ -1706,6 +1796,7 @@ class HomeFeedRepositoryTest {
             val catalog =
                 FakeCatalog().apply {
                     homeJsonHandler = { youtubeHomeEnvelope() }
+                    albumHandler = ::matchedAlbumFor
                     radioItemsHandler = { videoId, _ ->
                         assertEquals("dQw4w9WgXcQ", videoId)
                         org.json
@@ -1737,7 +1828,7 @@ class HomeFeedRepositoryTest {
             assertEquals(1, monochrome.albumsCalls)
             assertEquals(1, catalog.radioItemsCalls)
             assertEquals(0, catalog.matchTrackCalls)
-            assertEquals(0, catalog.matchAlbumCalls)
+            assertEquals(2, catalog.matchAlbumCalls)
             assertEquals(0, catalog.albumJsonCalls)
             assertEquals("dQw4w9WgXcQ", store.mappings["x:resolvedseed"]?.videoId)
             assertEquals(
@@ -1759,7 +1850,7 @@ class HomeFeedRepositoryTest {
             assertTrue(store.albumCaches.isEmpty())
             val saved = store.snapshotEntity!!
             assertEquals("m:x:resolvedseed|s:dQw4w9WgXcQ", saved.seedFingerprint)
-            assertTrue(saved.payloadJson.contains("\"version\":5"))
+            assertTrue(saved.payloadJson.contains("\"version\":9"))
 
             // The stored mapping seeds the same fingerprint, so the next load hits
             // the persisted snapshot with zero network requests.
@@ -1789,6 +1880,7 @@ class HomeFeedRepositoryTest {
             val catalog =
                 FakeCatalog().apply {
                     homeJsonHandler = { youtubeHomeEnvelope() }
+                    albumHandler = ::matchedAlbumFor
                 }
             val repository = repo(store, monochrome, catalog)
             val feed = repository.load().get(5, TimeUnit.SECONDS)
@@ -1797,7 +1889,7 @@ class HomeFeedRepositoryTest {
             assertEquals(1, monochrome.catalogCalls)
             assertEquals(1, monochrome.albumsCalls)
             assertEquals(0, monochrome.radioCalls)
-            assertEquals(0, catalog.matchAlbumCalls)
+            assertEquals(1, catalog.matchAlbumCalls)
             assertEquals(0, catalog.albumJsonCalls)
             assertEquals(0, catalog.matchTrackCalls)
             assertEquals(
@@ -2065,4 +2157,386 @@ class HomeFeedRepositoryTest {
             } catch (_: CatalogUnavailableException) {
             }
         }
+
+    @Test
+    fun homeFeedSeparatesEpsAboveAlbumsDropsSinglesAndSkipsUnmatchedReleases() =
+        runBlocking {
+            val store = FakeStore()
+            store.setSeeds(listOf(seed()))
+            val now = 100_000L
+            val monochrome =
+                FakeMonochrome().apply {
+                    radioHandler = { _, _ -> emptyList() }
+                    albumsHandler = { _, _ ->
+                        listOf(
+                            MonochromeAlbum(
+                                "x:single1",
+                                "One Track Single",
+                                listOf("A"),
+                                null,
+                                1,
+                                null,
+                                "SINGLE",
+                            ),
+                            MonochromeAlbum(
+                                "x:single3",
+                                "Silver Lining",
+                                listOf("A"),
+                                null,
+                                3,
+                                null,
+                                "SINGLE",
+                            ),
+                            MonochromeAlbum("x:ep5", "Midway EP", listOf("B"), null, 5, null, "Album"),
+                            MonochromeAlbum("x:ep7", "Seven Short", listOf("C"), null, 7, null, "Album"),
+                            MonochromeAlbum("x:alb7long", "Seven Long", listOf("D"), null, 7, null, "Album"),
+                            MonochromeAlbum("x:alb11", "Full LP", listOf("E"), null, 11, null, "Album"),
+                            MonochromeAlbum(
+                                "x:unmatched",
+                                "Missing On YT",
+                                listOf("F"),
+                                null,
+                                12,
+                                null,
+                                "Album",
+                            ),
+                        )
+                    }
+                }
+            val catalog =
+                FakeCatalog().apply {
+                    homeJsonHandler = { youtubeHomeEnvelope() }
+                    albumHandler = { album ->
+                        when (album.monochromeId) {
+                            "x:unmatched" -> null
+                            else -> matchedAlbumFor(album)
+                        }
+                    }
+                    albumJsonHandler = { id ->
+                        when (id) {
+                            "MPREb_ep5" -> playableAlbumJson(id, "Midway EP", "Album", List(5) { 3L * 60_000L })
+                            "MPREb_ep7" -> playableAlbumJson(id, "Seven Short", "Album", List(7) { 4L * 60_000L })
+                            "MPREb_alb7long" -> playableAlbumJson(id, "Seven Long", "Album", List(7) { 5L * 60_000L })
+                            else -> playableAlbumJson(id, "Full LP", "Album", List(11) { 3L * 60_000L })
+                        }
+                    }
+                }
+            val repository = repo(store, monochrome, catalog, clock = { now })
+            val feed = repository.load().get(5, TimeUnit.SECONDS)
+
+            val titles = sectionTitles(feed.homeJson!!)
+            val epIdx = titles.indexOf(RECOMMENDED_EPS_TITLE)
+            val albIdx = titles.indexOf(RECOMMENDED_ALBUMS_TITLE)
+            assertTrue("Recommended EP's must appear above Recommended albums: $titles", epIdx in 0 until albIdx)
+            assertEquals(
+                listOf(
+                    "Quick picks",
+                    "New albums",
+                    RECOMMENDED_EPS_TITLE,
+                    RECOMMENDED_ALBUMS_TITLE,
+                    "Featured playlists",
+                ),
+                titles,
+            )
+
+            val epIds =
+                section(feed.homeJson, RECOMMENDED_EPS_TITLE)
+                    .getJSONArray("items")
+                    .let { arr -> (0 until arr.length()).map { arr.getJSONObject(it).getString("id") } }
+            val albumIds =
+                section(feed.homeJson, RECOMMENDED_ALBUMS_TITLE)
+                    .getJSONArray("items")
+                    .let { arr -> (0 until arr.length()).map { arr.getJSONObject(it).getString("id") } }
+            assertEquals(listOf("MPREb_ep5", "MPREb_ep7"), epIds)
+            assertEquals(listOf("MPREb_alb7long", "MPREb_alb11"), albumIds)
+            // Singles dropped before matching (5 non-singles matched); LP skipped albumJson.
+            assertEquals(5, catalog.matchAlbumCalls)
+            assertEquals(3, catalog.albumJsonCalls)
+
+            // Refreshing after TTL expires reuses Room album_cache and negative miss cache with 0 extra fetches.
+            val refreshClock = now + HomeFeedRepository.FEED_TTL_MS + 1L
+            val refreshRepo = repo(store, monochrome, catalog, clock = { refreshClock })
+            refreshRepo.load().get(5, TimeUnit.SECONDS)
+            assertEquals(5, catalog.matchAlbumCalls)
+            assertEquals(3, catalog.albumJsonCalls)
+        }
+
+    @Test
+    fun moodFeedSeparatesEpsAboveAlbumsAndDropsSinglesWhenYtReturnsMixedReleases() =
+        runBlocking {
+            val store = FakeStore()
+            val monochrome =
+                FakeMonochrome().apply {
+                    catalogHandler = { _, _ ->
+                        listOf(
+                            MonochromeAlbum("x:mono_single", "Solo Cut", listOf("A"), null, 1, null, "SINGLE"),
+                            MonochromeAlbum("x:mono_single2", "Solo Two", listOf("A"), null, 2, null, "Album"),
+                            MonochromeAlbum("x:mono_ep", "Late Night EP", listOf("B"), null, 4, null, "EP"),
+                            MonochromeAlbum("x:mono_album", "Twelve Tracks", listOf("C"), null, 12, null, "Album"),
+                        )
+                    }
+                    catalogTrackHandler = { _, _ -> listOf(track(0), track(1)) }
+                }
+            val catalog =
+                FakeCatalog().apply {
+                    trackHandler = { t ->
+                        MatchedTrack(
+                            t,
+                            CatalogCandidate("ytvid00001", t.title, t.artistNames, null, t.durationMs),
+                            0.9,
+                        )
+                    }
+                    albumHandler = ::matchedAlbumFor
+                    searchAlbumsHandler = { _, _ ->
+                        listOf(
+                            MatchedAlbum("MPREb_yt_single", "YT Single", listOf("D"), 1.0, releaseType = "SINGLE"),
+                            MatchedAlbum("MPREb_yt_ep", "YT Sad EP", listOf("E"), 1.0, releaseType = "EP"),
+                            MatchedAlbum("MPREb_yt_alb", "YT Sad Album", listOf("F"), 1.0, releaseType = "ALBUM"),
+                        )
+                    }
+                    albumJsonHandler = { id ->
+                        when (id) {
+                            "MPREb_mono_ep" -> playableAlbumJson(id, "Late Night EP", "EP", List(4) { 3L * 60_000L })
+                            "MPREb_yt_ep" -> playableAlbumJson(id, "YT Sad EP", "EP", List(6) { 4L * 60_000L })
+                            else -> playableAlbumJson(id, "Twelve Tracks", "Album", List(12) { 3L * 60_000L })
+                        }
+                    }
+                }
+            val repository = repo(store, monochrome, catalog)
+            val json = repository.searchMoodFeedJson("sad songs", 25)
+            val titles = sectionTitles(json)
+            assertEquals(
+                listOf(
+                    HomeFeedRepository.MOOD_SONGS_SECTION_TITLE,
+                    HomeFeedRepository.MOOD_EPS_SECTION_TITLE,
+                    HomeFeedRepository.MOOD_ALBUMS_SECTION_TITLE,
+                ),
+                titles,
+            )
+            val epIds =
+                section(json, HomeFeedRepository.MOOD_EPS_SECTION_TITLE)
+                    .getJSONArray("items")
+                    .let { arr -> (0 until arr.length()).map { arr.getJSONObject(it).getString("id") } }
+            val albIds =
+                section(json, HomeFeedRepository.MOOD_ALBUMS_SECTION_TITLE)
+                    .getJSONArray("items")
+                    .let { arr -> (0 until arr.length()).map { arr.getJSONObject(it).getString("id") } }
+            assertEquals(listOf("MPREb_mono_ep", "MPREb_yt_ep"), epIds.sorted())
+            assertEquals(listOf("MPREb_mono_album", "MPREb_yt_alb"), albIds.sorted())
+            assertEquals(2, catalog.searchAlbumsCalls)
+        }
+
+    @Test
+    fun homeAndMoodEpSectionsFillUpToFiveMaxWorkingEpsAndNeverExceedCap() =
+        runBlocking {
+            val store = FakeStore()
+            store.setSeeds(listOf(seed()))
+            val now = 100_000L
+            val monochrome =
+                FakeMonochrome().apply {
+                    radioHandler = { _, _ -> emptyList() }
+                    albumsHandler = { _, _ ->
+                        listOf(
+                            MonochromeAlbum("x:mono_ep_1", "Mono EP One", listOf("A"), null, 4, null, "EP"),
+                            MonochromeAlbum("x:mono_ep_2", "Mono EP Two", listOf("B"), null, 5, null, "EP"),
+                            MonochromeAlbum("x:mono_alb_1", "Mono Album", listOf("C"), null, 11, null, "ALBUM"),
+                        )
+                    }
+                    catalogHandler = { _, _ ->
+                        listOf(
+                            MonochromeAlbum("x:mono_ep_1", "Mono EP One", listOf("A"), null, 4, null, "EP"),
+                            MonochromeAlbum("x:mono_alb_1", "Mono Album", listOf("C"), null, 11, null, "ALBUM"),
+                        )
+                    }
+                    catalogTrackHandler = { _, _ -> listOf(track(0), track(1)) }
+                }
+            val ytEpCandidates =
+                (1..6).map { index ->
+                    MatchedAlbum(
+                        albumId = "MPREb_yt_ep_$index",
+                        title = "YT EP $index",
+                        artistNames = listOf("Artist $index"),
+                        score = 1.0,
+                        releaseType = "EP",
+                    )
+                }
+            val catalog =
+                FakeCatalog().apply {
+                    homeJsonHandler = { youtubeHomeEnvelope() }
+                    trackHandler = { t ->
+                        MatchedTrack(
+                            t,
+                            CatalogCandidate("ytvid00001", t.title, t.artistNames, null, t.durationMs),
+                            0.9,
+                        )
+                    }
+                    albumHandler = ::matchedAlbumFor
+                    searchAlbumsHandler = { _, _ ->
+                        listOf(MatchedAlbum("MPREb_yt_single", "YT Single", listOf("S"), 1.0, releaseType = "SINGLE")) +
+                            ytEpCandidates +
+                            listOf(MatchedAlbum("MPREb_yt_alb", "YT Album", listOf("Z"), 1.0, releaseType = "ALBUM"))
+                    }
+                    albumJsonHandler = { id ->
+                        when {
+                            id.contains("ep") -> playableAlbumJson(id, "EP $id", "EP", List(4) { 3L * 60_000L })
+                            else -> playableAlbumJson(id, "Album $id", "Album", List(11) { 3L * 60_000L })
+                        }
+                    }
+                }
+            val repository = repo(store, monochrome, catalog, clock = { now })
+
+            val feed = repository.load().get(5, TimeUnit.SECONDS)
+            val homeEpItems = section(feed.homeJson!!, RECOMMENDED_EPS_TITLE).getJSONArray("items")
+            assertEquals(5, homeEpItems.length())
+            val homeEpIds = (0 until homeEpItems.length()).map { homeEpItems.getJSONObject(it).getString("id") }
+            assertEquals(
+                listOf("MPREb_mono_ep_1", "MPREb_mono_ep_2", "MPREb_yt_ep_1", "MPREb_yt_ep_2", "MPREb_yt_ep_3"),
+                homeEpIds,
+            )
+            homeEpIds.forEach { id ->
+                assertTrue(JSONObject(repository.getAlbumJson(id)).optBoolean("ok", false))
+            }
+
+            val moodJson = repository.searchMoodFeedJson("romance music", 25)
+            val moodEpItems = section(moodJson, HomeFeedRepository.MOOD_EPS_SECTION_TITLE).getJSONArray("items")
+            assertEquals(5, moodEpItems.length())
+            val moodEpIds = (0 until moodEpItems.length()).map { moodEpItems.getJSONObject(it).getString("id") }
+            assertEquals(5, moodEpIds.size)
+            assertEquals(5, moodEpIds.toSet().size)
+            assertEquals("MPREb_mono_ep_1", moodEpIds.first())
+            assertTrue(moodEpIds.drop(1).all { it.startsWith("MPREb_yt_ep_") })
+            assertFalse("MPREb_yt_single" in moodEpIds)
+            assertFalse("MPREb_yt_alb" in moodEpIds)
+            moodEpIds.forEach { id ->
+                assertTrue(JSONObject(repository.getAlbumJson(id)).optBoolean("ok", false))
+            }
+        }
+
+    @Test
+    fun artistFeedSeparatesEpsAboveAlbumsExcludesSinglesCachesAndReusesRoom() =
+        runBlocking {
+            val store = FakeStore()
+            var now = 100_000L
+            val catalog =
+                FakeCatalog().apply {
+                    artistJsonHandler = { artistId ->
+                        """
+                        {
+                          "ok":true,"provider":"ytmusic","elapsedMs":5,"normalizationMs":0,
+                          "artist":{
+                            "artistId":"$artistId","name":"Artist Test","topTracks":[],
+                            "eps":[
+                              {"provider":"ytmusic","albumId":"MPREb_real_ep","title":"Real EP","type":"EP","year":"2024"},
+                              {"provider":"ytmusic","albumId":"MPREb_bundle_single","title":"Two Track Bundle","type":"EP","year":"2024"},
+                              {"provider":"ytmusic","albumId":"MPREb_long_ep","title":"Long LP","type":"EP","year":"2023"},
+                              {"provider":"ytmusic","albumId":"MPREb_empty_ep","title":"Unplayable EP","type":"EP","year":"2022"}
+                            ],
+                            "albums":[
+                              {"provider":"ytmusic","albumId":"MPREb_std_album","title":"Studio LP","type":"Album","year":"2021"}
+                            ],
+                            "albumsBrowseId":"MPAD_alb","albumsParams":"pAlb",
+                            "singles":[
+                              {"provider":"ytmusic","albumId":"MPREb_raw_single","title":"Solo Track","type":"Single","year":"2025"}
+                            ],
+                            "singlesBrowseId":"MPAD_sing","singlesParams":"pSing"
+                          }
+                        }
+                        """.trimIndent()
+                    }
+                    artistAlbumsHandler = { _, _, _, _, section ->
+                        """{"ok":true,"artistId":"UC1","section":"$section","items":[],"itemCount":0}"""
+                    }
+                    albumJsonHandler = { id ->
+                        when (id) {
+                            "MPREb_real_ep" -> playableAlbumJson(id, "Real EP", "EP", List(5) { 3L * 60_000L })
+                            "MPREb_bundle_single" ->
+                                playableAlbumJson(id, "Two Track Bundle", "EP", List(2) { 3L * 60_000L })
+                            "MPREb_long_ep" -> playableAlbumJson(id, "Long LP", "EP", List(10) { 4L * 60_000L })
+                            "MPREb_empty_ep" -> """{"ok":true,"album":{"albumId":"$id","title":"Empty","tracks":[]}}"""
+                            else -> error("Single/Album should not be eagerly inspected: $id")
+                        }
+                    }
+                }
+            val repository = repo(store, catalog = catalog, clock = { now })
+
+            val first = JSONObject(repository.getArtistJson("UC_artist_1")).getJSONObject("artist")
+            val epIds = albumIdsOf(first.getJSONArray("eps"))
+            val albumIds = albumIdsOf(first.getJSONArray("albums"))
+            val singleIds = albumIdsOf(first.getJSONArray("singles"))
+
+            assertEquals(listOf("MPREb_real_ep"), epIds)
+            assertEquals(listOf("MPREb_long_ep", "MPREb_std_album"), albumIds)
+            assertEquals(listOf("MPREb_bundle_single", "MPREb_raw_single"), singleIds)
+            assertFalse("MPREb_bundle_single" in epIds || "MPREb_bundle_single" in albumIds)
+            assertFalse("MPREb_raw_single" in epIds || "MPREb_raw_single" in albumIds)
+            assertFalse("MPREb_empty_ep" in epIds)
+            assertEquals(1, catalog.artistJsonCalls)
+            // Only the 4 EP candidates hit albumPage; raw single and curated studio album made 0 extra calls.
+            assertEquals(4, catalog.albumJsonCalls)
+
+            // Revisit within TTL uses Room cache with zero network calls; opening inspected EP also costs 0.
+            now += 60_000L
+            val second = repository.getArtistJson("UC_artist_1")
+            assertEquals(first.toString(), JSONObject(second).getJSONObject("artist").toString())
+            assertTrue(JSONObject(repository.getAlbumJson("MPREb_real_ep")).optBoolean("ok", false))
+            assertEquals(1, catalog.artistJsonCalls)
+            assertEquals(4, catalog.albumJsonCalls)
+        }
+
+    @Test
+    fun artistFeedExpandsSinglesMoreToFindDeepCatalogEpsAndFallsBackToStaleCacheOnFailure() =
+        runBlocking {
+            val store = FakeStore()
+            var now = 100_000L
+            var shouldFailArtist = false
+            val catalog =
+                FakeCatalog().apply {
+                    artistJsonHandler = { artistId ->
+                        if (shouldFailArtist) throw IllegalStateException("offline")
+                        """
+                        {
+                          "ok":true,"provider":"ytmusic","elapsedMs":5,"normalizationMs":0,
+                          "artist":{
+                            "artistId":"$artistId","name":"Halsey-Like","topTracks":[],
+                            "eps":[],
+                            "albums":[{"provider":"ytmusic","albumId":"MPREb_main_alb","title":"Main LP","type":"Album","year":"2024"}],
+                            "singles":[{"provider":"ytmusic","albumId":"MPREb_top_single","title":"Top Single","type":"Single","year":"2025"}],
+                            "singlesBrowseId":"MPAD_more","singlesParams":"pMore"
+                          }
+                        }
+                        """.trimIndent()
+                    }
+                    artistAlbumsHandler = { _, _, browseId, _, section ->
+                        assertEquals("MPAD_more", browseId)
+                        assertEquals("eps", section)
+                        """
+                        {
+                          "ok":true,"artistId":"UC_deep","section":"eps","itemCount":2,
+                          "items":[
+                            {"provider":"ytmusic","albumId":"MPREb_deep_ep_1","title":"Deep EP 1","type":"EP","year":"2020"},
+                            {"provider":"ytmusic","albumId":"MPREb_deep_ep_2","title":"Deep EP 2","type":"EP","year":"2019"}
+                          ]
+                        }
+                        """.trimIndent()
+                    }
+                    albumJsonHandler = { id ->
+                        playableAlbumJson(id, "Deep EP", "EP", List(4) { 3L * 60_000L })
+                    }
+                }
+            val repository = repo(store, catalog = catalog, clock = { now })
+
+            val loaded = JSONObject(repository.getArtistJson("UC_deep")).getJSONObject("artist")
+            assertEquals(listOf("MPREb_deep_ep_1", "MPREb_deep_ep_2"), albumIdsOf(loaded.getJSONArray("eps")))
+            assertEquals(1, catalog.artistAlbumsCalls)
+            assertEquals(2, catalog.albumJsonCalls)
+
+            // Expire TTL and fail network: stale Room artist cache is returned cleanly.
+            now += HomeFeedRepository.ALBUM_CACHE_TTL_MS + 1L
+            shouldFailArtist = true
+            val stale = JSONObject(repository.getArtistJson("UC_deep")).getJSONObject("artist")
+            assertEquals(listOf("MPREb_deep_ep_1", "MPREb_deep_ep_2"), albumIdsOf(stale.getJSONArray("eps")))
+        }
+
+    private fun albumIdsOf(array: org.json.JSONArray): List<String> =
+        (0 until array.length()).map { array.getJSONObject(it).getString("albumId") }
 }

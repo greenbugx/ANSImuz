@@ -25,7 +25,14 @@ import com.metrolist.innertubex.pages.moreItems
 import com.metrolist.innertubex.pages.playlistPage
 import com.metrolist.innertubex.pages.searchPage
 import com.metrolist.innertubex.pages.watchQueue
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
 import io.ktor.client.statement.bodyAsText
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -34,8 +41,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 /** Raised when a catalog page cannot be served (missing page, wrong id type). */
 class CatalogUnavailableException(
@@ -55,6 +65,16 @@ class InnerTubeCatalog(
 ) : YouTubeMusicCatalogDataSource {
     @Volatile
     private var innerTube: InnerTube? = null
+
+    private val browseReleaseTypesCache =
+        object : LinkedHashMap<String, String>(
+            BROWSE_TYPE_CACHE_SIZE,
+            LRU_LOAD_FACTOR,
+            true,
+        ) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > BROWSE_TYPE_CACHE_SIZE
+        }
 
     private val songAboutCache =
         object : LinkedHashMap<String, SongAboutDetails>(
@@ -99,7 +119,32 @@ class InnerTubeCatalog(
     private fun client(): InnerTube {
         innerTube?.let { return it }
         return synchronized(this) {
-            innerTube ?: InnerTube(http.httpClient).also { innerTube = it }
+            innerTube ?: InnerTube(createObservedClient()).also { innerTube = it }
+        }
+    }
+
+    private fun createObservedClient(): HttpClient {
+        val observedEngine =
+            BrowseObservingEngine(
+                delegate = http.httpClient.engine,
+                maxBytes = MAX_CATALOG_JSON_BYTES,
+                onBrowseBody = { bytes ->
+                    try {
+                        val root = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
+                        val extracted = InnerTubeReleaseTypeParser.extractAlbumReleaseTypes(root)
+                        if (extracted.isNotEmpty()) {
+                            synchronized(browseReleaseTypesCache) {
+                                browseReleaseTypesCache.putAll(extracted)
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                    }
+                },
+            )
+        return HttpClient(observedEngine) {
+            expectSuccess = false
         }
     }
 
@@ -321,8 +366,8 @@ class InnerTubeCatalog(
     override suspend fun homeJson(limit: Int): String =
         tracked {
             withContext(Dispatchers.IO) {
-                val page = client().home()
-                homeEnvelope(page, limit)
+                val (page, releaseTypes) = browseHomeRaw()
+                homeEnvelope(page, limit, releaseTypes)
             }
         }
 
@@ -333,21 +378,31 @@ class InnerTubeCatalog(
     suspend fun exploreJson(limit: Int): String =
         tracked {
             withContext(Dispatchers.IO) {
-                val page = client().home()
+                val (page, releaseTypes) = browseHomeRaw()
                 val sections =
                     page
-                        .toSections(limit)
+                        .toSections(limit, releaseTypes)
                         .filter { it.layout == LAYOUT_ALBUM_ROW || it.layout == LAYOUT_PLAYLIST_ROW }
                 envelopeSections(sections)
             }
         }
 
+    private suspend fun browseHomeRaw(): Pair<BrowsePage, Map<String, String>> {
+        val page = client().home()
+        val releaseTypes = synchronized(browseReleaseTypesCache) { browseReleaseTypesCache.toMap() }
+        return page to releaseTypes
+    }
+
     private fun homeEnvelope(
         page: BrowsePage,
         limit: Int,
-    ): String = envelopeSections(page.toSections(limit))
+        releaseTypes: Map<String, String>,
+    ): String = envelopeSections(page.toSections(limit, releaseTypes))
 
-    private fun BrowsePage.toSections(limit: Int): List<SectionJson> =
+    private fun BrowsePage.toSections(
+        limit: Int,
+        releaseTypes: Map<String, String>,
+    ): List<SectionJson> =
         buildList {
             for (section in sections) {
                 val title = section.title?.trim().orEmpty()
@@ -360,7 +415,10 @@ class InnerTubeCatalog(
                 val albums =
                     section.items
                         .filterIsInstance<AlbumItem>()
-                        .filter { it.id.isNotBlank() }
+                        .filter {
+                            it.id.isNotBlank() &&
+                                releaseTypes[it.id] != InnerTubeReleaseTypeParser.TYPE_SINGLE
+                        }
                 val playlists =
                     section.items
                         .filterIsInstance<PlaylistItem>()
@@ -379,7 +437,7 @@ class InnerTubeCatalog(
                             SectionJson(
                                 title = title,
                                 layout = LAYOUT_ALBUM_ROW,
-                                items = albums.take(limit).map { it.toHomeItemJson() },
+                                items = albums.take(limit).map { it.toHomeItemJson(releaseTypes[it.id]) },
                             ),
                         )
                     playlists.isNotEmpty() ->
@@ -434,6 +492,10 @@ class InnerTubeCatalog(
                             fallbackArtists = album.artists,
                         )
                     }
+                val totalDurationMs =
+                    playableSongs
+                        .sumOf { (it.durationSeconds?.takeIf { sec -> sec > 0 } ?: 0) * 1000L }
+                        .takeIf { it > 0L }
                 envelope {
                     put("ok", true)
                     put("provider", PROVIDER)
@@ -450,6 +512,7 @@ class InnerTubeCatalog(
                             put("artists", album.artists.toArtistRefs())
                             album.thumbnail.toHttps()?.let { put("artworkUrl", it) }
                             album.playlistId?.let { put("audioPlaylistId", it) }
+                            totalDurationMs?.let { put("durationMs", it) }
                             put("trackCount", tracks.size)
                             album.sourceUrl().let { put("sourceUrl", it) }
                             put("tracks", JSONArray(tracks))
@@ -486,8 +549,20 @@ class InnerTubeCatalog(
                             ->
                             song.toTrackJson(index = index, albumTitle = null, albumId = null)
                         }
+                val releaseTypes = synchronized(browseReleaseTypesCache) { browseReleaseTypesCache.toMap() }
                 val albumSections = page.sections.filter { it.isAlbumSection(ALBUMS) }
+                val dedicatedEpSections = page.sections.filter { it.isAlbumSection(EPS) }
                 val singleSections = page.sections.filter { it.isAlbumSection(SINGLES) }
+                val partitioned =
+                    InnerTubeArtistSectionSupport.partitionArtistReleases(
+                        albumSectionItems = albumSections.albumItems(),
+                        dedicatedEpSectionItems = dedicatedEpSections.albumItems(),
+                        singleSectionItems = singleSections.albumItems(),
+                        releaseTypes = releaseTypes,
+                    )
+                val albumsMore = albumSections.firstOrNull()?.more
+                val epsMore = dedicatedEpSections.firstOrNull()?.more
+                val singlesMore = singleSections.firstOrNull()?.more
                 envelope {
                     put("ok", true)
                     put("provider", PROVIDER)
@@ -505,8 +580,15 @@ class InnerTubeCatalog(
                                 ?.let { put("artworkUrl", it) }
                             put("sourceUrl", "https://music.youtube.com/channel/${page.artist.id}")
                             put("topTracks", JSONArray(topTracks))
-                            put("albums", JSONArray(albumSections.toAlbumSummaries()))
-                            put("singles", JSONArray(singleSections.toAlbumSummaries()))
+                            put("eps", JSONArray(partitioned.eps.map { (a, t) -> a.toSummaryJson(t) }))
+                            epsMore?.id?.takeIf { it.isNotBlank() }?.let { put("epsBrowseId", it) }
+                            epsMore?.params?.takeIf { it.isNotBlank() }?.let { put("epsParams", it) }
+                            put("albums", JSONArray(partitioned.albums.map { (a, t) -> a.toSummaryJson(t) }))
+                            albumsMore?.id?.takeIf { it.isNotBlank() }?.let { put("albumsBrowseId", it) }
+                            albumsMore?.params?.takeIf { it.isNotBlank() }?.let { put("albumsParams", it) }
+                            put("singles", JSONArray(partitioned.singles.map { (a, t) -> a.toSummaryJson(t) }))
+                            singlesMore?.id?.takeIf { it.isNotBlank() }?.let { put("singlesBrowseId", it) }
+                            singlesMore?.params?.takeIf { it.isNotBlank() }?.let { put("singlesParams", it) }
                         },
                     )
                 }
@@ -522,7 +604,12 @@ class InnerTubeCatalog(
     ): String =
         tracked {
             withContext(Dispatchers.IO) {
-                val wanted = if (section == SINGLES) SINGLES else ALBUMS
+                val wanted =
+                    when (section) {
+                        EPS -> EPS
+                        SINGLES -> SINGLES
+                        else -> ALBUMS
+                    }
                 val items: List<AlbumItem> =
                     if (!browseId.isNullOrBlank()) {
                         val page = attemptOrNull { client().browsePage(browseId, params) }
@@ -543,12 +630,20 @@ class InnerTubeCatalog(
                         val sections =
                             page.sections
                                 .filter { it.isAlbumSection(wanted) }
-                                .ifEmpty { page.sections.filter { it.hasAlbums() } }
+                                .ifEmpty {
+                                    if (wanted == EPS) {
+                                        page.sections.filter { it.isAlbumSection(SINGLES) }
+                                    } else {
+                                        emptyList()
+                                    }
+                                }.ifEmpty { page.sections.filter { it.hasAlbums() } }
                         sections.flatMap { it.items }.filterIsInstance<AlbumItem>()
                     }
+                val releaseTypes = synchronized(browseReleaseTypesCache) { browseReleaseTypesCache.toMap() }
+                val filtered = InnerTubeArtistSectionSupport.filterArtistSectionItems(items, wanted, releaseTypes)
                 val summaries =
-                    items.distinctBy { it.id }.take(limit.coerceAtLeast(1)).map { album ->
-                        album.toSummaryJson()
+                    filtered.take(limit.coerceAtLeast(1)).map { (album, displayType) ->
+                        album.toSummaryJson(displayType)
                     }
                 envelope {
                     put("ok", true)
@@ -710,16 +805,42 @@ class InnerTubeCatalog(
         return MatchedRecommendation(track, match.candidate, match.score)
     }
 
-    override suspend fun matchAlbum(album: MonochromeAlbum): MatchedAlbum? =
-        matchAlbumInternal(album)?.let { (_, item) ->
-            MatchedAlbum(
-                albumId = item.id,
-                title = item.title,
-                artistNames = item.artists.map { it.name },
-                score = 1.0,
-                artworkUrl = item.thumbnail.toHttps(),
-            )
+    override suspend fun matchAlbum(album: MonochromeAlbum): MatchedAlbum? = matchAlbumAttempt(album).matched
+
+    override suspend fun matchAlbumAttempt(album: MonochromeAlbum): AlbumMatchAttempt {
+        val query =
+            buildString {
+                append(album.title)
+                if (album.artistNames.isNotEmpty()) {
+                    append(' ')
+                    append(album.artistNames.first())
+                }
+            }.trim()
+        if (query.isEmpty() || TrackMatcher.normalized(album.title).isEmpty()) {
+            return AlbumMatchAttempt(matched = null, searchSucceeded = true)
         }
+        val page =
+            try {
+                searchAlbumsRaw(query)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return AlbumMatchAttempt(matched = null, searchSucceeded = false)
+            }
+        val best = InnerTubeReleaseTypeParser.selectBestMatch(album, page.items, page.releaseTypes)
+        val matched =
+            best?.let { item ->
+                MatchedAlbum(
+                    albumId = item.id,
+                    title = item.title,
+                    artistNames = item.artists.map { it.name },
+                    score = 1.0,
+                    artworkUrl = item.thumbnail.toHttps(),
+                    releaseType = page.releaseTypes[item.id],
+                )
+            }
+        return AlbumMatchAttempt(matched = matched, searchSucceeded = true)
+    }
 
     override suspend fun searchAlbums(
         query: String,
@@ -729,14 +850,9 @@ class InnerTubeCatalog(
         if (clean.isEmpty() || limit <= 0) return emptyList()
         val page =
             attemptOrNull {
-                http.singleFlight("ytm:album-search:${TrackMatcher.normalized(clean)}:$limit") {
-                    tracked { client().searchPage(clean, SearchFilter.ALBUMS) }
-                }
+                searchAlbumsRaw(clean)
             } ?: return emptyList()
         return page.items
-            .filterIsInstance<AlbumItem>()
-            .filter { it.id.isNotBlank() && it.title.isNotBlank() }
-            .distinctBy { it.id }
             .take(limit)
             .map { item ->
                 MatchedAlbum(
@@ -745,6 +861,7 @@ class InnerTubeCatalog(
                     artistNames = item.artists.map { it.name },
                     score = 1.0,
                     artworkUrl = item.thumbnail.toHttps(),
+                    releaseType = page.releaseTypes[item.id],
                 )
             }
     }
@@ -775,31 +892,37 @@ class InnerTubeCatalog(
                     append(' ')
                     append(album.artistNames.first())
                 }
-            }
-        val page =
-            attemptOrNull {
-                http.singleFlight("ytm:album-match:${TrackMatcher.normalized(query)}") {
-                    tracked { client().searchPage(query, SearchFilter.ALBUMS) }
-                }
-            } ?: return null
-        val candidates = page.items.filterIsInstance<AlbumItem>().filter { it.id.isNotBlank() }
-        val normalizedTitle = TrackMatcher.normalized(album.title)
-        if (normalizedTitle.isEmpty()) return null
-        val match =
-            candidates.firstOrNull { candidate ->
-                TrackMatcher.normalized(candidate.title) == normalizedTitle &&
-                    (
-                        album.artistNames.isEmpty() ||
-                            candidate.artists.isEmpty() ||
-                            candidate.artists.any { artist ->
-                                album.artistNames.any {
-                                    TrackMatcher.normalized(it) == TrackMatcher.normalized(artist.name)
-                                }
-                            }
-                    )
-            }
+            }.trim()
+        if (query.isEmpty() || TrackMatcher.normalized(album.title).isEmpty()) return null
+        val page = attemptOrNull { searchAlbumsRaw(query) } ?: return null
+        val match = InnerTubeReleaseTypeParser.selectBestMatch(album, page.items, page.releaseTypes)
         return match?.let { album to it }
     }
+
+    private suspend fun searchAlbumsRaw(cleanQuery: String): RawAlbumSearchResult =
+        http.singleFlight("ytm:album-search:${TrackMatcher.normalized(cleanQuery)}") {
+            tracked {
+                val response =
+                    client().search(
+                        client = YouTubeClient.WEB_REMIX,
+                        query = cleanQuery,
+                        params = SearchFilter.ALBUMS.params,
+                    )
+                if (response.status.value !in HTTP_OK_START..HTTP_OK_END) {
+                    throw CatalogUnavailableException("Album search returned HTTP ${response.status.value}.")
+                }
+                val body = response.bodyAsText()
+                if (body.length > MAX_CATALOG_JSON_BYTES) {
+                    throw CatalogUnavailableException("Album search response exceeded byte limit.")
+                }
+                val root = Json.parseToJsonElement(body).jsonObject
+                val parsed = InnerTubeReleaseTypeParser.parseAlbumSearchPage(root)
+                RawAlbumSearchResult(
+                    items = parsed.items,
+                    releaseTypes = parsed.releaseTypes,
+                )
+            }
+        }
 
     override suspend fun trackArtists(videoId: String): List<CatalogArtistRef> {
         val cleanId = videoId.trim()
@@ -992,21 +1115,20 @@ class InnerTubeCatalog(
 
     private fun Section.isAlbumSection(section: String): Boolean {
         val lower = title?.lowercase().orEmpty()
-        return if (section == SINGLES) {
-            "single" in lower || "eps" in lower || "ep" in lower
-        } else {
-            "album" in lower
+        return when (section) {
+            EPS -> ("ep" in lower || "mini" in lower) && "single" !in lower
+            SINGLES -> "single" in lower || "ep" in lower
+            else -> "album" in lower
         }
     }
 
     private fun Section.hasAlbums(): Boolean = items.any { it is AlbumItem }
 
-    private fun List<Section>.toAlbumSummaries(): List<JSONObject> =
+    private fun List<Section>.albumItems(): List<AlbumItem> =
         flatMap { it.items }
             .filterIsInstance<AlbumItem>()
             .filter { it.id.isNotBlank() }
             .distinctBy { it.id }
-            .map { it.toSummaryJson() }
 
     private fun SongItem.toSearchJson(): JSONObject =
         JSONObject().apply {
@@ -1066,7 +1188,7 @@ class InnerTubeCatalog(
             durationSeconds?.let { put("durationMs", it * 1000L) }
         }
 
-    private fun AlbumItem.toHomeItemJson(): JSONObject =
+    private fun AlbumItem.toHomeItemJson(releaseType: String? = null): JSONObject =
         JSONObject().apply {
             put("id", id)
             put("kind", "album")
@@ -1075,13 +1197,15 @@ class InnerTubeCatalog(
             put("artists", artists.toArtistRefs())
             put("artworkUrl", thumbnail.toHttps() ?: "")
             put("sourceUrl", sourceUrl())
+            releaseType?.let { put("releaseType", it) }
         }
 
-    private fun AlbumItem.toSummaryJson(): JSONObject =
+    private fun AlbumItem.toSummaryJson(releaseType: String? = null): JSONObject =
         JSONObject().apply {
             put("provider", PROVIDER)
             put("albumId", id)
             put("title", title)
+            releaseType?.let { put("type", it) }
             year?.let { put("year", it.toString()) }
             put("artists", artists.toArtistRefs())
             thumbnail.toHttps()?.let { put("artworkUrl", it) }
@@ -1146,6 +1270,11 @@ class InnerTubeCatalog(
         val items: List<JSONObject>,
     )
 
+    private data class RawAlbumSearchResult(
+        val items: List<AlbumItem>,
+        val releaseTypes: Map<String, String>,
+    )
+
     private fun envelopeSections(sections: List<SectionJson>): String =
         envelope {
             put("ok", true)
@@ -1171,9 +1300,11 @@ class InnerTubeCatalog(
 
     companion object {
         private const val SERVICE = "ytmusic"
+        private const val BROWSE_ENDPOINT_SUFFIX = "/youtubei/v1/browse"
         private const val PROVIDER = "ytmusic"
         private const val PLAYABLE = "PLAYABLE"
         private const val METADATA_ONLY = "METADATA_ONLY"
+        private const val EPS = "eps"
         private const val ALBUMS = "albums"
         private const val SINGLES = "singles"
         private const val LAYOUT_SONG_LIST = "song_list"
@@ -1185,8 +1316,13 @@ class InnerTubeCatalog(
         private const val MAX_CONTINUATION_PAGES = 3
         private const val MAX_RADIO_ITEMS = 50
         private const val SONG_ABOUT_CACHE_SIZE = 64
+        private const val BROWSE_TYPE_CACHE_SIZE = 256
         private const val LRU_LOAD_FACTOR = 0.75f
         private const val MAX_WATCH_HTML_BYTES = 6_000_000
+        private const val MAX_CATALOG_JSON_BYTES = 8_000_000
+        private const val READ_BUFFER_BYTES = 8_192
+        private const val HTTP_OK_START = 200
+        private const val HTTP_OK_END = 299
         private const val WATCH_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{6,32}$")
@@ -1196,5 +1332,58 @@ class InnerTubeCatalog(
                 "(\\d[\\d,]*)\\s+(?:songs?|tracks?|videos?)",
                 RegexOption.IGNORE_CASE,
             )
+
+        @OptIn(InternalAPI::class)
+        private class BrowseObservingEngine(
+            private val delegate: HttpClientEngine,
+            private val maxBytes: Int,
+            private val onBrowseBody: (ByteArray) -> Unit,
+        ) : HttpClientEngine by delegate {
+            override fun install(client: HttpClient) {
+                super<HttpClientEngine>.install(client)
+            }
+
+            override fun close() = Unit
+
+            override suspend fun execute(data: HttpRequestData): HttpResponseData {
+                val response = delegate.execute(data)
+                if (!data.url.encodedPath.endsWith(BROWSE_ENDPOINT_SUFFIX) ||
+                    response.statusCode.value !in HTTP_OK_START..HTTP_OK_END
+                ) {
+                    return response
+                }
+                val channel = response.body as? ByteReadChannel ?: return response
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(READ_BUFFER_BYTES)
+                var total = 0
+                var read = channel.readAvailable(buffer, 0, buffer.size)
+                while (read != -1) {
+                    if (read > 0) {
+                        total += read
+                        if (total > maxBytes) {
+                            throw CatalogUnavailableException("Browse response exceeded byte limit.")
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    read = channel.readAvailable(buffer, 0, buffer.size)
+                }
+                val bytes = output.toByteArray()
+                val decodedBytes =
+                    InnerTubeArtistSectionSupport.gunzipIfNeeded(
+                        bytes = bytes,
+                        contentEncoding = response.headers["Content-Encoding"],
+                        maxBytes = maxBytes,
+                    )
+                onBrowseBody(decodedBytes)
+                return HttpResponseData(
+                    statusCode = response.statusCode,
+                    requestTime = response.requestTime,
+                    headers = response.headers,
+                    version = response.version,
+                    body = ByteReadChannel(bytes),
+                    callContext = response.callContext,
+                )
+            }
+        }
     }
 }

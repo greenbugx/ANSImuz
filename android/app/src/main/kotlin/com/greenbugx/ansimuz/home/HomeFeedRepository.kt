@@ -15,6 +15,7 @@ import com.greenbugx.ansimuz.history.TrackMappingEntity
 import com.greenbugx.ansimuz.history.TrackPlayRow
 import com.greenbugx.ansimuz.music.catalog.CatalogUnavailableException
 import com.greenbugx.ansimuz.music.catalog.InnerTubeCatalog
+import com.greenbugx.ansimuz.music.catalog.MatchedAlbum
 import com.greenbugx.ansimuz.music.catalog.YouTubeMusicCatalogDataSource
 import com.greenbugx.ansimuz.music.identity.CatalogCandidate
 import com.greenbugx.ansimuz.music.identity.TrackMatcher
@@ -106,6 +107,17 @@ class HomeFeedRepository internal constructor(
     private val jobLock = Mutex()
     private val jobs = HashMap<String, Deferred<Any?>>()
 
+    private val artistSupport =
+        ArtistFeedSupport(
+            store = store,
+            catalog = catalog,
+            metrics = metrics,
+            clock = clock,
+            isValidCatalogId = ::isCatalogId,
+            loadCachedAlbum = ::loadCachedAlbum,
+            coalesce = { key, block -> coalesce(key, block) },
+        )
+
     private val failureLock = Any()
     private val failures = HashMap<String, FailureState>()
 
@@ -163,6 +175,13 @@ class HomeFeedRepository internal constructor(
                     .asSequence()
                     .map { it.artist.trim() }
                     .firstOrNull { it.isNotEmpty() }
+            val recentArtists =
+                recentRows
+                    .asSequence()
+                    .flatMap { HomeReleaseSupport.splitCsvArtists(it.artist).asSequence() }
+                    .distinct()
+                    .take(MAX_HOME_EP_FALLBACK_QUERIES)
+                    .toList()
             val fingerprint = seedFingerprint(seeds, recentSong, recentArtist)
 
             // A persisted, unexpired snapshot is authoritative only for the same
@@ -187,7 +206,7 @@ class HomeFeedRepository internal constructor(
             if (!forceRefresh && isCoolingDown(fingerprint, now)) {
                 val cachedStale =
                     snapshot?.let { stale ->
-                        decode(stale.payloadJson, fromCache = true)?.let {
+                        decode(stale.payloadJson, fromCache = true, allowLegacy = true)?.let {
                             staleCache(it, CACHE_COOLDOWN_STALE)
                         }
                     }
@@ -231,6 +250,7 @@ class HomeFeedRepository internal constructor(
                     seeds = effectiveSeeds,
                     recentSong = recentSong,
                     recentArtist = recentArtist,
+                    recentArtists = recentArtists,
                     fallbackSnapshot = snapshot,
                 )
             }
@@ -242,6 +262,7 @@ class HomeFeedRepository internal constructor(
         seeds: List<SeedRow>,
         recentSong: TrackPlayRow?,
         recentArtist: String?,
+        recentArtists: List<String>,
         fallbackSnapshot: FeedSnapshotEntity?,
     ): HomeOnlineFeed {
         val sections = mutableListOf<BuiltSection>()
@@ -282,7 +303,7 @@ class HomeFeedRepository internal constructor(
                         attempt {
                             monochrome.albums(
                                 listOf(seed.monochromeId),
-                                MonochromeDiscovery.DEFAULT_ALBUMS_LIMIT,
+                                HOME_DISCOVER_ALBUMS_LIMIT,
                             )
                         }
                     }
@@ -346,7 +367,7 @@ class HomeFeedRepository internal constructor(
                     (albumsResult?.isSuccess == true && primaryAlbums.isNullOrEmpty())
             val resolvedAlbums =
                 if (needsAlbumFallback) {
-                    discoverFallbackAlbums(MonochromeDiscovery.DEFAULT_ALBUMS_LIMIT)
+                    discoverFallbackAlbums(HOME_DISCOVER_ALBUMS_LIMIT)
                 } else {
                     primaryAlbums
                 }
@@ -387,15 +408,18 @@ class HomeFeedRepository internal constructor(
                     }
                 }
             }
-            resolvedAlbums?.let { albums ->
-                buildAlbumSection(albums, now)?.let {
-                    sections.add(it)
-                    personalSections.add(it)
-                }
+            val releaseBundles =
+                buildHomeReleaseSections(
+                    monochromeAlbums = resolvedAlbums,
+                    homeRaw = homeResult.getOrNull(),
+                    recentArtists = recentArtists,
+                    now = now,
+                )
+            for (releaseSection in releaseBundles.personalSections) {
+                sections.add(releaseSection)
+                personalSections.add(releaseSection)
             }
-            homeResult.getOrNull()?.let { raw ->
-                sections.addAll(parseHomeSections(raw))
-            }
+            sections.addAll(releaseBundles.filteredHomeSections)
         }
 
         if (attempted > 0 && failed == attempted) {
@@ -905,32 +929,128 @@ class HomeFeedRepository internal constructor(
      * Album cards carry Monochrome metadata only. Their YouTube Music browse id
      * and track page are resolved later, when the listener opens the album.
      */
-    private suspend fun buildAlbumSection(
-        albums: List<MonochromeAlbum>,
+    private data class ResolvedMonochromeRelease(
+        val album: MonochromeAlbum,
+        val match: MatchedAlbum,
+        val fromMapping: Boolean,
+    )
+
+    private data class HomeReleaseBundles(
+        val personalSections: List<BuiltSection>,
+        val filteredHomeSections: List<BuiltSection>,
+    )
+
+    private suspend fun buildHomeReleaseSections(
+        monochromeAlbums: List<MonochromeAlbum>?,
+        homeRaw: String?,
+        recentArtists: List<String>,
         now: Long,
-        title: String = RECOMMENDED_ALBUMS_TITLE,
-        limit: Int = MonochromeDiscovery.DEFAULT_ALBUMS_LIMIT,
-    ): BuiltSection? {
-        if (albums.isEmpty()) return null
-        val cleanTitle = title.trim().ifEmpty { RECOMMENDED_ALBUMS_TITLE }
-        val boundedLimit = limit.coerceIn(1, MonochromeDiscovery.MAX_LIMIT)
-        val items = JSONArray()
-        val seen = HashSet<String>()
-        for (album in albums) {
-            if (items.length() >= boundedLimit) break
-            if (!MonochromeDiscovery.isValidSeed(album.monochromeId)) continue
-            if (!seen.add(album.monochromeId)) continue
-            val albumTitle = album.title.trim()
-            if (albumTitle.isEmpty()) continue
-            persistMonochromeAlbum(album, albumTitle, now)
-            items.put(albumItemJson(album, albumTitle))
-        }
-        if (items.length() == 0) return null
-        return BuiltSection(
-            title = cleanTitle,
-            layout = LAYOUT_ALBUM_ROW,
-            items = items,
+    ): HomeReleaseBundles {
+        val collector = ReleaseCardAccumulator(MAX_EP_SECTION_ITEMS)
+        val nonSingleMono =
+            monochromeAlbums
+                .orEmpty()
+                .filter {
+                    MonochromeDiscovery.isValidSeed(it.monochromeId) &&
+                        it.title.isNotBlank() &&
+                        !ReleaseClassifier.isDefiniteSingle(it.releaseType, it.trackCount)
+                }.distinctBy { it.monochromeId }
+        val monoCandidates =
+            HomeReleaseSupport.selectPrioritizedCandidates(
+                albums = nonSingleMono,
+                maxItems = MAX_HOME_ALBUM_MATCHES,
+            )
+
+        val resolvedMono = matchMonochromeReleases(monoCandidates, now)
+        classifyMatchedReleases(
+            candidates = resolvedMono,
+            collector = collector,
+            now = now,
+            maxInspections = MAX_HOME_ALBUM_INSPECTIONS,
         )
+
+        val homeSections = homeRaw?.let(::parseHomeSections).orEmpty()
+        var homeInspections = 0
+        val homeArtists = ArrayList<String>()
+        val filteredHomeSections =
+            buildList {
+                for (section in homeSections) {
+                    for (j in 0 until section.items.length()) {
+                        section.items.optJSONObject(j)?.let { card ->
+                            homeArtists.addAll(HomeReleaseSupport.cardArtistNames(card))
+                        }
+                    }
+                    if (section.layout != LAYOUT_ALBUM_ROW) {
+                        add(section)
+                    } else {
+                        val remaining =
+                            HomeReleaseSupport.partitionHomeAlbumItems(
+                                items = section.items,
+                                isEpOrSingleShelf = HomeReleaseSupport.isSingleOrEpSectionTitle(section.title),
+                                isCatalogId = ::isCatalogId,
+                                passiveLookup = { id -> passiveCachedAlbum(id, now) },
+                                inspectAlbum = ::inspectYouTubeAlbum,
+                                canInspectMore = { homeInspections < MAX_HOME_ALBUM_INSPECTIONS },
+                                onInspectStarted = { homeInspections++ },
+                                collector = collector,
+                            )
+                        if (remaining.length() > 0) {
+                            add(
+                                section.copy(
+                                    title = HomeReleaseSupport.cleanHomeAlbumSectionTitle(section.title),
+                                    items = remaining,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+        if (collector.epItems.length() < TARGET_MIN_EPS && (homeRaw != null || !monochromeAlbums.isNullOrEmpty())) {
+            val fallbackQueries =
+                HomeReleaseSupport.buildHomeEpFallbackQueries(
+                    recentArtists = recentArtists,
+                    candidates = monoCandidates,
+                    homeCardsArtists = homeArtists,
+                    defaultQuery = FALLBACK_EP_SEARCH_QUERY,
+                    maxQueries = MAX_HOME_EP_FALLBACK_QUERIES,
+                )
+            for (query in fallbackQueries) {
+                if (collector.epItems.length() >= MAX_EP_SECTION_ITEMS) break
+                fillFallbackEpsFromYouTube(
+                    query = query,
+                    limit = EP_SEARCH_FETCH_LIMIT,
+                    collector = collector,
+                    now = now,
+                    maxInspections = MAX_HOME_EP_FALLBACK_INSPECTIONS,
+                    onlyEps = true,
+                    allowUntaggedFallback = false,
+                )
+            }
+        }
+
+        val personal =
+            buildList {
+                if (collector.epItems.length() > 0) {
+                    add(
+                        BuiltSection(
+                            title = RECOMMENDED_EPS_TITLE,
+                            layout = LAYOUT_ALBUM_ROW,
+                            items = collector.epItems,
+                        ),
+                    )
+                }
+                if (collector.albumItems.length() > 0) {
+                    add(
+                        BuiltSection(
+                            title = RECOMMENDED_ALBUMS_TITLE,
+                            layout = LAYOUT_ALBUM_ROW,
+                            items = collector.albumItems,
+                        ),
+                    )
+                }
+            }
+        return HomeReleaseBundles(personalSections = personal, filteredHomeSections = filteredHomeSections)
     }
 
     private suspend fun persistMonochromeAlbum(
@@ -957,31 +1077,224 @@ class HomeFeedRepository internal constructor(
         }
     }
 
-    private fun albumItemJson(
-        album: MonochromeAlbum,
-        title: String,
-    ): JSONObject =
-        JSONObject().apply {
-            put("id", album.monochromeId)
-            put("kind", "album")
-            put("title", title)
-            put("subtitle", album.artistNames.joinToString(", "))
-            put(
-                "artists",
-                JSONArray().apply {
-                    album.artistNames.forEach { name ->
-                        put(JSONObject().put("name", name))
-                    }
-                },
-            )
-            put(
-                "artworkUrl",
-                album.artworkUrl?.takeIf {
-                    it.startsWith("https://", ignoreCase = true)
-                } ?: "",
-            )
-            album.trackCount?.let { put("trackCount", it) }
+    private suspend fun matchMonochromeReleases(
+        candidates: List<MonochromeAlbum>,
+        now: Long,
+    ): List<ResolvedMonochromeRelease> {
+        if (candidates.isEmpty()) return emptyList()
+        val resolvedByMonoId = HashMap<String, ResolvedMonochromeRelease>()
+        val unresolved = ArrayList<MonochromeAlbum>()
+        for (album in candidates) {
+            val existing = attempt { store.albumMappingForMonochromeId(album.monochromeId) }.getOrNull()
+            val mappedId = existing?.albumId?.trim().orEmpty()
+            if (isCatalogId(mappedId)) {
+                resolvedByMonoId[album.monochromeId] =
+                    ResolvedMonochromeRelease(
+                        album = album,
+                        match =
+                            MatchedAlbum(
+                                albumId = mappedId,
+                                title = existing?.title?.takeIf { it.isNotBlank() } ?: album.title,
+                                artistNames = album.artistNames,
+                                score = existing?.score ?: 1.0,
+                                artworkUrl = album.artworkUrl,
+                            ),
+                        fromMapping = true,
+                    )
+                continue
+            }
+            val missKey = HomeReleaseSupport.buildNegativeMatchKey(album.monochromeId)
+            val negativeHit = attempt { store.albumCache(missKey) }.getOrNull()
+            if (negativeHit != null && negativeHit.expiresAtEpochMs > now) {
+                metrics.cacheHits.incrementAndGet()
+                continue
+            }
+            unresolved.add(album)
         }
+
+        if (unresolved.isNotEmpty()) {
+            val attempts =
+                coroutineScope {
+                    val semaphore = Semaphore(RELEASE_MATCH_CONCURRENCY)
+                    unresolved
+                        .map { album ->
+                            async {
+                                semaphore.withPermit {
+                                    album to attempt { catalog.matchAlbumAttempt(album) }.getOrNull()
+                                }
+                            }
+                        }.awaitAll()
+                }
+            for ((album, outcome) in attempts) {
+                if (outcome == null) continue
+                val match = outcome.matched
+                val matchedId = match?.albumId?.trim().orEmpty()
+                if (match == null) {
+                    if (outcome.searchSucceeded) {
+                        attempt {
+                            store.upsertAlbumCache(
+                                AlbumCacheEntity(
+                                    albumId = HomeReleaseSupport.buildNegativeMatchKey(album.monochromeId),
+                                    payloadJson = HomeReleaseSupport.buildNegativeMatchPayload(now),
+                                    fetchedAtEpochMs = now,
+                                    expiresAtEpochMs = now + NEGATIVE_MATCH_TTL_MS,
+                                ),
+                            )
+                        }
+                    }
+                    continue
+                }
+                if (!isCatalogId(matchedId) ||
+                    ReleaseClassifier.isDefiniteSingle(match.releaseType, null)
+                ) {
+                    continue
+                }
+                resolvedByMonoId[album.monochromeId] =
+                    ResolvedMonochromeRelease(album = album, match = match, fromMapping = false)
+            }
+        }
+        return candidates.mapNotNull { resolvedByMonoId[it.monochromeId] }
+    }
+
+    private suspend fun classifyMatchedReleases(
+        candidates: List<ResolvedMonochromeRelease>,
+        collector: ReleaseCardAccumulator,
+        now: Long,
+        maxInspections: Int,
+    ) {
+        var inspections = 0
+        for (resolved in candidates) {
+            val album = resolved.album
+            val match = resolved.match
+            val passive = passiveCachedAlbum(match.albumId, now)
+            val explicitHint = match.releaseType ?: album.releaseType
+            val needsInspection =
+                ReleaseClassifier.needsTrackDurationInspection(
+                    explicitType = explicitHint,
+                    trackCount = album.trackCount,
+                    totalDurationMs = passive?.totalDurationMs,
+                )
+            val inspected =
+                if (passive != null) {
+                    passive
+                } else if (needsInspection) {
+                    if (inspections >= maxInspections) continue
+                    inspections++
+                    inspectYouTubeAlbum(match.albumId) ?: continue
+                } else {
+                    null
+                }
+            val kind =
+                ReleaseClassifier.classify(
+                    explicitType = inspected?.explicitType ?: explicitHint,
+                    trackCount = inspected?.trackCount ?: album.trackCount,
+                    totalDurationMs = inspected?.totalDurationMs,
+                ) ?: continue
+            if (kind == ReleaseKind.SINGLE) continue
+
+            if (!resolved.fromMapping) {
+                val cleanTitle = album.title.trim()
+                persistMonochromeAlbum(album, cleanTitle, now)
+                attempt {
+                    store.upsertAlbumMapping(
+                        AlbumMappingEntity(
+                            monochromeId = album.monochromeId,
+                            albumId = match.albumId,
+                            title = match.title,
+                            artist = match.artistNames.joinToString(", "),
+                            score = match.score,
+                            matchedAtEpochMs = now,
+                        ),
+                    )
+                }
+            }
+            val card =
+                HomeReleaseSupport.releaseCardJson(
+                    albumId = match.albumId,
+                    title = album.title,
+                    artistNames = album.artistNames.ifEmpty { match.artistNames },
+                    artworkUrl = album.artworkUrl ?: match.artworkUrl ?: inspected?.artworkUrl,
+                    sourceUrl = inspected?.sourceUrl,
+                    trackCount = inspected?.trackCount ?: album.trackCount,
+                    releaseKind = kind,
+                )
+            collector.add(kind, card)
+        }
+    }
+
+    private suspend fun passiveCachedAlbum(
+        albumId: String,
+        now: Long,
+    ): InspectedYouTubeAlbum? {
+        val cached = attempt { store.albumCache(albumId) }.getOrNull() ?: return null
+        if (cached.expiresAtEpochMs <= now) return null
+        return HomeReleaseSupport.parseInspectedAlbum(albumId, cached.payloadJson)
+    }
+
+    private suspend fun inspectYouTubeAlbum(albumId: String): InspectedYouTubeAlbum? =
+        attempt { loadCachedAlbum(albumId) }
+            .getOrNull()
+            ?.let { HomeReleaseSupport.parseInspectedAlbum(albumId, it) }
+
+    private suspend fun fillFallbackEpsFromYouTube(
+        query: String,
+        limit: Int,
+        collector: ReleaseCardAccumulator,
+        now: Long,
+        maxInspections: Int,
+        onlyEps: Boolean,
+        allowUntaggedFallback: Boolean,
+    ): Int {
+        val candidates =
+            attempt {
+                catalog.searchAlbums(query, limit)
+            }.getOrNull().orEmpty()
+        if (candidates.isEmpty()) return 0
+        val valid =
+            candidates.filter {
+                isCatalogId(it.albumId.trim()) &&
+                    !ReleaseClassifier.isDefiniteSingle(it.releaseType, null) &&
+                    !collector.containsId(it.albumId.trim())
+            }
+        val explicitEps = valid.filter { it.releaseType.equals("EP", ignoreCase = true) }
+        val pool =
+            if (explicitEps.isNotEmpty() || !allowUntaggedFallback) {
+                explicitEps
+            } else {
+                valid.take(MAX_UNTAGGED_EP_PROBES)
+            }
+        var inspections = 0
+        for (candidate in pool) {
+            if (collector.epItems.length() >= collector.maxEpItems || inspections >= maxInspections) break
+            val albumId = candidate.albumId.trim()
+            val inspected =
+                passiveCachedAlbum(albumId, now) ?: run {
+                    inspections++
+                    inspectYouTubeAlbum(albumId)
+                } ?: continue
+            val kind =
+                ReleaseClassifier.classify(
+                    explicitType = inspected.explicitType ?: candidate.releaseType,
+                    trackCount = inspected.trackCount,
+                    totalDurationMs = inspected.totalDurationMs,
+                ) ?: continue
+            if (kind == ReleaseKind.EP || (!onlyEps && kind == ReleaseKind.ALBUM)) {
+                collector.add(
+                    kind,
+                    HomeReleaseSupport.releaseCardJson(
+                        albumId = albumId,
+                        title = candidate.title,
+                        artistNames = candidate.artistNames.ifEmpty { inspected.artistNames },
+                        artworkUrl = candidate.artworkUrl ?: inspected.artworkUrl,
+                        sourceUrl = inspected.sourceUrl,
+                        trackCount = inspected.trackCount,
+                        releaseKind = kind,
+                    ),
+                )
+            }
+        }
+        return candidates.size
+    }
 
     /**
      * Home mood tabs (Sad, Romance, Focus, ...) are populated from one bounded
@@ -1039,8 +1352,8 @@ class HomeFeedRepository internal constructor(
                 }
                 val now = clock()
                 val songSection = buildMoodSongSection(result.tracks, now)
-                val albumSection =
-                    buildMoodAlbumSection(
+                val releaseSections =
+                    buildMoodReleaseSections(
                         query = clean,
                         albums = result.albums,
                         now = now,
@@ -1049,7 +1362,7 @@ class HomeFeedRepository internal constructor(
                 val expiresAtEpochMs = now + MOOD_FEED_TTL_MS
                 val envelope =
                     envelopeSections(
-                        sections = listOfNotNull(songSection, albumSection),
+                        sections = listOfNotNull(songSection) + releaseSections,
                         expiresAtEpochMs = expiresAtEpochMs,
                     )
                 // If tracks were returned but none could be matched (e.g., transient
@@ -1073,159 +1386,105 @@ class HomeFeedRepository internal constructor(
         }
 
     /** Mood feed payloads are cached in Room under this key for [MOOD_FEED_TTL_MS]. */
-    internal fun moodCacheKey(query: String): String = "mood:v3:" + query.trim().lowercase()
+    internal fun moodCacheKey(query: String): String = "mood:v6:" + query.trim().lowercase()
 
     /**
-     * Resolves mood tab albums to verified YouTube Music album browse IDs so
-     * every rendered album card opens playable YouTube Music tracks. Unmatched
-     * Monochrome releases are dropped and missing slots are filled with a
-     * randomized bounded YouTube Music category album search.
+     * Separates mood tab releases into verified YouTube Music [MOOD_EPS_SECTION_TITLE]
+     * (above, up to [MAX_EP_SECTION_ITEMS]) and [MOOD_ALBUMS_SECTION_TITLE] (below),
+     * dropping Singles and unmatchable Monochrome releases while caching inspected album
+     * pages in Room.
      */
-    private suspend fun buildMoodAlbumSection(
+    private suspend fun buildMoodReleaseSections(
         query: String,
         albums: List<MonochromeAlbum>,
         now: Long,
         limit: Int,
-    ): BuiltSection? {
+    ): List<BuiltSection> {
         val maxItems = limit.coerceIn(1, MAX_MOOD_ALBUM_ITEMS)
         val validMonochrome =
             albums
                 .filter {
                     MonochromeDiscovery.isValidSeed(it.monochromeId) && it.title.isNotBlank()
                 }.distinctBy { it.monochromeId }
-
-        val items = JSONArray()
-        val seenAlbumIds = HashSet<String>()
-        val seenTitleKeys = HashSet<String>()
-
-        fun addAlbumCard(
-            albumId: String,
-            title: String,
-            artistNames: List<String>,
-            artworkUrl: String?,
-            trackCount: Int? = null,
-        ) {
-            val cleanId = albumId.trim()
-            val cleanTitle = title.trim()
-            if (!isCatalogId(cleanId) || cleanTitle.isEmpty()) return
-            if (!seenAlbumIds.add(cleanId)) return
-            val titleKey =
-                TrackMatcher.normalized(cleanTitle) + "|" +
-                    artistNames.firstOrNull()?.let { TrackMatcher.normalized(it) }.orEmpty()
-            if (titleKey != "|" && !seenTitleKeys.add(titleKey)) return
-            items.put(
-                JSONObject().apply {
-                    put("id", cleanId)
-                    put("kind", "album")
-                    put("title", cleanTitle)
-                    put("subtitle", artistNames.joinToString(", "))
-                    put(
-                        "artists",
-                        JSONArray().apply {
-                            artistNames.forEach { name ->
-                                put(JSONObject().put("name", name))
-                            }
-                        },
-                    )
-                    put(
-                        "artworkUrl",
-                        artworkUrl?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: "",
-                    )
-                    trackCount?.let { put("trackCount", it) }
-                },
+        val nonSingles =
+            HomeReleaseSupport.selectPrioritizedCandidates(
+                albums =
+                    validMonochrome.filterNot {
+                        ReleaseClassifier.isDefiniteSingle(it.releaseType, it.trackCount)
+                    },
+                maxItems = maxItems,
             )
-        }
 
-        val candidates = validMonochrome.take(maxItems)
-        val unresolved = ArrayList<MonochromeAlbum>()
-        val resolvedByMonoId = HashMap<String, com.greenbugx.ansimuz.music.catalog.MatchedAlbum>()
+        val collector = ReleaseCardAccumulator(MAX_EP_SECTION_ITEMS)
+        val resolvedMono = matchMonochromeReleases(nonSingles, now)
+        classifyMatchedReleases(
+            candidates = resolvedMono,
+            collector = collector,
+            now = now,
+            maxInspections = MAX_MOOD_EP_INSPECTIONS,
+        )
 
-        for (album in candidates) {
-            val existing = attempt { store.albumMappingForMonochromeId(album.monochromeId) }.getOrNull()
-            val mappedId = existing?.albumId?.trim().orEmpty()
-            if (isCatalogId(mappedId)) {
-                resolvedByMonoId[album.monochromeId] =
-                    com.greenbugx.ansimuz.music.catalog.MatchedAlbum(
-                        albumId = mappedId,
-                        title = existing?.title?.takeIf { it.isNotBlank() } ?: album.title,
-                        artistNames = album.artistNames,
-                        score = existing?.score ?: 1.0,
-                        artworkUrl = album.artworkUrl,
-                    )
+        val targetAlbumCount =
+            if (validMonochrome.isNotEmpty()) {
+                validMonochrome.size.coerceAtMost(maxItems)
             } else {
-                unresolved.add(album)
+                maxItems
             }
-        }
-
-        if (unresolved.isNotEmpty()) {
-            val matches =
-                coroutineScope {
-                    val semaphore = Semaphore(MOOD_MATCH_CONCURRENCY)
-                    unresolved
-                        .map { album ->
-                            async {
-                                semaphore.withPermit {
-                                    album to attempt { catalog.matchAlbum(album) }.getOrNull()
-                                }
-                            }
-                        }.awaitAll()
-                }
-            for ((album, match) in matches) {
-                val matchedId = match?.albumId?.trim().orEmpty()
-                if (match != null && isCatalogId(matchedId)) {
-                    persistMonochromeAlbum(album, album.title.trim(), now)
-                    attempt {
-                        store.upsertAlbumMapping(
-                            AlbumMappingEntity(
-                                monochromeId = album.monochromeId,
-                                albumId = matchedId,
-                                title = match.title,
-                                artist = match.artistNames.joinToString(", "),
-                                score = match.score,
-                                matchedAtEpochMs = now,
-                            ),
-                        )
-                    }
-                    resolvedByMonoId[album.monochromeId] = match
-                }
-            }
-        }
-
-        for (album in candidates) {
-            if (items.length() >= maxItems) break
-            val match = resolvedByMonoId[album.monochromeId] ?: continue
-            addAlbumCard(
-                albumId = match.albumId,
-                title = album.title,
-                artistNames = album.artistNames.ifEmpty { match.artistNames },
-                artworkUrl = album.artworkUrl ?: match.artworkUrl,
-                trackCount = album.trackCount,
-            )
-        }
-
-        val targetCount = if (candidates.isNotEmpty()) candidates.size else maxItems
-        if (items.length() < targetCount) {
+        var categorySearchAttempted = false
+        var ytReachable = resolvedMono.isNotEmpty()
+        if (collector.albumItems.length() < targetAlbumCount || collector.epItems.length() < TARGET_MIN_EPS) {
+            categorySearchAttempted = true
             val categoryAlbums =
                 attempt {
-                    catalog.searchAlbums(query, maxItems)
+                    catalog.searchAlbums(query, EP_SEARCH_FETCH_LIMIT)
                 }.getOrNull().orEmpty()
-            for (fallback in categoryAlbums.shuffled(random)) {
-                if (items.length() >= targetCount) break
-                addAlbumCard(
-                    albumId = fallback.albumId,
-                    title = fallback.title,
-                    artistNames = fallback.artistNames,
-                    artworkUrl = fallback.artworkUrl,
+            if (categoryAlbums.isNotEmpty()) ytReachable = true
+            HomeReleaseSupport.collectMoodCategoryFallback(
+                candidates = categoryAlbums.shuffled(random),
+                targetAlbumCount = targetAlbumCount,
+                maxEpInspections = MAX_MOOD_EP_INSPECTIONS,
+                isCatalogId = ::isCatalogId,
+                passiveLookup = { id -> passiveCachedAlbum(id, now) },
+                inspectAlbum = ::inspectYouTubeAlbum,
+                collector = collector,
+            )
+        }
+
+        if (collector.epItems.length() < TARGET_MIN_EPS && (ytReachable || !categorySearchAttempted)) {
+            val epQuery = HomeReleaseSupport.moodEpQuery(query)
+            if (!epQuery.equals(query, ignoreCase = true)) {
+                fillFallbackEpsFromYouTube(
+                    query = epQuery,
+                    limit = EP_SEARCH_FETCH_LIMIT,
+                    collector = collector,
+                    now = now,
+                    maxInspections = MAX_MOOD_EP_INSPECTIONS,
+                    onlyEps = true,
+                    allowUntaggedFallback = true,
                 )
             }
         }
 
-        if (items.length() == 0) return null
-        return BuiltSection(
-            title = MOOD_ALBUMS_SECTION_TITLE,
-            layout = LAYOUT_ALBUM_ROW,
-            items = items,
-        )
+        return buildList {
+            if (collector.epItems.length() > 0) {
+                add(
+                    BuiltSection(
+                        title = MOOD_EPS_SECTION_TITLE,
+                        layout = LAYOUT_ALBUM_ROW,
+                        items = collector.epItems,
+                    ),
+                )
+            }
+            if (collector.albumItems.length() > 0) {
+                add(
+                    BuiltSection(
+                        title = MOOD_ALBUMS_SECTION_TITLE,
+                        layout = LAYOUT_ALBUM_ROW,
+                        items = collector.albumItems,
+                    ),
+                )
+            }
+        }
     }
 
     /**
@@ -1314,6 +1573,16 @@ class HomeFeedRepository internal constructor(
     }
 
     // Lazy album resolution and cache
+
+    suspend fun getArtistJson(artistId: String): String = artistSupport.getArtistJson(artistId)
+
+    suspend fun getArtistAlbumsJson(
+        artistId: String,
+        limit: Int,
+        browseId: String?,
+        params: String?,
+        section: String,
+    ): String = artistSupport.getArtistAlbumsJson(artistId, limit, browseId, params, section)
 
     /**
      * Serves a YouTube Music album page from Room or InnerTube. A Monochrome
@@ -1636,7 +1905,13 @@ class HomeFeedRepository internal constructor(
                 val valid =
                     when (kind) {
                         "song" -> isVideoId(id)
-                        "album", "playlist" -> isCatalogId(id)
+                        "album" ->
+                            isCatalogId(id) &&
+                                !ReleaseClassifier.isDefiniteSingle(
+                                    item.optString("releaseType").trim().takeIf { it.isNotEmpty() },
+                                    item.optInt("trackCount").takeIf { it > 0 },
+                                )
+                        "playlist" -> isCatalogId(id)
                         else -> false
                     }
                 if (!valid) continue
@@ -1860,8 +2135,20 @@ class HomeFeedRepository internal constructor(
         private const val ARTIST_SONGS_LIMIT = 12
         private const val MAX_TRACKED_JOBS = 64
         private const val MAX_ALBUM_ID_LENGTH = 200
-        private const val PAYLOAD_VERSION = 5
+        private const val PAYLOAD_VERSION = 9
         private const val LEGACY_PAYLOAD_VERSION = 1
+        private const val HOME_DISCOVER_ALBUMS_LIMIT = 20
+        private const val MAX_HOME_ALBUM_MATCHES = 12
+        private const val MAX_HOME_ALBUM_INSPECTIONS = 8
+        private const val MAX_EP_SECTION_ITEMS = 5
+        private const val TARGET_MIN_EPS = 4
+        private const val MAX_HOME_EP_FALLBACK_INSPECTIONS = 8
+        private const val MAX_HOME_EP_FALLBACK_QUERIES = 5
+        private const val MAX_MOOD_EP_INSPECTIONS = 8
+        private const val MAX_UNTAGGED_EP_PROBES = 3
+        private const val FALLBACK_EP_SEARCH_QUERY = "new music releases"
+        private const val EP_SEARCH_FETCH_LIMIT = 20
+        private const val NEGATIVE_MATCH_TTL_MS = 24L * 60L * 60L * 1000L
         private const val MAX_FALLBACK_ALBUM_SEEDS = 2
         private const val FALLBACK_ALBUM_SEED_QUERY = "top albums"
         private const val CATALOG_SEED_LOOKUP_LIMIT = 12
@@ -1876,6 +2163,7 @@ class HomeFeedRepository internal constructor(
         private const val LAYOUT_ALBUM_ROW = "album_row"
         private const val LAYOUT_PLAYLIST_ROW = "playlist_row"
         internal const val MOOD_SONGS_SECTION_TITLE = "Songs"
+        internal const val MOOD_EPS_SECTION_TITLE = "EP's"
         internal const val MOOD_ALBUMS_SECTION_TITLE = "Albums"
 
         /** How long one built Home mood tab feed is served from Room. */

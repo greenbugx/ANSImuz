@@ -630,6 +630,9 @@ class MusicCatalogClient internal constructor(
                 sourceUrl = obj.optHttpsUrl("sourceUrl"),
                 topTracks = parseTracks(obj.optJSONArray("topTracks")),
                 songsPlaylistId = obj.optNullable("songsPlaylistId"),
+                eps = parseAlbumSummaries(obj.optJSONArray("eps")),
+                epsBrowseId = obj.optNullable("epsBrowseId"),
+                epsParams = obj.optNullable("epsParams"),
                 albums = parseAlbumSummaries(obj.optJSONArray("albums")),
                 albumsBrowseId = obj.optNullable("albumsBrowseId"),
                 albumsParams = obj.optNullable("albumsParams"),
@@ -647,10 +650,10 @@ class MusicCatalogClient internal constructor(
 
     private fun parseArtistReleases(json: JSONObject): MusicCatalogResponse<MusicArtistReleases> {
         val section =
-            if (json.optString("section") == "singles") {
-                ArtistReleaseSection.SINGLES
-            } else {
-                ArtistReleaseSection.ALBUMS
+            when (json.optString("section")) {
+                ArtistReleaseSection.EPS.id -> ArtistReleaseSection.EPS
+                ArtistReleaseSection.SINGLES.id -> ArtistReleaseSection.SINGLES
+                else -> ArtistReleaseSection.ALBUMS
             }
         val items = parseAlbumSummaries(json.optJSONArray("items"))
         return MusicCatalogResponse(

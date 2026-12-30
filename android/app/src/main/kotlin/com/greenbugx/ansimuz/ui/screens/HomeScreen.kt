@@ -93,6 +93,7 @@ import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.animateLottieCompositionAsState
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.greenbugx.ansimuz.home.RECOMMENDED_ALBUMS_TITLE
+import com.greenbugx.ansimuz.home.isRecommendedEpsTitle
 import com.greenbugx.ansimuz.library.CustomPlaylist
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.SongAboutDetails
@@ -483,7 +484,8 @@ fun HomeScreen(
                                         state.selectedMood != HomeMood.ALL ||
                                             section.title
                                                 .trim()
-                                                .equals(RECOMMENDED_ALBUMS_TITLE, ignoreCase = true),
+                                                .equals(RECOMMENDED_ALBUMS_TITLE, ignoreCase = true) ||
+                                            isRecommendedEpsTitle(section.title),
                                     onLoadSongAbout = onLoadSongAbout,
                                 )
                             }

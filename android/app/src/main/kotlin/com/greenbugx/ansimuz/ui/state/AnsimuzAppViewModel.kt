@@ -576,10 +576,23 @@ class AnsimuzAppViewModel(
                 .distinctBy { it.id }
         val hero = songs.take(MOOD_HERO_TRACKS).mapNotNull { it.toSearchResult() }
         val moreSongs = songs.drop(MOOD_HERO_TRACKS)
+        val epIds = HashSet<String>()
+        val eps =
+            sections
+                .filter {
+                    it.layout == HomeSectionLayout.ALBUM_ROW &&
+                        isMoodEpSectionTitle(it.title)
+                }.flatMap { it.items }
+                .distinctBy { it.id }
+                .onEach { epIds.add(it.id) }
         val albums =
             sections
-                .filter { it.layout == HomeSectionLayout.ALBUM_ROW }
-                .flatMap { it.items }
+                .filter {
+                    it.layout == HomeSectionLayout.ALBUM_ROW &&
+                        !isMoodEpSectionTitle(it.title)
+                }.flatMap { it.items }
+                .distinctBy { it.id }
+                .filterNot { it.id in epIds }
         val label = mood.label
         val outSections =
             buildList {
@@ -589,6 +602,15 @@ class AnsimuzAppViewModel(
                             title = "More $label Songs",
                             layout = HomeSectionLayout.SONG_LIST,
                             items = moreSongs,
+                        ),
+                    )
+                }
+                if (eps.isNotEmpty()) {
+                    add(
+                        HomeFeedSection(
+                            title = "$label EP's",
+                            layout = HomeSectionLayout.ALBUM_ROW,
+                            items = eps,
                         ),
                     )
                 }
@@ -603,6 +625,12 @@ class AnsimuzAppViewModel(
                 }
             }
         return MoodFeedUiState(heroTracks = hero, sections = outSections, expiresAtEpochMs = 0L)
+    }
+
+    private fun isMoodEpSectionTitle(title: String): Boolean {
+        val clean = title.trim()
+        return clean.equals(HomeFeedRepository.MOOD_EPS_SECTION_TITLE, ignoreCase = true) ||
+            clean.equals("EPs", ignoreCase = true)
     }
 
     /**
@@ -1247,7 +1275,7 @@ class AnsimuzAppViewModel(
                             ArtworkSizeTier.SMALL,
                         )
                         prewarmArtwork(
-                            (artist.albums + artist.singles).map { it.artworkUrl },
+                            (artist.eps + artist.albums + artist.singles).map { it.artworkUrl },
                             ArtworkSizeTier.MEDIUM,
                         )
                     }
@@ -1259,8 +1287,12 @@ class AnsimuzAppViewModel(
     fun loadAllArtistReleases(section: ArtistReleaseSection) {
         val artist = artistState.artist ?: return
         if (artistState.isLoadingReleases) return
-        val browseId = if (section == ArtistReleaseSection.ALBUMS) artist.albumsBrowseId else artist.singlesBrowseId
-        val params = if (section == ArtistReleaseSection.ALBUMS) artist.albumsParams else artist.singlesParams
+        val (browseId, params) =
+            when (section) {
+                ArtistReleaseSection.EPS -> artist.epsBrowseId to artist.epsParams
+                ArtistReleaseSection.ALBUMS -> artist.albumsBrowseId to artist.albumsParams
+                ArtistReleaseSection.SINGLES -> artist.singlesBrowseId to artist.singlesParams
+            }
         artistState = artistState.copy(isLoadingReleases = true)
         catalogClient
             .getArtistAlbums(
@@ -1278,10 +1310,13 @@ class AnsimuzAppViewModel(
                     }
                     if (resp != null && resp.isSuccess && resp.data != null) {
                         artistState =
-                            if (section == ArtistReleaseSection.ALBUMS) {
-                                artistState.copy(isLoadingReleases = false, allAlbums = resp.data.items)
-                            } else {
-                                artistState.copy(isLoadingReleases = false, allSingles = resp.data.items)
+                            when (section) {
+                                ArtistReleaseSection.EPS ->
+                                    artistState.copy(isLoadingReleases = false, allEps = resp.data.items)
+                                ArtistReleaseSection.ALBUMS ->
+                                    artistState.copy(isLoadingReleases = false, allAlbums = resp.data.items)
+                                ArtistReleaseSection.SINGLES ->
+                                    artistState.copy(isLoadingReleases = false, allSingles = resp.data.items)
                             }
                         prewarmArtwork(
                             resp.data.items.map { it.artworkUrl },

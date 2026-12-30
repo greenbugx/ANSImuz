@@ -115,6 +115,7 @@ data class ArtistUiState(
     val artistId: String = "",
     val isLoading: Boolean = false,
     val artist: MusicArtist? = null,
+    val allEps: List<MusicAlbumSummary>? = null,
     val allAlbums: List<MusicAlbumSummary>? = null,
     val allSingles: List<MusicAlbumSummary>? = null,
     val isLoadingReleases: Boolean = false,

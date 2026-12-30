@@ -363,7 +363,7 @@ class MusicBackendClient internal constructor(
 
     internal fun getArtistJson(artistId: String): CompletableFuture<String> =
         submitJson {
-            catalog.artistJson(artistId)
+            homeFeed.getArtistJson(artistId)
         }
 
     internal fun getArtistAlbumsJson(
@@ -374,7 +374,7 @@ class MusicBackendClient internal constructor(
         section: String,
     ): CompletableFuture<String> =
         submitJson {
-            catalog.artistAlbumsJson(artistId, limit, browseId, params, section)
+            homeFeed.getArtistAlbumsJson(artistId, limit, browseId, params, section)
         }
 
     internal fun getAlbumJson(albumId: String): CompletableFuture<String> =

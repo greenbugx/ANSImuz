@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.greenbugx.ansimuz.app.AnsimuzApplication
+import com.greenbugx.ansimuz.music.ArtistReleaseSection
 import com.greenbugx.ansimuz.playback.AnsimuzPlaybackController
 import com.greenbugx.ansimuz.playback.AnsimuzPlaybackService
 import com.greenbugx.ansimuz.playback.PlaybackListener
@@ -101,6 +102,8 @@ class MusicCatalogIntegrationTest {
                 "description":"Bio","subscribers":"2M","artworkUrl":"https://img.example.com/a.jpg",
                 "sourceUrl":"https://music.youtube.com/channel/UC1",
                 "topTracks":[{"provider":"ytmusic","providerId":"v1","title":"Top 1","artists":[{"name":"Artist One","id":"UC1"}],"position":0,"playability":"PLAYABLE","sourceUrl":"https://www.youtube.com/watch?v=v1"}],
+                "eps":[{"provider":"ytmusic","albumId":"MPREb_ep1","title":"EP 1","type":"EP","year":"2024"}],
+                "epsBrowseId":"MPAD_ep1","epsParams":"pEp1",
                 "albums":[{"provider":"ytmusic","albumId":"MPREb_1","title":"Album 1","year":"2024"}],
                 "albumsBrowseId":"MPAD_1","albumsParams":"p123","singles":[]
             }
@@ -108,6 +111,10 @@ class MusicCatalogIntegrationTest {
         val albumsJson = """{
             "ok":true,"provider":"ytmusic","artistId":"UC1","section":"albums","itemCount":1,
             "items":[{"provider":"ytmusic","albumId":"MPREb_1","title":"Album 1","year":"2024"}]
+        }"""
+        val epsJson = """{
+            "ok":true,"provider":"ytmusic","artistId":"UC1","section":"eps","itemCount":1,
+            "items":[{"provider":"ytmusic","albumId":"MPREb_ep1","title":"EP 1","type":"EP","year":"2024"}]
         }"""
         val albumJson = """{
             "ok":true,"provider":"ytmusic","elapsedMs":8,"normalizationMs":1,
@@ -135,7 +142,9 @@ class MusicCatalogIntegrationTest {
         val client =
             MusicCatalogClient(
                 artistInvoker = { CompletableFuture.completedFuture(artistJson) },
-                artistAlbumsInvoker = { _, _, _, _, _ -> CompletableFuture.completedFuture(albumsJson) },
+                artistAlbumsInvoker = { _, _, _, _, sec ->
+                    CompletableFuture.completedFuture(if (sec == "eps") epsJson else albumsJson)
+                },
                 albumInvoker = { id ->
                     if (id == "BAD_JSON") {
                         CompletableFuture.completedFuture("{invalid")
@@ -162,11 +171,19 @@ class MusicCatalogIntegrationTest {
         assertTrue(artist.isSuccess)
         assertEquals("Artist One", artist.data?.name)
         assertEquals("p123", artist.data?.albumsParams)
+        assertEquals("pEp1", artist.data?.epsParams)
+        assertEquals(1, artist.data?.eps?.size)
         assertEquals(1, artist.data?.topTracks?.size)
 
         val releases = client.getArtistAlbums("UC1", 20, "MPAD_1", "p123").get(5L, TimeUnit.SECONDS)
         assertTrue(releases.isSuccess)
         assertEquals(1, releases.data?.itemCount)
+
+        val epReleases =
+            client.getArtistAlbums("UC1", 20, "MPAD_ep1", "pEp1", ArtistReleaseSection.EPS).get(5L, TimeUnit.SECONDS)
+        assertTrue(epReleases.isSuccess)
+        assertEquals(ArtistReleaseSection.EPS, epReleases.data?.section)
+        assertEquals(1, epReleases.data?.itemCount)
 
         // Album decoding + unavailable track preserved.
         val album = client.getAlbum("MPREb_1").get(5L, TimeUnit.SECONDS)
