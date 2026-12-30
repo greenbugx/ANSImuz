@@ -200,6 +200,7 @@ fun FullPlayerScreen(
     isPlayerVisible: Boolean = true,
     isCurrentLiked: Boolean = false,
     onToggleLike: () -> Unit = {},
+    onArtistClick: (() -> Unit)? = null,
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
     lyricsRepository: LyricsRepository? = null,
 ) {
@@ -1106,16 +1107,16 @@ fun FullPlayerScreen(
                 // from the Controls card center slot right up beside the 48dp artwork.
                 // Reads progress purely inside graphicsLayer so zero relayout/recomposition occurs!
                 val compactTitleX = with(density) { 76.dp.toPx() }
-                val compactTitleY = with(density) { (statusTop + 13.dp).toPx() }
+                val compactTitleY = with(density) { (statusTop + 11.dp).toPx() }
                 val fixedTitleWidthDp = (fullWidthDp - 160.dp).coerceAtLeast(120.dp)
                 val titleWidthPx = with(density) { fixedTitleWidthDp.toPx() }
-                val defaultTitleY = with(density) { (heroHeightCollapsed + gapDp + 18.dp).toPx() }
+                val defaultTitleY = with(density) { (heroHeightCollapsed + gapDp + 22.dp).toPx() }
 
                 Column(
                     modifier =
                         Modifier
                             .width(fixedTitleWidthDp)
-                            .height(48.dp)
+                            .height(54.dp)
                             .graphicsLayer {
                                 val ep = expandPProvider()
                                 val eased = ep * ep * (3f - 2f * ep)
@@ -1155,7 +1156,11 @@ fun FullPlayerScreen(
                             },
                     )
                     if (artist.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
+                        val canOpenArtist =
+                            onArtistClick != null &&
+                                !(activeEntry == null && artist == "YouTube Music")
+                        val artistInteraction = remember { MutableInteractionSource() }
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             text = artist,
                             style = MaterialTheme.typography.bodyMedium,
@@ -1163,12 +1168,26 @@ fun FullPlayerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier =
-                                Modifier.graphicsLayer {
-                                    val ep = expandPProvider()
-                                    val eased = ep * ep * (3f - 2f * ep)
-                                    val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
-                                    translationX = centerOffset * (1f - eased)
-                                },
+                                Modifier
+                                    .graphicsLayer {
+                                        val ep = expandPProvider()
+                                        val eased = ep * ep * (3f - 2f * ep)
+                                        val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
+                                        translationX = centerOffset * (1f - eased)
+                                    }.clip(RoundedCornerShape(6.dp))
+                                    .then(
+                                        if (canOpenArtist) {
+                                            Modifier.clickable(
+                                                interactionSource = artistInteraction,
+                                                indication = null,
+                                            ) {
+                                                haptics.performSubtleTick()
+                                                onArtistClick()
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ).padding(vertical = 1.dp),
                         )
                     }
                 }
@@ -1291,6 +1310,8 @@ private fun ControlsCard(
                     .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.Center,
         ) {
+            Spacer(Modifier.height(6.dp))
+
             // Symmetric header: Queue (left) - Title/Artist (center) - Like (right)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1311,7 +1332,7 @@ private fun ControlsCard(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(54.dp)
                             .onPlaced { coords ->
                                 if (coords.isAttached &&
                                     headerExpandProgressProvider() < 0.02f &&
@@ -1362,29 +1383,14 @@ private fun ControlsCard(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
-
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (formatDisplay.badgeLabel != null) {
-                    StreamQualityIndicator(
-                        formatDisplay = formatDisplay,
-                        streamGeneration = playback.streamGeneration,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(12.dp))
 
             ControlsProgressSection(
                 durationMs = durationMs,
                 accentColor = accentColor,
                 positionProvider = positionProvider,
+                formatDisplay = formatDisplay,
+                streamGeneration = playback.streamGeneration,
                 onSeekTo = onSeekTo,
             )
 
@@ -1919,9 +1925,10 @@ private fun StreamQualityIndicator(
                 }
             }
         }
-    val gapPx = with(LocalDensity.current) { 6.dp.roundToPx() }
+    val gapPx = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val marginPx = with(LocalDensity.current) { 8.dp.roundToPx() }
     val popupPositionProvider =
-        remember(gapPx) {
+        remember(gapPx, marginPx) {
             object : PopupPositionProvider {
                 override fun calculatePosition(
                     anchorBounds: IntRect,
@@ -1929,12 +1936,18 @@ private fun StreamQualityIndicator(
                     layoutDirection: LayoutDirection,
                     popupContentSize: IntSize,
                 ): IntOffset {
+                    val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                    val rightX = anchorBounds.right + gapPx
                     val x =
-                        (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
-                            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                        if (rightX <= maxX) {
+                            rightX
+                        } else {
+                            (anchorBounds.left - gapPx - popupContentSize.width).coerceIn(marginPx, maxX)
+                        }
+                    val maxY = (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(marginPx)
                     val y =
-                        (anchorBounds.bottom + gapPx)
-                            .coerceAtMost((windowSize.height - popupContentSize.height).coerceAtLeast(0))
+                        (anchorBounds.top + (anchorBounds.height - popupContentSize.height) / 2)
+                            .coerceIn(marginPx, maxY)
                     return IntOffset(x = x, y = y)
                 }
             }
@@ -2004,7 +2017,7 @@ private fun AudioFormatBadgePopup(
                     fadeIn(tween(AUDIO_BADGE_POPUP_ENTER_MS)) +
                         scaleIn(
                             initialScale = AUDIO_BADGE_POPUP_INITIAL_SCALE,
-                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            transformOrigin = TransformOrigin(0f, 0.5f),
                             animationSpec =
                                 spring(
                                     dampingRatio = AUDIO_BADGE_POPUP_SPRING_DAMPING,
@@ -2019,7 +2032,7 @@ private fun AudioFormatBadgePopup(
                     fadeOut(tween(AUDIO_BADGE_POPUP_EXIT_MS)) +
                         scaleOut(
                             targetScale = AUDIO_BADGE_POPUP_EXIT_SCALE,
-                            transformOrigin = TransformOrigin(0.5f, 0f),
+                            transformOrigin = TransformOrigin(0f, 0.5f),
                             animationSpec = tween(AUDIO_BADGE_POPUP_EXIT_MS),
                         )
                 },
@@ -2059,6 +2072,8 @@ private fun ControlsProgressSection(
     durationMs: Long,
     accentColor: Color,
     positionProvider: () -> Long,
+    formatDisplay: AudioTrackFormatDisplay,
+    streamGeneration: Long,
     onSeekTo: (Long) -> Unit,
 ) {
     var isDraggingSeek by remember { mutableStateOf(false) }
@@ -2079,7 +2094,11 @@ private fun ControlsProgressSection(
         isDraggingProvider = { isDraggingSeek },
         dragFractionProvider = { dragFractionState.floatValue },
         positionProvider = positionProvider,
+        formatDisplay = formatDisplay,
+        streamGeneration = streamGeneration,
     )
+
+    Spacer(Modifier.height(2.dp))
 
     AccentSeekBar(
         fractionProvider = fractionProvider,
@@ -2106,6 +2125,49 @@ private fun ProgressTimestamps(
     isDraggingProvider: () -> Boolean,
     dragFractionProvider: () -> Float,
     positionProvider: () -> Long,
+    formatDisplay: AudioTrackFormatDisplay,
+    streamGeneration: Long,
+) {
+    val timeColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(20.dp),
+    ) {
+        ElapsedTimestampText(
+            durationMs = durationMs,
+            isDraggingProvider = isDraggingProvider,
+            dragFractionProvider = dragFractionProvider,
+            positionProvider = positionProvider,
+            color = timeColor,
+            modifier = Modifier.align(Alignment.CenterStart),
+        )
+        if (formatDisplay.badgeLabel != null) {
+            Box(modifier = Modifier.align(Alignment.Center)) {
+                StreamQualityIndicator(
+                    formatDisplay = formatDisplay,
+                    streamGeneration = streamGeneration,
+                )
+            }
+        }
+        Text(
+            text = formatDurationMs(durationMs.takeIf { it > 0L }),
+            style = LocalAnsimuzTypography.current.monoTimestamp,
+            color = timeColor,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
+    }
+}
+
+@Composable
+private fun ElapsedTimestampText(
+    durationMs: Long,
+    isDraggingProvider: () -> Boolean,
+    dragFractionProvider: () -> Float,
+    positionProvider: () -> Long,
+    color: Color,
+    modifier: Modifier = Modifier,
 ) {
     val displayedSeconds by remember(durationMs, positionProvider) {
         derivedStateOf {
@@ -2118,22 +2180,12 @@ private fun ProgressTimestamps(
             (ms / 1000L).coerceAtLeast(0L)
         }
     }
-    val timeColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = formatDurationMs(displayedSeconds * 1000L),
-            style = LocalAnsimuzTypography.current.monoTimestamp,
-            color = timeColor,
-        )
-        Text(
-            text = formatDurationMs(durationMs.takeIf { it > 0L }),
-            style = LocalAnsimuzTypography.current.monoTimestamp,
-            color = timeColor,
-        )
-    }
+    Text(
+        text = formatDurationMs(displayedSeconds * 1000L),
+        style = LocalAnsimuzTypography.current.monoTimestamp,
+        color = color,
+        modifier = modifier,
+    )
 }
 
 @Composable

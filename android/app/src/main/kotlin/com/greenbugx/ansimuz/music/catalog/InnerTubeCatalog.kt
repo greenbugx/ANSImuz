@@ -1,6 +1,7 @@
 package com.greenbugx.ansimuz.music.catalog
 
 import com.greenbugx.ansimuz.core.network.BackendHttp
+import com.greenbugx.ansimuz.music.CatalogArtistRef
 import com.greenbugx.ansimuz.music.SongAboutDetails
 import com.greenbugx.ansimuz.music.identity.CatalogCandidate
 import com.greenbugx.ansimuz.music.identity.TrackMatcher
@@ -9,6 +10,7 @@ import com.greenbugx.ansimuz.music.monochrome.MonochromeTrack
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.models.YouTubeClient
 import com.metrolist.innertubex.pages.AlbumItem
+import com.metrolist.innertubex.pages.ArtistItem
 import com.metrolist.innertubex.pages.BrowsePage
 import com.metrolist.innertubex.pages.PlaylistItem
 import com.metrolist.innertubex.pages.SearchFilter
@@ -57,10 +59,40 @@ class InnerTubeCatalog(
     private val songAboutCache =
         object : LinkedHashMap<String, SongAboutDetails>(
             SONG_ABOUT_CACHE_SIZE,
-            0.75f,
+            LRU_LOAD_FACTOR,
             true,
         ) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SongAboutDetails>?): Boolean =
+                size > SONG_ABOUT_CACHE_SIZE
+        }
+
+    private val trackArtistsCache =
+        object : LinkedHashMap<String, List<CatalogArtistRef>>(
+            SONG_ABOUT_CACHE_SIZE,
+            LRU_LOAD_FACTOR,
+            true,
+        ) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<CatalogArtistRef>>?): Boolean =
+                size > SONG_ABOUT_CACHE_SIZE
+        }
+
+    private val artistIdByNameCache =
+        object : LinkedHashMap<String, String>(
+            SONG_ABOUT_CACHE_SIZE,
+            LRU_LOAD_FACTOR,
+            true,
+        ) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > SONG_ABOUT_CACHE_SIZE
+        }
+
+    private val artistArtworkByIdCache =
+        object : LinkedHashMap<String, String>(
+            SONG_ABOUT_CACHE_SIZE,
+            LRU_LOAD_FACTOR,
+            true,
+        ) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
                 size > SONG_ABOUT_CACHE_SIZE
         }
 
@@ -441,6 +473,8 @@ class InnerTubeCatalog(
                     } catch (error: Exception) {
                         throw CatalogUnavailableException("Artist $artistId could not be opened.", error)
                     } ?: throw CatalogUnavailableException("Artist $artistId is unavailable.")
+                val artistArtwork = page.artist.thumbnail.toHttps()
+                cacheArtistProfile(page.artist.title, page.artist.id, artistArtwork)
                 val topTracks =
                     page.sections
                         .flatMap { it.items }
@@ -767,6 +801,184 @@ class InnerTubeCatalog(
         return match?.let { album to it }
     }
 
+    override suspend fun trackArtists(videoId: String): List<CatalogArtistRef> {
+        val cleanId = videoId.trim()
+        if (!VIDEO_ID.matches(cleanId)) return emptyList()
+        synchronized(trackArtistsCache) {
+            trackArtistsCache[cleanId]?.let { return it }
+        }
+        val artists =
+            http.singleFlight("ytm:track-artists:$cleanId") {
+                withContext(Dispatchers.IO) {
+                    val queue =
+                        attemptOrNull {
+                            tracked { client().watchQueue(videoId = cleanId) }
+                        }
+                    val items = queue?.items?.items.orEmpty()
+                    val matched = items.firstOrNull { it.id.trim() == cleanId } ?: items.firstOrNull()
+                    matched
+                        ?.artists
+                        ?.cleanTrackArtists(emptyList())
+                        .orEmpty()
+                        .mapNotNull { ref ->
+                            val cleanName = ref.name.trim()
+                            if (cleanName.isEmpty()) {
+                                null
+                            } else {
+                                val cleanArtistId = ref.id?.trim()?.takeIf { it.isNotEmpty() }
+                                val cachedArt = cleanArtistId?.let { cachedArtistArtwork(it) }
+                                if (cleanArtistId != null) cacheArtistProfile(cleanName, cleanArtistId, cachedArt)
+                                CatalogArtistRef(
+                                    name = cleanName,
+                                    artistId = cleanArtistId,
+                                    artworkUrl = cachedArt,
+                                )
+                            }
+                        }
+                }
+            }
+        if (artists.isNotEmpty()) {
+            synchronized(trackArtistsCache) {
+                trackArtistsCache[cleanId] = artists
+            }
+        }
+        return artists
+    }
+
+    override suspend fun resolveArtistIdByName(name: String): String? {
+        val cleanName = name.trim()
+        val normalized = TrackMatcher.normalized(cleanName)
+        if (cleanName.isEmpty() || normalized.isEmpty()) return null
+        synchronized(artistIdByNameCache) {
+            artistIdByNameCache[normalized]?.let { return it }
+        }
+        return lookupArtistMatchByName(cleanName, normalized)?.first
+    }
+
+    override suspend fun enrichArtistProfiles(artists: List<CatalogArtistRef>): List<CatalogArtistRef> {
+        if (artists.isEmpty()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            val semaphore = Semaphore(MATCH_CONCURRENCY)
+            coroutineScope {
+                artists
+                    .map { artist ->
+                        async {
+                            semaphore.withPermit {
+                                resolveSingleArtistProfile(artist)
+                            }
+                        }
+                    }.awaitAll()
+            }
+        }
+    }
+
+    private suspend fun resolveSingleArtistProfile(artist: CatalogArtistRef): CatalogArtistRef {
+        val cleanName = artist.name.trim()
+        val cleanId = artist.artistId?.trim()?.takeIf { it.isNotEmpty() }
+        val existingArt = artist.artworkUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        if (cleanId != null && existingArt != null) {
+            cacheArtistProfile(cleanName, cleanId, existingArt)
+            return artist.copy(name = cleanName, artistId = cleanId, artworkUrl = existingArt)
+        }
+        if (cleanId != null) {
+            val cached = cachedArtistArtwork(cleanId)
+            if (cached != null) {
+                return artist.copy(name = cleanName, artistId = cleanId, artworkUrl = cached)
+            }
+            val fetchedArt = fetchArtistArtworkById(cleanId, cleanName)
+            if (fetchedArt != null) {
+                cacheArtistProfile(cleanName, cleanId, fetchedArt)
+                return artist.copy(name = cleanName, artistId = cleanId, artworkUrl = fetchedArt)
+            }
+            return artist.copy(name = cleanName, artistId = cleanId)
+        }
+        val normalized = TrackMatcher.normalized(cleanName)
+        val lookedUp = if (normalized.isNotEmpty()) lookupArtistMatchByName(cleanName, normalized) else null
+        return artist.copy(
+            name = cleanName,
+            artistId = lookedUp?.first ?: artist.artistId,
+            artworkUrl = lookedUp?.second ?: artist.artworkUrl,
+        )
+    }
+
+    private suspend fun fetchArtistArtworkById(
+        artistId: String,
+        artistName: String,
+    ): String? {
+        val pageArt =
+            http.singleFlight("ytm:artist-art:$artistId") {
+                val page = attemptOrNull { tracked { client().artistPage(artistId) } }
+                page?.artist?.thumbnail?.toHttps()
+            }
+        if (pageArt != null) return pageArt
+        val normalized = TrackMatcher.normalized(artistName)
+        return if (normalized.isNotEmpty()) {
+            lookupArtistMatchByName(artistName, normalized)?.second
+        } else {
+            null
+        }
+    }
+
+    private suspend fun lookupArtistMatchByName(
+        cleanName: String,
+        normalized: String,
+    ): Pair<String, String?>? {
+        val result =
+            http.singleFlight("ytm:artist-lookup:$normalized") {
+                withContext(Dispatchers.IO) {
+                    val page =
+                        attemptOrNull {
+                            tracked { client().searchPage(cleanName, SearchFilter.ARTISTS) }
+                        }
+                    val candidates =
+                        page
+                            ?.items
+                            ?.filterIsInstance<ArtistItem>()
+                            ?.filter { it.id.isNotBlank() }
+                            .orEmpty()
+                    val match =
+                        candidates.firstOrNull { TrackMatcher.normalized(it.title) == normalized }
+                            ?: candidates.firstOrNull { candidate ->
+                                val titleNorm = TrackMatcher.normalized(candidate.title)
+                                titleNorm.isNotEmpty() && (normalized in titleNorm || titleNorm in normalized)
+                            }
+                            ?: candidates.firstOrNull()
+                    val id = match?.id?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
+                    val thumb = match.thumbnail.toHttps()
+                    id to thumb
+                }
+            }
+        if (result != null) {
+            cacheArtistProfile(cleanName, result.first, result.second)
+        }
+        return result
+    }
+
+    private fun cachedArtistArtwork(artistId: String): String? =
+        synchronized(artistArtworkByIdCache) {
+            artistArtworkByIdCache[artistId]
+        }
+
+    private fun cacheArtistProfile(
+        name: String,
+        artistId: String,
+        artworkUrl: String?,
+    ) {
+        val normalized = TrackMatcher.normalized(name)
+        val cleanId = artistId.trim()
+        if (normalized.isNotEmpty() && cleanId.isNotEmpty()) {
+            synchronized(artistIdByNameCache) {
+                artistIdByNameCache[normalized] = cleanId
+            }
+        }
+        val cleanArt = artworkUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        if (cleanId.isNotEmpty() && cleanArt != null) {
+            synchronized(artistArtworkByIdCache) {
+                artistArtworkByIdCache[cleanId] = cleanArt
+            }
+        }
+    }
+
     // JSON helpers
 
     private suspend fun <T> attemptOrNull(block: suspend () -> T): T? =
@@ -973,6 +1185,7 @@ class InnerTubeCatalog(
         private const val MAX_CONTINUATION_PAGES = 3
         private const val MAX_RADIO_ITEMS = 50
         private const val SONG_ABOUT_CACHE_SIZE = 64
+        private const val LRU_LOAD_FACTOR = 0.75f
         private const val MAX_WATCH_HTML_BYTES = 6_000_000
         private const val WATCH_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

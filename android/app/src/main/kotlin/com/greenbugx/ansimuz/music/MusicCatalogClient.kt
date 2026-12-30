@@ -41,6 +41,15 @@ class MusicCatalogClient internal constructor(
     private val songAboutInvoker: (String) -> CompletableFuture<SongAboutDetails> = {
         CompletableFuture.completedFuture(SongAboutDetails())
     },
+    private val trackArtistsInvoker: (String) -> CompletableFuture<List<CatalogArtistRef>> = {
+        CompletableFuture.completedFuture(emptyList())
+    },
+    private val artistByNameInvoker: (String) -> CompletableFuture<String?> = {
+        CompletableFuture.completedFuture(null)
+    },
+    private val artistProfilesEnricher: (List<CatalogArtistRef>) -> CompletableFuture<List<CatalogArtistRef>> = {
+        CompletableFuture.completedFuture(it)
+    },
 ) {
     constructor(backend: MusicBackendClient) : this(
         artistInvoker = { id -> backend.getArtistJson(id) },
@@ -51,6 +60,9 @@ class MusicCatalogClient internal constructor(
         playlistInvoker = { id, limit, offset -> backend.getPlaylistJson(id, limit, offset) },
         timeoutMs = DEFAULT_TIMEOUT_MS,
         songAboutInvoker = { videoId -> backend.getSongAbout(videoId) },
+        trackArtistsInvoker = { videoId -> backend.getTrackArtists(videoId) },
+        artistByNameInvoker = { name -> backend.resolveArtistIdByName(name) },
+        artistProfilesEnricher = { artists -> backend.enrichArtistProfiles(artists) },
     )
 
     private val artistGen = AtomicLong(0L)
@@ -90,6 +102,29 @@ class MusicCatalogClient internal constructor(
         }
         return songAboutInvoker(cleanId)
     }
+
+    fun getTrackArtists(videoId: String): CompletableFuture<List<CatalogArtistRef>> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty() || validateId(cleanId, "videoId") != null) {
+            return CompletableFuture.completedFuture(emptyList())
+        }
+        return trackArtistsInvoker(cleanId)
+    }
+
+    fun resolveArtistIdByName(name: String): CompletableFuture<String?> {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) {
+            return CompletableFuture.completedFuture(null)
+        }
+        return artistByNameInvoker(cleanName)
+    }
+
+    fun enrichArtistProfiles(artists: List<CatalogArtistRef>): CompletableFuture<List<CatalogArtistRef>> =
+        if (artists.isEmpty()) {
+            CompletableFuture.completedFuture(emptyList())
+        } else {
+            artistProfilesEnricher(artists)
+        }
 
     fun getArtist(artistId: String): CompletableFuture<MusicCatalogResponse<MusicArtist>> {
         val cleanId = artistId.trim()

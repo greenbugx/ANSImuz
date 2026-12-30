@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaConstants
 import androidx.media3.session.SessionCommand
 import com.greenbugx.ansimuz.music.ResolvedAudioStream
 
@@ -38,6 +39,10 @@ internal object PlaybackSessionContract {
     const val ACTION_SKIP_TO_QUEUE_INDEX = "com.greenbugx.ansimuz.playback.SKIP_TO_QUEUE_INDEX"
     const val ACTION_PLAY_CURRENT_QUEUE_ENTRY = "com.greenbugx.ansimuz.playback.PLAY_CURRENT_QUEUE_ENTRY"
 
+    // Safe non-privileged media-button custom actions exposed to notification and lock-screen controllers.
+    const val ACTION_NOTIFICATION_TOGGLE_SHUFFLE = "com.greenbugx.ansimuz.playback.NOTIFICATION_TOGGLE_SHUFFLE"
+    const val ACTION_NOTIFICATION_TOGGLE_LIKE = "com.greenbugx.ansimuz.playback.NOTIFICATION_TOGGLE_LIKE"
+
     val COMMAND_PLAY_RESOLVED_STREAM: SessionCommand = SessionCommand(ACTION_PLAY_RESOLVED_STREAM, Bundle.EMPTY)
     val COMMAND_STOP_AND_CLEAR: SessionCommand = SessionCommand(ACTION_STOP_AND_CLEAR, Bundle.EMPTY)
     val COMMAND_SEEK_POSITION: SessionCommand = SessionCommand(ACTION_SEEK_POSITION, Bundle.EMPTY)
@@ -51,6 +56,30 @@ internal object PlaybackSessionContract {
     val COMMAND_SKIP_TO_QUEUE_ENTRY: SessionCommand = SessionCommand(ACTION_SKIP_TO_QUEUE_ENTRY, Bundle.EMPTY)
     val COMMAND_SKIP_TO_QUEUE_INDEX: SessionCommand = SessionCommand(ACTION_SKIP_TO_QUEUE_INDEX, Bundle.EMPTY)
     val COMMAND_PLAY_CURRENT_QUEUE_ENTRY: SessionCommand = SessionCommand(ACTION_PLAY_CURRENT_QUEUE_ENTRY, Bundle.EMPTY)
+
+    val COMMAND_NOTIFICATION_TOGGLE_SHUFFLE: SessionCommand =
+        SessionCommand(ACTION_NOTIFICATION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+    val COMMAND_NOTIFICATION_TOGGLE_LIKE: SessionCommand =
+        SessionCommand(ACTION_NOTIFICATION_TOGGLE_LIKE, Bundle.EMPTY)
+
+    val NOTIFICATION_CUSTOM_COMMANDS: List<SessionCommand> =
+        listOf(
+            COMMAND_NOTIFICATION_TOGGLE_SHUFFLE,
+            COMMAND_NOTIFICATION_TOGGLE_LIKE,
+        )
+
+    fun isNotificationCustomCommand(action: String): Boolean =
+        action == ACTION_NOTIFICATION_TOGGLE_SHUFFLE || action == ACTION_NOTIFICATION_TOGGLE_LIKE
+
+    /**
+     * Derives the canonical track like key shared across UI state, Room
+     * (`liked_song.trackKey`), `ansimuz_ui_prefs`, and playback notifications.
+     */
+    fun trackLikeKey(
+        providerId: String?,
+        sourceUrl: String?,
+        title: String?,
+    ): String = PlaybackTrackIdentity.trackLikeKey(providerId, sourceUrl, title)
 
     val TRUSTED_INTERNAL_COMMANDS: List<SessionCommand> =
         listOf(
@@ -435,6 +464,10 @@ internal object PlaybackSessionContract {
             } else {
                 putBoolean(EXTRA_HAS_RESTORED_POSITION, false)
             }
+            // Reserve both Prev and Next transport slots in SystemUI so playback
+            // controls remain centered even when the queue has no next/previous item.
+            putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV, true)
+            putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
         }
 
     fun decodeRestoredPositionMs(extras: Bundle): Long? =

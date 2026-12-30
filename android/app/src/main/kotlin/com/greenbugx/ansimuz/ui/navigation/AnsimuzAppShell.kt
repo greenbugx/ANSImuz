@@ -73,6 +73,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.greenbugx.ansimuz.playback.PlaybackContextType
 import com.greenbugx.ansimuz.playback.PlaybackState
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
+import com.greenbugx.ansimuz.ui.components.ArtistPickerDialog
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.MorphingBottomDock
 import com.greenbugx.ansimuz.ui.screens.AlbumScreen
@@ -657,6 +658,16 @@ fun AnsimuzAppShell(
                                     onOpenArtist = { artistId ->
                                         navigator.navigate(AnsimuzDestination.Artist(artistId))
                                     },
+                                    onOpenArtistRef = { artist ->
+                                        viewModel.openArtistRef(artist) { artistId ->
+                                            navigator.navigate(AnsimuzDestination.Artist(artistId))
+                                        }
+                                    },
+                                    onViewTrackArtists = { track ->
+                                        viewModel.openTrackArtists(track.artists) { artistId ->
+                                            navigator.navigate(AnsimuzDestination.Artist(artistId))
+                                        }
+                                    },
                                     onPlayAlbum = viewModel::playAlbum,
                                     onAddAlbumToQueue = viewModel::addAlbumToQueue,
                                     onQueueTrack = { track ->
@@ -786,9 +797,35 @@ fun AnsimuzAppShell(
                 animatePlayerTo(false)
                 navigator.navigate(AnsimuzDestination.Queue)
             },
+            onOpenArtistPage = { artistId ->
+                if (fullPlayerTargetOpen) {
+                    animatePlayerTo(false)
+                }
+                navigator.navigate(AnsimuzDestination.Artist(artistId))
+            },
             onDragDelta = ::onPlayerDragDelta,
             onDragEnd = ::onPlayerDragEnd,
         )
+
+        val currentTrackId = viewModel.queueSnapshot.currentEntry?.queueId
+        LaunchedEffect(currentTrackId) {
+            viewModel.dismissArtistPicker()
+        }
+
+        viewModel.artistPickerState?.let { picker ->
+            ArtistPickerDialog(
+                artists = picker.artists,
+                onSelectArtist = { artist ->
+                    viewModel.openArtistRef(artist) { artistId ->
+                        if (fullPlayerTargetOpen) {
+                            animatePlayerTo(false)
+                        }
+                        navigator.navigate(AnsimuzDestination.Artist(artistId))
+                    }
+                },
+                onDismiss = viewModel::dismissArtistPicker,
+            )
+        }
     }
 }
 
@@ -926,6 +963,7 @@ private fun FullPlayerOverlay(
     positionProvider: () -> Long,
     onDismiss: () -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenArtistPage: (String) -> Unit,
     onDragDelta: (Float) -> Unit,
     onDragEnd: (Float) -> Unit,
 ) {
@@ -1037,6 +1075,13 @@ private fun FullPlayerOverlay(
                 onHeroArtworkBoundsChanged = { heroBoundsRef.rect = it },
                 isCurrentLiked = viewModel.isQueueEntryLiked(queue.currentEntry),
                 onToggleLike = { viewModel.toggleQueueEntryLike(queue.currentEntry) },
+                onArtistClick = {
+                    viewModel.openPlayerArtist(
+                        entry = queue.currentEntry,
+                        fallbackArtistText = queue.currentEntry?.artist.orEmpty(),
+                        onNavigateToArtist = onOpenArtistPage,
+                    )
+                },
                 onLoadSongAbout = viewModel::loadSongAbout,
             )
         },

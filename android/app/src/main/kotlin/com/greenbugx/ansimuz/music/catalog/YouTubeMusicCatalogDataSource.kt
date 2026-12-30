@@ -1,5 +1,6 @@
 package com.greenbugx.ansimuz.music.catalog
 
+import com.greenbugx.ansimuz.music.CatalogArtistRef
 import com.greenbugx.ansimuz.music.identity.CatalogCandidate
 import com.greenbugx.ansimuz.music.monochrome.MonochromeAlbum
 import com.greenbugx.ansimuz.music.monochrome.MonochromeTrack
@@ -65,4 +66,13 @@ interface YouTubeMusicCatalogDataSource {
         query: String,
         limit: Int,
     ): List<MatchedAlbum> = emptyList()
+
+    /** Returns structured artist references (including channel browse IDs) for a track videoId. */
+    suspend fun trackArtists(videoId: String): List<CatalogArtistRef> = emptyList()
+
+    /** Resolves the best matching YouTube Music artist channel browse ID by display name. */
+    suspend fun resolveArtistIdByName(name: String): String? = null
+
+    /** Enriches artist references with resolved channel IDs and artist profile artwork URLs. */
+    suspend fun enrichArtistProfiles(artists: List<CatalogArtistRef>): List<CatalogArtistRef> = artists
 }

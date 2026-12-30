@@ -387,6 +387,21 @@ class MusicBackendClient internal constructor(
             runBlocking { catalog.songAboutDetails(videoId) }
         }
 
+    internal fun getTrackArtists(videoId: String): CompletableFuture<List<CatalogArtistRef>> =
+        submit {
+            runBlocking { catalog.trackArtists(videoId) }
+        }
+
+    internal fun resolveArtistIdByName(name: String): CompletableFuture<String?> =
+        submit {
+            runBlocking { catalog.resolveArtistIdByName(name) }
+        }
+
+    internal fun enrichArtistProfiles(artists: List<CatalogArtistRef>): CompletableFuture<List<CatalogArtistRef>> =
+        submit {
+            runBlocking { catalog.enrichArtistProfiles(artists) }
+        }
+
     /**
      * Monochrome catalog search for Home mood tabs: one bounded request builds
      * the tab's matched songs and metadata-only album rows. Album tracks are

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -58,6 +60,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.greenbugx.ansimuz.music.CatalogArtistRef
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicCatalogTrack
 import com.greenbugx.ansimuz.music.MusicPlaylist
@@ -84,6 +87,8 @@ fun SongOptionsMenu(
     onAddToQueue: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
+    onViewArtist: (() -> Unit)? = null,
+    viewArtistLabel: String = "View artist",
     onAbout: (() -> Unit)? = null,
     onDismissRequest: () -> Unit,
 ) {
@@ -131,6 +136,17 @@ fun SongOptionsMenu(
                 onClick = {
                     onDismissRequest()
                     onAddToPlaylist()
+                },
+            )
+        }
+        if (onViewArtist != null) {
+            MenuAction(
+                icon = AnsimuzIcons.Person,
+                label = viewArtistLabel,
+                tint = MaterialTheme.colorScheme.onSurface,
+                onClick = {
+                    onDismissRequest()
+                    onViewArtist()
                 },
             )
         }
@@ -584,6 +600,97 @@ fun AboutMediaDialog(
                 ) {
                     TextButton(onClick = onDismiss) {
                         Text("Close")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Dialog displayed when tapping a song's artist line or "View artists" action on a
+ * track that credits multiple artists, letting the listener choose which artist
+ * profile to open.
+ */
+@Composable
+fun ArtistPickerDialog(
+    artists: List<CatalogArtistRef>,
+    onSelectArtist: (CatalogArtistRef) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Choose artist",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    artists.forEach { artist ->
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onSelectArtist(artist) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            AnsimuzArtwork(
+                                url = artist.artworkUrl,
+                                contentDescription = artist.name,
+                                sizeTier = ArtworkSizeTier.LARGE,
+                                shape = CircleShape,
+                                placeholderIcon = AnsimuzIcons.Person,
+                                placeholderIconSize = 26.dp,
+                                modifier = Modifier.size(56.dp),
+                            )
+                            Text(
+                                text = artist.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = AnsimuzIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel")
                     }
                 }
             }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,10 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.greenbugx.ansimuz.library.CustomPlaylist
+import com.greenbugx.ansimuz.music.ArtistNameSupport
+import com.greenbugx.ansimuz.music.CatalogArtistRef
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicCatalogTrack
 import com.greenbugx.ansimuz.music.SongAboutDetails
@@ -85,6 +88,10 @@ fun AlbumScreen(
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
     bottomPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    onOpenArtistRef: (CatalogArtistRef) -> Unit = { artist ->
+        artist.artistId?.takeIf { it.isNotBlank() }?.let(onOpenArtist)
+    },
+    onViewTrackArtists: ((MusicCatalogTrack) -> Unit)? = null,
 ) {
     var expandDesc by remember(state.albumId) { mutableStateOf(false) }
     val reducedMotion = rememberReducedMotion()
@@ -206,34 +213,16 @@ fun AlbumScreen(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (album.artists.isNotEmpty()) {
-                                        Spacer(Modifier.height(4.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            itemsIndexed(
-                                                items = album.artists,
-                                                key = {
-                                                    idx,
-                                                    artist,
-                                                    ->
-                                                    "artist:$idx:${artist.artistId ?: artist.name}"
-                                                },
-                                                contentType = { _, _ -> "album_artist" },
-                                            ) { _, artist ->
-                                                Text(
-                                                    text = artist.name,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier =
-                                                        Modifier.clickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = null,
-                                                            enabled = !artist.artistId.isNullOrBlank(),
-                                                        ) {
-                                                            artist.artistId?.let(onOpenArtist)
-                                                        },
-                                                )
-                                            }
+                                    val headerArtists =
+                                        remember(album.artists) {
+                                            ArtistNameSupport.expandArtistRefs(album.artists)
                                         }
+                                    if (headerArtists.isNotEmpty()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        AlbumArtistsRow(
+                                            artists = headerArtists,
+                                            onOpenArtistRef = onOpenArtistRef,
+                                        )
                                     }
                                     val meta =
                                         listOfNotNull(
@@ -342,6 +331,8 @@ fun AlbumScreen(
                                         onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
                                             onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
                                         },
+                                        onViewArtist = resolveViewArtistCallback(track, onViewTrackArtists),
+                                        viewArtistLabel = trackViewArtistLabel(track),
                                         onLoadSongAbout = onLoadSongAbout,
                                         modifier = Modifier.padding(horizontal = 18.dp),
                                     )
@@ -381,3 +372,54 @@ fun AlbumScreen(
         }
     }
 }
+
+@Composable
+private fun AlbumArtistsRow(
+    artists: List<CatalogArtistRef>,
+    onOpenArtistRef: (CatalogArtistRef) -> Unit,
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        artists.forEachIndexed { idx, artist ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = artist.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                enabled = artist.name.isNotBlank(),
+                            ) {
+                                onOpenArtistRef(artist)
+                            }.padding(horizontal = 3.dp, vertical = 4.dp),
+                )
+                if (idx < artists.lastIndex) {
+                    Text(
+                        text = ",",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 3.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun resolveViewArtistCallback(
+    track: MusicCatalogTrack,
+    onViewTrackArtists: ((MusicCatalogTrack) -> Unit)?,
+): (() -> Unit)? =
+    onViewTrackArtists
+        ?.takeIf { track.artists.isNotEmpty() }
+        ?.let { handler -> { handler(track) } }
+
+private fun trackViewArtistLabel(track: MusicCatalogTrack): String =
+    if (track.artists.size > 1) "View artists" else "View artist"

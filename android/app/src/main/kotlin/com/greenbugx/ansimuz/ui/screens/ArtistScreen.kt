@@ -250,7 +250,7 @@ fun ArtistScreen(
                             if (artist.topTracks.isNotEmpty()) {
                                 item(key = "artist_top_tracks_header", contentType = "artist_section_header") {
                                     Text(
-                                        text = "top tracks",
+                                        text = "Top tracks",
                                         style = LocalAnsimuzTypography.current.sectionHeader,
                                         color = MaterialTheme.colorScheme.onBackground,
                                         modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp),
@@ -286,7 +286,7 @@ fun ArtistScreen(
                                 item(key = "artist_albums_header", contentType = "artist_section_header") {
                                     Box(modifier = Modifier.padding(horizontal = 18.dp)) {
                                         ReleaseSectionHeader(
-                                            title = "albums",
+                                            title = "Albums",
                                             showLoadAll =
                                                 state.allAlbums == null && !artist.albumsParams.isNullOrBlank(),
                                             isLoading = state.isLoadingReleases,
@@ -303,7 +303,7 @@ fun ArtistScreen(
                                 item(key = "artist_singles_header", contentType = "artist_section_header") {
                                     Box(modifier = Modifier.padding(horizontal = 18.dp)) {
                                         ReleaseSectionHeader(
-                                            title = "singles",
+                                            title = "Singles",
                                             showLoadAll =
                                                 state.allSingles == null && !artist.singlesParams.isNullOrBlank(),
                                             isLoading = state.isLoadingReleases,
@@ -437,6 +437,8 @@ internal fun CatalogTrackRow(
     customPlaylists: List<CustomPlaylist> = emptyList(),
     onAddToCustomPlaylist: (CustomPlaylist) -> Unit = {},
     onCreateCustomPlaylist: (String, Uri?, Int) -> Unit = { _, _, _ -> },
+    onViewArtist: (() -> Unit)? = null,
+    viewArtistLabel: String = "View artist",
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
 ) {
     val playable = track.isPlayable
@@ -536,6 +538,8 @@ internal fun CatalogTrackRow(
                     onAddToQueue = onQueue,
                     onPlayNext = onPlayNext,
                     onAddToPlaylist = { showAddToPlaylist = true },
+                    onViewArtist = onViewArtist,
+                    viewArtistLabel = viewArtistLabel,
                     onAbout = { showAbout = true },
                     onDismissRequest = { menuOpen = false },
                 )

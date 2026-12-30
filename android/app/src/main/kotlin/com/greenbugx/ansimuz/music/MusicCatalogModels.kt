@@ -69,6 +69,7 @@ data class MusicCatalogResponse<T>(
 data class CatalogArtistRef(
     val name: String,
     val artistId: String? = null,
+    val artworkUrl: String? = null,
 )
 
 /**

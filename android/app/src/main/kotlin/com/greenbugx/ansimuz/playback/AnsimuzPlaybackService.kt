@@ -26,6 +26,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.greenbugx.ansimuz.app.AnsimuzApplication
 import com.greenbugx.ansimuz.app.MainActivity
+import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
 import com.greenbugx.ansimuz.history.ListeningHistoryRecorder
 import com.greenbugx.ansimuz.music.MusicBackendClient
 import com.greenbugx.ansimuz.music.MusicBackendErrorType
@@ -205,6 +206,7 @@ class AnsimuzPlaybackService : MediaSessionService() {
     private var streamResolver: StreamResolver? = null
     private var historyRecorder: ListeningHistoryRecorder? = null
     private var recommendationProvider: QueueRecommendationProvider? = null
+    private var notificationControls: NotificationControlsCoordinator? = null
 
     private var isDestroyed = false
     private var resolveGeneration: Long = 0L
@@ -353,6 +355,19 @@ class AnsimuzPlaybackService : MediaSessionService() {
         )
         historyRecorder = testHistoryRecorder ?: app?.listeningHistory
         recommendationProvider = testRecommendationProvider ?: app?.musicBackend?.queueRecommendations
+        val likedDao =
+            runCatching {
+                ListeningHistoryDatabase.getInstance(applicationContext).listeningHistoryDao()
+            }.getOrNull()
+        val controls =
+            NotificationControlsCoordinator(
+                appContext = applicationContext,
+                mainHandler = mainHandler,
+                likedHistoryDao = likedDao,
+                onButtonsInvalidated = { refreshNotificationButtons() },
+            )
+        notificationControls = controls
+        controls.start()
 
         val forwarding = QueueForwardingPlayer(player)
         sessionPlayer = forwarding
@@ -375,7 +390,12 @@ class AnsimuzPlaybackService : MediaSessionService() {
                 .setId(PlaybackSessionContract.SESSION_ID)
                 .setSessionActivity(sessionActivityPendingIntent)
                 .setCallback(AnsimuzSessionCallback())
-                .setSessionExtras(
+                .setMediaButtonPreferences(
+                    controls.buildButtons(
+                        shuffleEnabled = queueManager.shuffleEnabled(),
+                        currentEntry = queueManager.currentEntry(),
+                    ),
+                ).setSessionExtras(
                     PlaybackSessionContract.encodeSnapshotExtras(engine.snapshot(), queueManager.snapshot()),
                 ).build()
         mediaSession = session
@@ -452,6 +472,8 @@ class AnsimuzPlaybackService : MediaSessionService() {
 
         streamResolver = null
         recommendationProvider = null
+        notificationControls?.release()
+        notificationControls = null
         PlaybackServiceDiagnostics.activeServiceCount.decrementAndGet()
         // Give the bounded final queue write a chance to complete without unbounded main-thread blocking.
         try {
@@ -1456,6 +1478,19 @@ class AnsimuzPlaybackService : MediaSessionService() {
             ),
         )
         sessionPlayer?.notifyQueueStateChanged()
+        refreshNotificationButtons()
+    }
+
+    private fun refreshNotificationButtons(force: Boolean = false) {
+        if (isDestroyed) return
+        val session = mediaSession ?: return
+        val controls = notificationControls ?: return
+        controls.refreshSessionButtons(
+            session = session,
+            shuffleEnabled = queueManager.shuffleEnabled(),
+            currentEntry = queueManager.currentEntry(),
+            force = force,
+        )
     }
 
     private fun isTrustedInternalController(
@@ -1596,15 +1631,29 @@ class AnsimuzPlaybackService : MediaSessionService() {
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
             val sessionCommandsBuilder = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+            for (cmd in PlaybackSessionContract.NOTIFICATION_CUSTOM_COMMANDS) {
+                sessionCommandsBuilder.add(cmd)
+            }
             if (isTrustedInternalController(session, controller)) {
                 for (cmd in PlaybackSessionContract.TRUSTED_INTERNAL_COMMANDS) {
                     sessionCommandsBuilder.add(cmd)
                 }
             }
-            return MediaSession.ConnectionResult
-                .AcceptedResultBuilder(session, controller)
-                .setAvailableSessionCommands(sessionCommandsBuilder.build())
-                .build()
+            val resultBuilder =
+                MediaSession.ConnectionResult
+                    .AcceptedResultBuilder(session, controller)
+                    .setAvailableSessionCommands(sessionCommandsBuilder.build())
+            if (session.isMediaNotificationController(controller)) {
+                val buttons =
+                    notificationControls?.buildButtons(
+                        shuffleEnabled = queueManager.shuffleEnabled(),
+                        currentEntry = queueManager.currentEntry(),
+                    )
+                if (buttons != null) {
+                    resultBuilder.setMediaButtonPreferences(buttons)
+                }
+            }
+            return resultBuilder.build()
         }
 
         override fun onCustomCommand(
@@ -1613,6 +1662,19 @@ class AnsimuzPlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                PlaybackSessionContract.ACTION_NOTIFICATION_TOGGLE_SHUFFLE -> {
+                    handleSetShuffleEnabled(!queueManager.shuffleEnabled())
+                    return okResult()
+                }
+                PlaybackSessionContract.ACTION_NOTIFICATION_TOGGLE_LIKE -> {
+                    notificationControls?.toggleCurrentTrackLike(
+                        entry = queueManager.currentEntry(),
+                        recommendationProvider = activeRecommendationProvider(),
+                    )
+                    return okResult()
+                }
+            }
             if (!isTrustedInternalController(session, controller)) {
                 return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
             }

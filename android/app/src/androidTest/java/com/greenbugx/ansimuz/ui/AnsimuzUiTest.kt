@@ -13,6 +13,7 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -45,6 +46,7 @@ import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.playback.PlaybackState
 import com.greenbugx.ansimuz.playback.QueueEntry
 import com.greenbugx.ansimuz.playback.QueueSnapshot
+import com.greenbugx.ansimuz.ui.components.ArtistPickerDialog
 import com.greenbugx.ansimuz.ui.components.MorphingBottomDock
 import com.greenbugx.ansimuz.ui.navigation.AnsimuzDestination
 import com.greenbugx.ansimuz.ui.navigation.AnsimuzNavigator
@@ -379,6 +381,8 @@ class AnsimuzUiTest {
                 }
             }
         }
+        composeRule.onNodeWithText("Top tracks").assertIsDisplayed()
+        composeRule.onNodeWithText("Albums").assertIsDisplayed()
         composeRule.onNodeWithText("First Album").assertIsDisplayed().performClick()
         assertEquals("ALB1", openedAlbumId)
 
@@ -814,5 +818,138 @@ class AnsimuzUiTest {
         }
         composeRule.waitForIdle()
         assertTrue(composeRule.onAllNodesWithText("Opus · 48 kHz").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun fullPlayerBadgeSitsBetweenTimestampsAndArtistNavigates() {
+        var clickedFullPlayerArtist = false
+        composeRule.setContent {
+            AnsimuzTheme {
+                FullPlayerScreen(
+                    playback =
+                        PlaybackSnapshot(
+                            state = PlaybackState.PLAYING,
+                            isPlaying = true,
+                            streamGeneration = 1L,
+                            durationMs = 200_000L,
+                            detectedMimeType = "audio/opus",
+                            detectedCodecs = "opus",
+                            detectedBitrate = 160_000,
+                            detectedSampleRateHz = 48_000,
+                            detectedChannelCount = 2,
+                        ),
+                    queue =
+                        QueueSnapshot(
+                            entries =
+                                listOf(
+                                    QueueEntry(
+                                        queueId = "q1",
+                                        sourceUrl = "https://www.youtube.com/watch?v=t1",
+                                        mediaId = "t1",
+                                        title = "Collab Track",
+                                        artist = "Artist One, Artist Two",
+                                        durationMs = 200_000L,
+                                    ),
+                                ),
+                            currentIndex = 0,
+                        ),
+                    livePositionMs = 10_000L,
+                    onDismiss = {},
+                    onTogglePlayPause = {},
+                    onPrevious = {},
+                    onNext = {},
+                    onSeekTo = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onOpenQueue = {},
+                    onRetryCurrent = {},
+                    onArtistClick = { clickedFullPlayerArtist = true },
+                )
+            }
+        }
+
+        val leftTsBounds = composeRule.onNodeWithText("0:10").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val rightTsBounds = composeRule.onNodeWithText("3:20").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val badgeNode = composeRule.onNodeWithText("Opus/48kHz").assertIsDisplayed()
+        val badgeBounds = badgeNode.getUnclippedBoundsInRoot()
+        assertTrue(badgeBounds.left > leftTsBounds.right)
+        assertTrue(badgeBounds.right < rightTsBounds.left)
+        val badgeCenterY = (badgeBounds.top + badgeBounds.bottom).value / 2f
+        val leftCenterY = (leftTsBounds.top + leftTsBounds.bottom).value / 2f
+        assertTrue(kotlin.math.abs(badgeCenterY - leftCenterY) < 4f)
+
+        // Clicking badge opens its popup to the right side rather than below overlapping seekbar.
+        badgeNode.performClick()
+        composeRule.waitForIdle()
+        val popupBounds = composeRule.onNodeWithText("Lossy").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(popupBounds.left >= badgeBounds.right)
+
+        composeRule.onNodeWithText("Artist One, Artist Two").assertIsDisplayed().performClick()
+        assertTrue(clickedFullPlayerArtist)
+    }
+
+    @Test
+    fun albumMultiArtistCreditsAndPickerNavigateIndividually() {
+        val openedAlbumRefs = mutableListOf<CatalogArtistRef>()
+        var pickedArtist: CatalogArtistRef? = null
+        var showPicker by mutableStateOf(false)
+        val multiAlbum =
+            MusicAlbum(
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                albumId = "ALB_MULTI",
+                title = "Collab Tape",
+                type = "Album",
+                year = "2026",
+                artists =
+                    listOf(
+                        CatalogArtistRef("Artist One", "UC_ONE"),
+                        CatalogArtistRef("Artist Two", null),
+                    ),
+                trackCount = 0,
+            )
+
+        composeRule.setContent {
+            AnsimuzTheme {
+                AlbumScreen(
+                    state = AlbumUiState(albumId = "ALB_MULTI", album = multiAlbum),
+                    onBack = {},
+                    onRetry = {},
+                    onOpenArtist = {},
+                    onOpenArtistRef = { openedAlbumRefs.add(it) },
+                    onPlayAlbum = { _, _, _ -> },
+                    onAddAlbumToQueue = {},
+                    onQueueTrack = {},
+                    bottomPadding = PaddingValues(0.dp),
+                )
+                if (showPicker) {
+                    ArtistPickerDialog(
+                        artists =
+                            listOf(
+                                CatalogArtistRef("Artist One", "UC_ONE", "https://img.example/one.jpg"),
+                                CatalogArtistRef("Artist Two", "UC_TWO", "https://img.example/two.jpg"),
+                            ),
+                        onSelectArtist = { pickedArtist = it },
+                        onDismiss = { showPicker = false },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Artist One").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Artist Two").assertIsDisplayed().performClick()
+        assertEquals(
+            listOf(
+                CatalogArtistRef("Artist One", "UC_ONE"),
+                CatalogArtistRef("Artist Two", null),
+            ),
+            openedAlbumRefs,
+        )
+
+        composeRule.runOnIdle { showPicker = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Choose artist").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Collab Tape").fetchSemanticsNodes().size <= 1)
+        composeRule.onAllNodesWithText("Artist Two").onLast().performClick()
+        assertEquals(CatalogArtistRef("Artist Two", "UC_TWO", "https://img.example/two.jpg"), pickedArtist)
     }
 }

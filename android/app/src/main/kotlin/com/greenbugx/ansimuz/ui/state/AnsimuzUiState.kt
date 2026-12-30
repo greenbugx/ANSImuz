@@ -8,6 +8,7 @@ import com.greenbugx.ansimuz.library.LikedAlbumItem
 import com.greenbugx.ansimuz.library.LikedPlaylistItem
 import com.greenbugx.ansimuz.music.AudioQualityPreference
 import com.greenbugx.ansimuz.music.BackendDebugMetrics
+import com.greenbugx.ansimuz.music.CatalogArtistRef
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicAlbumSummary
 import com.greenbugx.ansimuz.music.MusicArtist
@@ -118,6 +119,11 @@ data class ArtistUiState(
     val allSingles: List<MusicAlbumSummary>? = null,
     val isLoadingReleases: Boolean = false,
     val errorMessage: String? = null,
+)
+
+@Immutable
+data class ArtistPickerUiState(
+    val artists: List<CatalogArtistRef>,
 )
 
 @Immutable

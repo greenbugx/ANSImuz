@@ -1,8 +1,10 @@
 package com.greenbugx.ansimuz.playback
 
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
@@ -13,14 +15,19 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.greenbugx.ansimuz.app.AnsimuzApplication
+import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
 import com.greenbugx.ansimuz.music.MusicBackendErrorType
 import com.greenbugx.ansimuz.music.MusicBackendException
 import com.greenbugx.ansimuz.music.ResolvedAudioStream
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1009,6 +1016,141 @@ class PlaybackQueueAndServiceTest {
         } finally {
             controller.release()
         }
+    }
+
+    @Test
+    fun notificationControlsReserveTransportSlotsAndToggleShuffleAndLikeState() {
+        val wav = generateSilentWav(durationMs = 5_000)
+        AnsimuzPlaybackService.testStreamResolver =
+            object : StreamResolver {
+                override fun resolve(sourceUrl: String): CompletableFuture<ResolvedAudioStream> {
+                    val id = sourceUrl.substringAfter("v=")
+                    return CompletableFuture.completedFuture(resolvedFor(id, durationS = 5.0))
+                }
+            }
+        AnsimuzPlaybackService.testDataSourceFactoryProvider =
+            object : HttpDataSourceFactoryProvider {
+                override fun create(
+                    userAgent: String?,
+                    requestHeaders: Map<String, String>,
+                ): DataSource.Factory = DataSource.Factory { ByteArrayDataSource(wav) }
+            }
+
+        val trackId = "notif_test_${System.nanoTime()}"
+        val dao = ListeningHistoryDatabase.getInstance(app).listeningHistoryDao()
+        val uiPrefs = app.getSharedPreferences("ansimuz_ui_prefs", Context.MODE_PRIVATE)
+        val controller = AnsimuzPlaybackController(app)
+        val token = SessionToken(app, ComponentName(app, AnsimuzPlaybackService::class.java))
+        val inspectorFuture = MediaController.Builder(app, token).buildAsync()
+        var inspector: MediaController? = null
+        try {
+            controller.connect().get(10L, TimeUnit.SECONDS)
+            val activeInspector = inspectorFuture.get(10L, TimeUnit.SECONDS)
+            inspector = activeInspector
+
+            val single = entry(trackId)
+            controller.replaceQueue(listOf(single), startIndex = 0, autoPlay = true).get(10L, TimeUnit.SECONDS)
+            awaitPlayback(controller, description = "single track PLAYING") {
+                it.state == PlaybackState.PLAYING && it.activeStream?.videoId == trackId
+            }
+
+            // Even on a single-track queue where COMMAND_SEEK_TO_NEXT is removed,
+            // both slot reservations must stay true so controls never shift left.
+            runOnMain {
+                assertFalse(activeInspector.availableCommands.contains(Player.COMMAND_SEEK_TO_NEXT))
+                assertTrue(
+                    activeInspector.sessionExtras.getBoolean(
+                        MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV,
+                        false,
+                    ),
+                )
+                assertTrue(
+                    activeInspector.sessionExtras.getBoolean(
+                        MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT,
+                        false,
+                    ),
+                )
+                val prefs = activeInspector.mediaButtonPreferences
+                assertEquals(2, prefs.size)
+                assertEquals(
+                    PlaybackSessionContract.ACTION_NOTIFICATION_TOGGLE_SHUFFLE,
+                    prefs[0].sessionCommand?.customAction,
+                )
+                assertEquals(CommandButton.ICON_SHUFFLE_OFF, prefs[0].icon)
+                assertEquals(
+                    PlaybackSessionContract.ACTION_NOTIFICATION_TOGGLE_LIKE,
+                    prefs[1].sessionCommand?.customAction,
+                )
+                assertEquals(CommandButton.ICON_HEART_UNFILLED, prefs[1].icon)
+            }
+
+            // Trigger notification Shuffle custom command and confirm queue state + button icon update.
+            val shuffleResult =
+                runBlockingOnMain(activeInspector) { mc ->
+                    mc.sendCustomCommand(
+                        PlaybackSessionContract.COMMAND_NOTIFICATION_TOGGLE_SHUFFLE,
+                        Bundle.EMPTY,
+                    )
+                }
+            assertEquals(SessionResult.RESULT_SUCCESS, shuffleResult.resultCode)
+            awaitQueue(controller, description = "shuffle toggled via notification command") { it.shuffleEnabled }
+            awaitCondition(description = "notification shuffle button switched to ON") {
+                var isOn = false
+                runOnMain {
+                    isOn = activeInspector.mediaButtonPreferences.firstOrNull()?.icon == CommandButton.ICON_SHUFFLE_ON
+                }
+                isOn
+            }
+
+            // Trigger notification Like custom command and confirm Room + SharedPrefs + button icon update.
+            val likeResult =
+                runBlockingOnMain(activeInspector) { mc ->
+                    mc.sendCustomCommand(
+                        PlaybackSessionContract.COMMAND_NOTIFICATION_TOGGLE_LIKE,
+                        Bundle.EMPTY,
+                    )
+                }
+            assertEquals(SessionResult.RESULT_SUCCESS, likeResult.resultCode)
+            awaitCondition(description = "Room liked_song updated from notification") {
+                runBlocking {
+                    dao.likedSongsSnapshot(20).any { it.trackKey == trackId }
+                }
+            }
+            awaitCondition(description = "uiPrefs liked_track_keys updated from notification") {
+                uiPrefs.getStringSet("liked_track_keys", null)?.contains(trackId) == true
+            }
+            awaitCondition(description = "notification heart button switched to FILLED") {
+                var isFilled = false
+                runOnMain {
+                    isFilled =
+                        activeInspector.mediaButtonPreferences.getOrNull(1)?.icon == CommandButton.ICON_HEART_FILLED
+                }
+                isFilled
+            }
+        } finally {
+            runBlocking {
+                dao.deleteLikedSong(trackId)
+            }
+            val currentKeys = uiPrefs.getStringSet("liked_track_keys", null)?.toSet().orEmpty()
+            if (trackId in currentKeys) {
+                uiPrefs.edit().putStringSet("liked_track_keys", currentKeys - trackId).apply()
+            }
+            runOnMain {
+                inspector?.release()
+            }
+            controller.release()
+        }
+    }
+
+    private fun <T> runBlockingOnMain(
+        controller: MediaController,
+        block: (MediaController) -> com.google.common.util.concurrent.ListenableFuture<T>,
+    ): T {
+        val ref = AtomicReference<com.google.common.util.concurrent.ListenableFuture<T>>()
+        runOnMain {
+            ref.set(block(controller))
+        }
+        return ref.get().get(5L, TimeUnit.SECONDS)
     }
 
     companion object {

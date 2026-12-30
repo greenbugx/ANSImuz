@@ -27,8 +27,10 @@ import com.greenbugx.ansimuz.library.LibraryRepository
 import com.greenbugx.ansimuz.library.LibraryTrackItem
 import com.greenbugx.ansimuz.library.LikedAlbumItem
 import com.greenbugx.ansimuz.library.LikedPlaylistItem
+import com.greenbugx.ansimuz.music.ArtistNameSupport
 import com.greenbugx.ansimuz.music.ArtistReleaseSection
 import com.greenbugx.ansimuz.music.AudioQualityPreference
+import com.greenbugx.ansimuz.music.CatalogArtistRef
 import com.greenbugx.ansimuz.music.MusicAlbum
 import com.greenbugx.ansimuz.music.MusicCatalogClient
 import com.greenbugx.ansimuz.music.MusicCatalogErrorType
@@ -40,6 +42,7 @@ import com.greenbugx.ansimuz.music.MusicSearchErrorType
 import com.greenbugx.ansimuz.music.MusicSearchException
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.SongAboutDetails
+import com.greenbugx.ansimuz.music.catalog.SongAboutParser
 import com.greenbugx.ansimuz.music.recommendation.NegativeSignalReason
 import com.greenbugx.ansimuz.playback.AnsimuzPlaybackController
 import com.greenbugx.ansimuz.playback.PlaybackConnectionListener
@@ -47,6 +50,7 @@ import com.greenbugx.ansimuz.playback.PlaybackConnectionState
 import com.greenbugx.ansimuz.playback.PlaybackContextType
 import com.greenbugx.ansimuz.playback.PlaybackError
 import com.greenbugx.ansimuz.playback.PlaybackListener
+import com.greenbugx.ansimuz.playback.PlaybackSessionContract
 import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.playback.QueueEntry
 import com.greenbugx.ansimuz.playback.QueueEntryOrigin
@@ -106,6 +110,9 @@ class AnsimuzAppViewModel(
     var artistState by mutableStateOf(ArtistUiState())
         private set
 
+    var artistPickerState by mutableStateOf<ArtistPickerUiState?>(null)
+        private set
+
     var albumState by mutableStateOf(AlbumUiState())
         private set
 
@@ -144,6 +151,7 @@ class AnsimuzAppViewModel(
     private var homeLoadedOnce = false
     private var playlistDetailRequestId = 0L
     private var playlistPageRequestId = 0L
+    private var artistResolveRequestId = 0L
     private var homeFeedGeneration = 0L
     private var cachedHomeOnlySections: List<HomeFeedSection> = emptyList()
     private var cachedExploreSections: List<HomeFeedSection> = emptyList()
@@ -209,6 +217,7 @@ class AnsimuzAppViewModel(
 
     private fun observeLibrary() {
         viewModelScope.launch {
+            var previousRoomKeys: Set<String>? = null
             combine(
                 libraryRepository.likedSongs,
                 libraryRepository.customPlaylists,
@@ -229,8 +238,11 @@ class AnsimuzAppViewModel(
                         next.likedAlbums.forEach { add("album:${it.albumId}") }
                         next.likedPlaylists.forEach { add("playlist:${it.playlistId}") }
                     }
-                if (!likedTrackKeys.containsAll(roomKeys)) {
-                    likedTrackKeys = likedTrackKeys + roomKeys
+                val removedFromRoom = previousRoomKeys?.minus(roomKeys).orEmpty()
+                previousRoomKeys = roomKeys
+                val updatedKeys = (likedTrackKeys - removedFromRoom) + roomKeys
+                if (updatedKeys != likedTrackKeys) {
+                    likedTrackKeys = updatedKeys
                     uiPrefs.edit().putStringSet(LIKED_TRACK_KEYS_PREF, likedTrackKeys).apply()
                 }
             }
@@ -1103,6 +1115,103 @@ class AnsimuzAppViewModel(
 
     // Catalog
 
+    fun dismissArtistPicker() {
+        artistResolveRequestId++
+        artistPickerState = null
+    }
+
+    fun openArtistRef(
+        artist: CatalogArtistRef,
+        onNavigateToArtist: (String) -> Unit,
+    ) {
+        artistPickerState = null
+        val requestId = ++artistResolveRequestId
+        val directId = artist.artistId?.trim()?.takeIf { it.isNotEmpty() }
+        if (directId != null) {
+            onNavigateToArtist(directId)
+            return
+        }
+        val cleanName = artist.name.trim()
+        if (cleanName.isEmpty()) return
+        catalogClient.resolveArtistIdByName(cleanName).whenComplete { resolvedId, _ ->
+            mainHandler.post {
+                if (requestId != artistResolveRequestId) return@post
+                val cleanResolved = resolvedId?.trim()?.takeIf { it.isNotEmpty() }
+                if (cleanResolved != null) {
+                    onNavigateToArtist(cleanResolved)
+                } else {
+                    showMessage("Could not open artist \"$cleanName\".")
+                }
+            }
+        }
+    }
+
+    fun openTrackArtists(
+        artists: List<CatalogArtistRef>,
+        onNavigateToArtist: (String) -> Unit,
+    ) {
+        val candidates = ArtistNameSupport.expandArtistRefs(artists)
+        handleResolvedArtistCandidates(
+            candidates = candidates,
+            onNavigateToArtist = onNavigateToArtist,
+        )
+    }
+
+    fun openPlayerArtist(
+        entry: QueueEntry?,
+        fallbackArtistText: String,
+        onNavigateToArtist: (String) -> Unit,
+    ) {
+        val videoId =
+            entry?.mediaId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: SongAboutParser.extractYouTubeVideoId(entry?.sourceUrl)
+        val rawArtist = fallbackArtistText.takeIf { it.isNotBlank() } ?: entry?.artist.orEmpty()
+        val requestId = ++artistResolveRequestId
+        if (videoId != null) {
+            catalogClient.getTrackArtists(videoId).whenComplete { resolved, _ ->
+                mainHandler.post {
+                    if (requestId != artistResolveRequestId) return@post
+                    val candidates =
+                        ArtistNameSupport
+                            .expandArtistRefs(resolved.orEmpty())
+                            .ifEmpty { ArtistNameSupport.parseFallbackArtists(rawArtist) }
+                    handleResolvedArtistCandidates(
+                        candidates = candidates,
+                        onNavigateToArtist = onNavigateToArtist,
+                    )
+                }
+            }
+        } else {
+            val candidates = ArtistNameSupport.parseFallbackArtists(rawArtist)
+            handleResolvedArtistCandidates(
+                candidates = candidates,
+                onNavigateToArtist = onNavigateToArtist,
+            )
+        }
+    }
+
+    private fun handleResolvedArtistCandidates(
+        candidates: List<CatalogArtistRef>,
+        onNavigateToArtist: (String) -> Unit,
+    ) {
+        when (candidates.size) {
+            0 -> showMessage("Artist details are unavailable.")
+            1 -> openArtistRef(candidates.first(), onNavigateToArtist)
+            else -> {
+                val requestId = artistResolveRequestId
+                artistPickerState = ArtistPickerUiState(artists = candidates)
+                catalogClient.enrichArtistProfiles(candidates).whenComplete { enriched, _ ->
+                    mainHandler.post {
+                        if (requestId != artistResolveRequestId || artistPickerState == null) return@post
+                        if (!enriched.isNullOrEmpty()) {
+                            artistPickerState = ArtistPickerUiState(artists = enriched)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun loadArtist(
         artistId: String,
         force: Boolean = false,
@@ -1812,10 +1921,7 @@ class AnsimuzAppViewModel(
         providerId: String?,
         sourceUrl: String?,
         title: String,
-    ): String =
-        providerId?.trim()?.takeIf { it.isNotEmpty() }
-            ?: sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
-            ?: title.trim()
+    ): String = PlaybackSessionContract.trackLikeKey(providerId, sourceUrl, title)
 
     private fun isLiked(key: String): Boolean = key.isNotEmpty() && key in likedTrackKeys
 

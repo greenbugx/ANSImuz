@@ -76,14 +76,15 @@ object AudioFormatMetadata {
         val channelLabel = formatChannelLayout(playback.detectedChannelCount)
         val rawMime = playback.detectedMimeType?.trim()?.takeIf { it.isNotEmpty() }
 
+        val badgeRate = sampleRateLabel?.replace(" kHz", "kHz")
         val badgeLabel =
             when {
-                codec != null && sampleRateLabel != null -> "$codec · $sampleRateLabel"
+                codec != null && badgeRate != null -> "$codec/$badgeRate"
                 codec != null -> codec
-                sampleRateLabel != null -> sampleRateLabel
+                badgeRate != null -> badgeRate
                 else -> null
             }
-        val supporting = listOfNotNull(bitrateLabel, channelLabel).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        val supporting = listOfNotNull(bitrateLabel, channelLabel).takeIf { it.isNotEmpty() }?.joinToString("/")
 
         return AudioTrackFormatDisplay(
             codec = codec,
