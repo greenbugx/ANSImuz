@@ -66,8 +66,8 @@ class AudioFormatMetadataTest {
         assertEquals("44.1 kHz", aac.sampleRateLabel)
         assertEquals("128 kbps", aac.bitrateLabel)
         assertEquals("Stereo", aac.channelLabel)
-        assertEquals("AAC · 44.1 kHz", aac.badgeLabel)
-        assertEquals("128 kbps · Stereo", aac.supportingDetailsLabel)
+        assertEquals("AAC/44.1kHz", aac.badgeLabel)
+        assertEquals("128 kbps/Stereo", aac.supportingDetailsLabel)
         assertFalse(aac.badgeLabel.orEmpty().contains("FLAC"))
         assertFalse(aac.badgeLabel.orEmpty().contains("16"))
         assertFalse(aac.badgeLabel.orEmpty().contains("24"))
@@ -91,8 +91,8 @@ class AudioFormatMetadataTest {
         assertEquals("48 kHz", opus.sampleRateLabel)
         assertEquals("160 kbps", opus.bitrateLabel)
         assertEquals("Stereo", opus.channelLabel)
-        assertEquals("Opus · 48 kHz", opus.badgeLabel)
-        assertEquals("160 kbps · Stereo", opus.supportingDetailsLabel)
+        assertEquals("Opus/48kHz", opus.badgeLabel)
+        assertEquals("160 kbps/Stereo", opus.supportingDetailsLabel)
         assertFalse(opus.badgeLabel.orEmpty().contains("FLAC"))
         assertFalse(opus.badgeLabel.orEmpty().contains("24"))
 
@@ -170,8 +170,8 @@ class AudioFormatMetadataTest {
                 ),
             )
         assertNull(rateOnly.codec)
-        assertEquals("48 kHz", rateOnly.badgeLabel)
-        assertEquals("192 kbps · Mono", rateOnly.supportingDetailsLabel)
+        assertEquals("48kHz", rateOnly.badgeLabel)
+        assertEquals("192 kbps/Mono", rateOnly.supportingDetailsLabel)
 
         // Reset/empty snapshot clears all fields cleanly.
         val empty = AudioFormatMetadata.resolve(PlaybackSnapshot())

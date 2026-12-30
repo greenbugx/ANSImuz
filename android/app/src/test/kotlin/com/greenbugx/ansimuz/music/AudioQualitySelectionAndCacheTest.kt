@@ -6,9 +6,12 @@ import com.greenbugx.ansimuz.music.stream.InnerTubeXStreamResolver
 import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.innertubex.extraction.ExtractedStream
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -116,6 +119,7 @@ class AudioQualitySelectionAndCacheTest {
             val highGate = CompletableDeferred<Unit>()
             val lowGate = CompletableDeferred<Unit>()
             val highStarted = CompletableDeferred<Unit>()
+            val lowStarted = CompletableDeferred<Unit>()
             val highCalls = AtomicInteger(0)
             val lowCalls = AtomicInteger(0)
             val resolver =
@@ -128,6 +132,7 @@ class AudioQualitySelectionAndCacheTest {
                             highGate.await()
                         } else {
                             lowCalls.incrementAndGet()
+                            lowStarted.complete(Unit)
                             lowGate.await()
                         }
                         fakeExtractedStream(id = id, quality = q, expiresAtEpochSec = 99_999_999_999L)
@@ -136,10 +141,19 @@ class AudioQualitySelectionAndCacheTest {
                 )
 
             coroutineScope {
-                val high1 = async { resolver.resolve("vidSingle01", EffectiveAudioQuality.HIGH) }
+                val high1 = async(Dispatchers.IO) { resolver.resolve("vidSingle01", EffectiveAudioQuality.HIGH) }
                 highStarted.await()
-                val high2 = async { resolver.resolve("vidSingle01", EffectiveAudioQuality.HIGH) }
-                val low1 = async { resolver.resolve("vidSingle01", EffectiveAudioQuality.LOW) }
+                val high2 = async(Dispatchers.IO) { resolver.resolve("vidSingle01", EffectiveAudioQuality.HIGH) }
+                val low1 = async(Dispatchers.IO) { resolver.resolve("vidSingle01", EffectiveAudioQuality.LOW) }
+
+                lowStarted.await()
+                // Wait for high2 to join the open in-flight HIGH extraction before releasing highGate,
+                // preventing Dispatchers.IO from finishing high1 as a cache write first on slower runners.
+                withTimeout(5_000L) {
+                    while (resolver.streamSingleFlightJoined() < 1L) {
+                        delay(5L)
+                    }
+                }
 
                 highGate.complete(Unit)
                 lowGate.complete(Unit)
