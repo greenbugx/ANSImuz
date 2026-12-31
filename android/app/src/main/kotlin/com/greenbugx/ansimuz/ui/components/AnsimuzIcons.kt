@@ -461,6 +461,23 @@ object AnsimuzIcons {
         }
     }
 
+    val DragHandle: ImageVector by lazy {
+        stroked("DragHandle") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+            ) {
+                moveTo(5f, 6f)
+                horizontalLineTo(19f)
+                moveTo(5f, 12f)
+                horizontalLineTo(19f)
+                moveTo(5f, 18f)
+                horizontalLineTo(19f)
+            }
+        }
+    }
+
     val Sparkle: ImageVector by lazy {
         filled("Sparkle") {
             path(fill = SolidColor(Color.Black)) {

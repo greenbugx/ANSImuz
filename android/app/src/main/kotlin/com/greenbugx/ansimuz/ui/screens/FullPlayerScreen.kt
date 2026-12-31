@@ -115,6 +115,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
 import androidx.core.graphics.ColorUtils
 import coil.imageLoader
 import coil.request.CachePolicy
@@ -138,11 +139,16 @@ import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
 import com.greenbugx.ansimuz.ui.components.AnsimuzLyricsPanelContent
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.CatalogOptionsMenu
+import com.greenbugx.ansimuz.ui.components.QueueDragHandle
+import com.greenbugx.ansimuz.ui.components.QueueReorderAutoScrollEffect
+import com.greenbugx.ansimuz.ui.components.QueueReorderState
 import com.greenbugx.ansimuz.ui.components.StaticBrandLogo
 import com.greenbugx.ansimuz.ui.components.displayEntries
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
 import com.greenbugx.ansimuz.ui.components.rememberCollapsedLyricsHeaderStatus
 import com.greenbugx.ansimuz.ui.components.rememberMatchedLyricsUiState
+import com.greenbugx.ansimuz.ui.components.rememberQueueReorderEntries
+import com.greenbugx.ansimuz.ui.components.rememberQueueRowDragTranslation
 import com.greenbugx.ansimuz.ui.components.rememberRemoveFromCacheEnabled
 import com.greenbugx.ansimuz.ui.components.selectArtworkUrlForTier
 import com.greenbugx.ansimuz.ui.components.toCurrentLyricsTrack
@@ -191,6 +197,7 @@ fun FullPlayerScreen(
     modifier: Modifier = Modifier,
     onPlayQueueEntry: ((String) -> Unit)? = null,
     onRemoveQueueEntry: ((String) -> Unit)? = null,
+    onMoveQueueEntry: ((Int, Int) -> Unit)? = null,
     onClearQueue: (() -> Unit)? = null,
     onDragDelta: ((Float) -> Unit)? = null,
     onDragEnd: ((velocityY: Float) -> Unit)? = null,
@@ -632,6 +639,7 @@ fun FullPlayerScreen(
                                         }
                                     },
                                     onRemoveEntry = { queueId -> onRemoveQueueEntry?.invoke(queueId) },
+                                    onMoveEntry = onMoveQueueEntry,
                                     onClearQueue = onClearQueue,
                                 )
                             } else {
@@ -1579,23 +1587,31 @@ private fun InlineQueueCard(
     onBackToControls: () -> Unit,
     onPlayEntry: (String) -> Unit,
     onRemoveEntry: (String) -> Unit,
+    onMoveEntry: ((Int, Int) -> Unit)?,
     onClearQueue: (() -> Unit)?,
 ) {
-    val displayQueue =
+    val baseDisplayQueue =
         remember(queue.entries, queue.currentIndex) {
             queue.displayEntries()
         }
+    val reorderState = remember { QueueReorderState() }
+    val displayQueue = rememberQueueReorderEntries(baseDisplayQueue, reorderState)
     val activeQueueId = queue.currentEntry?.queueId
     val listState = rememberLazyListState()
     var previousActiveQueueId by remember { mutableStateOf(activeQueueId) }
     LaunchedEffect(activeQueueId) {
         if (previousActiveQueueId != activeQueueId) {
             previousActiveQueueId = activeQueueId
-            if (displayQueue.isNotEmpty()) {
+            if (baseDisplayQueue.isNotEmpty()) {
                 listState.scrollToItem(0)
             }
         }
     }
+    QueueReorderAutoScrollEffect(
+        state = reorderState,
+        listState = listState,
+        entryCount = baseDisplayQueue.size,
+    )
     val colorScheme = MaterialTheme.colorScheme
     Surface(
         color = colorScheme.surface,
@@ -1779,18 +1795,62 @@ private fun InlineQueueCard(
                         items = displayQueue,
                         key = { _, item -> item.entry.queueId },
                         contentType = { _, _ -> "inline_queue_row" },
-                    ) { _, item ->
+                    ) { position, item ->
                         val entry = item.entry
                         val isCurrent = item.index == queue.currentIndex
+                        val isDraggingRow = reorderState.draggingQueueId == entry.queueId
+                        val dragTranslationY =
+                            rememberQueueRowDragTranslation(
+                                queueId = entry.queueId,
+                                position = position,
+                                state = reorderState,
+                                reducedMotion = rowReducedMotion,
+                            )
                         InlineQueueRow(
                             entry = entry,
                             isCurrent = isCurrent,
+                            isDragging = isDraggingRow,
                             reducedMotion = rowReducedMotion,
                             pillColor = pillColor,
                             onSurfaceColor = onSurfaceColor,
                             onSurfaceMutedColor = onSurfaceMutedColor,
                             onClick = { onPlayEntry(entry.queueId) },
                             onRemove = { onRemoveEntry(entry.queueId) },
+                            dragHandle = {
+                                QueueDragHandle(
+                                    queueId = entry.queueId,
+                                    visibleIndex = position,
+                                    entriesCount = baseDisplayQueue.size,
+                                    entries = baseDisplayQueue,
+                                    listState = listState,
+                                    state = reorderState,
+                                    onMove = { from, to -> onMoveEntry?.invoke(from, to) },
+                                    tint = onSurfaceMutedColor,
+                                    enabled = onMoveEntry != null,
+                                    itemSpacing = 4.dp,
+                                    fallbackHeight = 50.dp,
+                                )
+                            },
+                            modifier =
+                                Modifier
+                                    .zIndex(if (isDraggingRow) 1f else 0f)
+                                    .graphicsLayer {
+                                        translationY = dragTranslationY
+                                        if (isDraggingRow) {
+                                            scaleX = 1.015f
+                                            scaleY = 1.015f
+                                        }
+                                    }.then(
+                                        if (rowReducedMotion || reorderState.hasPendingMove) {
+                                            Modifier
+                                        } else {
+                                            Modifier.animateItem(
+                                                fadeInSpec = AnsimuzMotion.standardTween(200),
+                                                placementSpec = AnsimuzMotion.sizeChangeSpring(),
+                                                fadeOutSpec = AnsimuzMotion.exitTween(160),
+                                            )
+                                        },
+                                    ),
                         )
                     }
                 }
@@ -1803,21 +1863,29 @@ private fun InlineQueueCard(
 private fun InlineQueueRow(
     entry: QueueEntry,
     isCurrent: Boolean,
+    isDragging: Boolean,
     reducedMotion: Boolean,
     pillColor: Color,
     onSurfaceColor: Color,
     onSurfaceMutedColor: Color,
     onClick: () -> Unit,
     onRemove: () -> Unit,
+    dragHandle: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val rowBg by animateColorAsState(
-        targetValue = if (isCurrent) pillColor else Color.Transparent,
+        targetValue =
+            when {
+                isCurrent -> pillColor
+                isDragging -> pillColor.copy(alpha = 0.6f)
+                else -> Color.Transparent
+            },
         animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
         label = "inline_queue_bg",
     )
     Row(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(rowBg)
@@ -1825,6 +1893,8 @@ private fun InlineQueueRow(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        dragHandle()
+        Spacer(Modifier.width(4.dp))
         AnsimuzArtwork(
             url = entry.artworkUri,
             contentDescription = entry.title ?: "Track",

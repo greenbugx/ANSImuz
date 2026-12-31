@@ -34,8 +34,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.playback.QueueEntry
 import com.greenbugx.ansimuz.playback.QueueSnapshot
@@ -44,9 +46,14 @@ import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.EmptyStateView
+import com.greenbugx.ansimuz.ui.components.QueueDragHandle
+import com.greenbugx.ansimuz.ui.components.QueueReorderAutoScrollEffect
+import com.greenbugx.ansimuz.ui.components.QueueReorderState
 import com.greenbugx.ansimuz.ui.components.StatusPill
 import com.greenbugx.ansimuz.ui.components.displayEntries
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
+import com.greenbugx.ansimuz.ui.components.rememberQueueReorderEntries
+import com.greenbugx.ansimuz.ui.components.rememberQueueRowDragTranslation
 import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
 import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
 
@@ -65,21 +72,28 @@ fun QueueScreen(
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberReducedMotion()
-    val displayEntries =
+    val baseDisplayEntries =
         remember(queue.entries, queue.currentIndex) {
             queue.displayEntries()
         }
+    val reorderState = remember { QueueReorderState() }
+    val displayEntries = rememberQueueReorderEntries(baseDisplayEntries, reorderState)
     val activeQueueId = queue.currentEntry?.queueId
     val listState = rememberLazyListState()
     val previousActiveQueueId = remember { mutableStateOf(activeQueueId) }
     LaunchedEffect(activeQueueId) {
         if (previousActiveQueueId.value != activeQueueId) {
             previousActiveQueueId.value = activeQueueId
-            if (displayEntries.isNotEmpty()) {
+            if (baseDisplayEntries.isNotEmpty()) {
                 listState.scrollToItem(0)
             }
         }
     }
+    QueueReorderAutoScrollEffect(
+        state = reorderState,
+        listState = listState,
+        entryCount = baseDisplayEntries.size,
+    )
     Column(
         modifier =
             modifier
@@ -172,26 +186,61 @@ fun QueueScreen(
                     val entry = item.entry
                     val index = item.index
                     val isCurrent = index == queue.currentIndex
+                    val isDraggingRow = reorderState.draggingQueueId == entry.queueId
+                    val dragTranslationY =
+                        rememberQueueRowDragTranslation(
+                            queueId = entry.queueId,
+                            position = position,
+                            state = reorderState,
+                            reducedMotion = reducedMotion,
+                        )
                     QueueEntryRow(
                         entry = entry,
                         isCurrent = isCurrent,
                         isPlaying = isCurrent && playback.isPlaying,
+                        isDragging = isDraggingRow,
+                        dragTranslationY = dragTranslationY,
                         canMoveUp = position > 0,
                         canMoveDown = position < displayEntries.lastIndex,
                         onPlay = { onSkipTo(entry.queueId) },
                         onMoveUp = { onMove(index, displayEntries.getOrNull(position - 1)?.index ?: (index - 1)) },
                         onMoveDown = { onMove(index, displayEntries.getOrNull(position + 1)?.index ?: (index + 1)) },
                         onRemove = { onRemove(entry.queueId) },
+                        dragHandle = {
+                            QueueDragHandle(
+                                queueId = entry.queueId,
+                                visibleIndex = position,
+                                entriesCount = baseDisplayEntries.size,
+                                entries = baseDisplayEntries,
+                                listState = listState,
+                                state = reorderState,
+                                onMove = onMove,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                enabled = true,
+                                itemSpacing = 6.dp,
+                                fallbackHeight = 66.dp,
+                            )
+                        },
                         modifier =
-                            if (reducedMotion) {
-                                Modifier
-                            } else {
-                                Modifier.animateItem(
-                                    fadeInSpec = AnsimuzMotion.standardTween(200),
-                                    placementSpec = AnsimuzMotion.sizeChangeSpring(),
-                                    fadeOutSpec = AnsimuzMotion.exitTween(160),
-                                )
-                            },
+                            Modifier
+                                .zIndex(if (isDraggingRow) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = dragTranslationY
+                                    if (isDraggingRow) {
+                                        scaleX = 1.015f
+                                        scaleY = 1.015f
+                                    }
+                                }.then(
+                                    if (reducedMotion || reorderState.hasPendingMove) {
+                                        Modifier
+                                    } else {
+                                        Modifier.animateItem(
+                                            fadeInSpec = AnsimuzMotion.standardTween(200),
+                                            placementSpec = AnsimuzMotion.sizeChangeSpring(),
+                                            fadeOutSpec = AnsimuzMotion.exitTween(160),
+                                        )
+                                    },
+                                ),
                     )
                 }
             }
@@ -233,17 +282,25 @@ private fun QueueEntryRow(
     entry: QueueEntry,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    isDragging: Boolean,
+    dragTranslationY: Float,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onPlay: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onRemove: () -> Unit,
+    dragHandle: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberReducedMotion()
     val bg by animateColorAsState(
-        targetValue = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        targetValue =
+            when {
+                isCurrent -> MaterialTheme.colorScheme.primaryContainer
+                isDragging -> MaterialTheme.colorScheme.surfaceVariant
+                else -> MaterialTheme.colorScheme.surface
+            },
         animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
         label = "queue_entry_bg",
     )
@@ -257,6 +314,8 @@ private fun QueueEntryRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        dragHandle()
+        Spacer(Modifier.width(6.dp))
         Box(modifier = Modifier.size(46.dp)) {
             AnsimuzArtwork(
                 url = entry.artworkUri,

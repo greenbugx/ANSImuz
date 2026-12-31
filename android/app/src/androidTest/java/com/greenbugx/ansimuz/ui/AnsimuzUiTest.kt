@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.greenbugx.ansimuz.history.SearchHistoryEntry
@@ -805,6 +807,95 @@ class AnsimuzUiTest {
         assertEquals("q2", removedId)
         composeRule.onNodeWithText("Clear").performClick()
         assertTrue(cleared)
+    }
+
+    @Test
+    fun queueDragHandleReordersUpcomingTracksUsingRealIndices() {
+        val e0 =
+            QueueEntry(
+                "q1",
+                "https://www.youtube.com/watch?v=v1",
+                "v1",
+                "Song One",
+                "Artist One",
+                durationMs = 120_000L,
+            )
+        val e1 =
+            QueueEntry(
+                "q2",
+                "https://www.youtube.com/watch?v=v2",
+                "v2",
+                "Song Two",
+                "Artist Two",
+                durationMs = 150_000L,
+            )
+        val e2 =
+            QueueEntry(
+                "q3",
+                "https://www.youtube.com/watch?v=v3",
+                "v3",
+                "Song Three",
+                "Artist Three",
+                durationMs = 180_000L,
+            )
+        var queue by
+            mutableStateOf(
+                QueueSnapshot(entries = listOf(e0, e1, e2), currentIndex = 0, hasNext = true),
+            )
+        val moves = mutableListOf<Pair<Int, Int>>()
+
+        composeRule.setContent {
+            AnsimuzTheme {
+                QueueScreen(
+                    queue = queue,
+                    playback = PlaybackSnapshot(state = PlaybackState.PLAYING, isPlaying = true),
+                    onBack = {},
+                    onSkipTo = {},
+                    onMove = { from, to ->
+                        moves += from to to
+                        queue =
+                            queue.copy(
+                                entries =
+                                    queue.entries.toMutableList().apply {
+                                        add(to, removeAt(from))
+                                    },
+                            )
+                    },
+                    onRemove = {},
+                    onClear = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    bottomPadding = PaddingValues(0.dp),
+                )
+            }
+        }
+
+        val handleTwoBounds =
+            composeRule.onNodeWithTag("queue_drag_handle_q2").fetchSemanticsNode().boundsInRoot
+        val handleThreeBounds =
+            composeRule.onNodeWithTag("queue_drag_handle_q3").fetchSemanticsNode().boundsInRoot
+        val rowStep = handleTwoBounds.center.y - handleThreeBounds.center.y
+        composeRule.onNodeWithTag("queue_drag_handle_q3").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -rowStep * 0.6f))
+            moveBy(Offset(0f, -rowStep * 0.4f))
+            moveBy(Offset(0f, -rowStep * 0.4f))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(2 to 1), moves)
+        val songTwoTop =
+            composeRule
+                .onNodeWithText("Song Two")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val songThreeTop =
+            composeRule
+                .onNodeWithText("Song Three")
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        assertTrue("Dragged track should render above its drop target", songThreeTop < songTwoTop)
     }
 
     @Test

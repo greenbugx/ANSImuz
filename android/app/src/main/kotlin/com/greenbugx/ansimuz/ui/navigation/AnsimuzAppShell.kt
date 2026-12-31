@@ -1114,6 +1114,7 @@ private fun FullPlayerOverlay(
                 onOpenQueue = onOpenQueue,
                 onPlayQueueEntry = viewModel::skipToQueueEntry,
                 onRemoveQueueEntry = viewModel::removeQueueEntry,
+                onMoveQueueEntry = viewModel::moveQueueEntry,
                 onClearQueue = viewModel::clearQueue,
                 onRetryCurrent = { viewModel.playbackController.playCurrentQueueEntry() },
                 onDragDelta = onDragDelta,
