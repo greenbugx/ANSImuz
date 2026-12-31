@@ -419,68 +419,174 @@ class MusicSearchClient internal constructor(
         val parsed = ArrayList<MusicSearchResult>(resultsArray.length())
         for (i in 0 until resultsArray.length()) {
             val item = resultsArray.optJSONObject(i) ?: continue
-            val title = item.optString("title").trim()
-            if (title.isEmpty()) continue
-
-            val provider = MusicProvider.fromId(item.optString("provider")) ?: requestedProvider
-            val artistsArray = item.optJSONArray("artists")
-            val artists =
-                if (artistsArray != null) {
-                    buildList(artistsArray.length()) {
-                        for (j in 0 until artistsArray.length()) {
-                            val name = artistsArray.optString(j).trim()
-                            if (name.isNotEmpty()) add(name)
-                        }
-                    }
-                } else {
-                    emptyList()
-                }
-
-            val rawPlayability = item.optString("playability")
-            val sourceUrl =
-                item
-                    .optNullableString("sourceUrl")
-                    ?.takeIf { it.startsWith("https://") }
-            val playability =
-                if (
-                    provider == MusicProvider.YOUTUBE_MUSIC &&
-                    rawPlayability == "PLAYABLE" &&
-                    !sourceUrl.isNullOrBlank()
-                ) {
-                    TrackPlayability.PLAYABLE
-                } else {
-                    TrackPlayability.METADATA_ONLY
-                }
-
-            parsed.add(
-                MusicSearchResult(
-                    providerId = item.optNullableString("providerId"),
-                    provider = provider,
-                    title = title,
-                    artists = artists,
-                    album = item.optNullableString("album"),
-                    durationMs =
-                        if (item.has("durationMs") && !item.isNull("durationMs")) {
-                            item.optLong("durationMs").takeIf { it > 0L }
-                        } else {
-                            null
-                        },
-                    artworkUrl = item.optNullableString("artworkUrl")?.takeIf { it.startsWith("https://") },
-                    sourceUrl = sourceUrl,
-                    playability = playability,
-                ),
-            )
+            parseSearchSongObject(item, requestedProvider)?.let(parsed::add)
         }
 
         val immutable = parsed.toList()
+        val parsedQuery = json.optString("query", requestedQuery)
+        val parsedProvider = MusicProvider.fromId(json.optString("provider")) ?: requestedProvider
+        val parsedArtists = parseSearchArtists(json.optJSONArray("artists"))
+        val parsedAlbums = parseSearchAlbums(json.optJSONArray("albums"))
+        val rawMixed = parseMixedItems(json.optJSONArray("items"), requestedProvider)
+        val mixedResults =
+            when {
+                rawMixed.isNotEmpty() -> rawMixed
+                parsedArtists.isNotEmpty() || parsedAlbums.isNotEmpty() ->
+                    SearchResultRanker.rankMixedItems(parsedQuery, immutable, parsedArtists, parsedAlbums)
+                else -> immutable.map(MusicSearchFeedItem::Song)
+            }
         return MusicSearchResponse(
-            query = json.optString("query", requestedQuery),
-            provider = MusicProvider.fromId(json.optString("provider")) ?: requestedProvider,
+            query = parsedQuery,
+            provider = parsedProvider,
             results = immutable,
+            artistResults = parsedArtists,
+            albumResults = parsedAlbums,
+            mixedResults = mixedResults,
             resultCount = immutable.size,
             elapsedMs = json.optLong("elapsedMs", 0L).coerceAtLeast(0L),
             normalizationMs = json.optLong("normalizationMs", 0L).coerceAtLeast(0L),
             error = null,
+        )
+    }
+
+    private fun parseMixedItems(
+        array: org.json.JSONArray?,
+        requestedProvider: MusicProvider,
+    ): List<MusicSearchFeedItem> {
+        if (array == null) return emptyList()
+        val seen = HashSet<String>(array.length())
+        return buildList(array.length()) {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val kind = item.optString("kind").trim()
+                val parsedItem: MusicSearchFeedItem? =
+                    when {
+                        kind.equals("artist", ignoreCase = true) ->
+                            parseSearchArtistObject(item)?.let(MusicSearchFeedItem::Artist)
+                        kind.equals("album", ignoreCase = true) ->
+                            parseSearchAlbumObject(item)?.let(MusicSearchFeedItem::Album)
+                        kind.equals("song", ignoreCase = true) ->
+                            parseSearchSongObject(item, requestedProvider)?.let(MusicSearchFeedItem::Song)
+                        else -> null
+                    }
+                if (parsedItem != null && seen.add(parsedItem.stableKey)) {
+                    add(parsedItem)
+                }
+            }
+        }
+    }
+
+    private fun parseSearchSongObject(
+        item: JSONObject,
+        requestedProvider: MusicProvider,
+    ): MusicSearchResult? {
+        val title = item.optString("title").trim()
+        if (title.isEmpty()) return null
+
+        val provider = MusicProvider.fromId(item.optString("provider")) ?: requestedProvider
+        val artistsArray = item.optJSONArray("artists")
+        val artists =
+            if (artistsArray != null) {
+                buildList(artistsArray.length()) {
+                    for (j in 0 until artistsArray.length()) {
+                        val name = artistsArray.optString(j).trim()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                }
+            } else {
+                emptyList()
+            }
+
+        val rawPlayability = item.optString("playability")
+        val sourceUrl =
+            item
+                .optNullableString("sourceUrl")
+                ?.takeIf { it.startsWith("https://") }
+        val playability =
+            if (
+                provider == MusicProvider.YOUTUBE_MUSIC &&
+                rawPlayability == "PLAYABLE" &&
+                !sourceUrl.isNullOrBlank()
+            ) {
+                TrackPlayability.PLAYABLE
+            } else {
+                TrackPlayability.METADATA_ONLY
+            }
+
+        return MusicSearchResult(
+            providerId = item.optNullableString("providerId"),
+            provider = provider,
+            title = title,
+            artists = artists,
+            album = item.optNullableString("album"),
+            durationMs =
+                if (item.has("durationMs") && !item.isNull("durationMs")) {
+                    item.optLong("durationMs").takeIf { it > 0L }
+                } else {
+                    null
+                },
+            artworkUrl = item.optNullableString("artworkUrl")?.takeIf { it.startsWith("https://") },
+            sourceUrl = sourceUrl,
+            playability = playability,
+        )
+    }
+
+    private fun parseSearchArtists(array: org.json.JSONArray?): List<MusicSearchArtist> {
+        if (array == null) return emptyList()
+        return buildList(array.length()) {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                parseSearchArtistObject(item)?.let(::add)
+            }
+        }
+    }
+
+    private fun parseSearchArtistObject(item: JSONObject): MusicSearchArtist? {
+        val artistId = item.optNullableString("artistId") ?: return null
+        val name = item.optNullableString("name") ?: return null
+        return MusicSearchArtist(
+            artistId = artistId,
+            name = name,
+            description = item.optNullableString("description"),
+            artworkUrl = item.optNullableString("artworkUrl")?.takeIf { it.startsWith("https://") },
+        )
+    }
+
+    private fun parseSearchAlbums(array: org.json.JSONArray?): List<MusicSearchAlbum> {
+        if (array == null) return emptyList()
+        return buildList(array.length()) {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                parseSearchAlbumObject(item)?.let(::add)
+            }
+        }
+    }
+
+    private fun parseSearchAlbumObject(item: JSONObject): MusicSearchAlbum? {
+        val albumId = item.optNullableString("albumId") ?: return null
+        val title = item.optNullableString("title") ?: return null
+        val rawType = item.optNullableString("releaseType") ?: "Album"
+        if (rawType.equals("Single", ignoreCase = true)) return null
+        val releaseType = if (rawType.equals("EP", ignoreCase = true)) "EP" else "Album"
+        val artistsArray = item.optJSONArray("artists")
+        val artists =
+            if (artistsArray != null) {
+                buildList(artistsArray.length()) {
+                    for (j in 0 until artistsArray.length()) {
+                        val name = artistsArray.optString(j).trim()
+                        if (name.isNotEmpty()) add(name)
+                    }
+                }
+            } else {
+                emptyList()
+            }
+        return MusicSearchAlbum(
+            albumId = albumId,
+            title = title,
+            releaseType = releaseType,
+            artists = artists,
+            year = item.optNullableString("year"),
+            artworkUrl = item.optNullableString("artworkUrl")?.takeIf { it.startsWith("https://") },
         )
     }
 

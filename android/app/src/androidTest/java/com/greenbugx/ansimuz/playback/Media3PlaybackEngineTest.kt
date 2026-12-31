@@ -887,10 +887,14 @@ class Media3PlaybackEngineTest {
         val nowSec = System.currentTimeMillis() / 1000L
         headCache.put("https://example.com/expired", ByteArray(8), 8L, nowSec - 10L)
         assertNull(headCache.get("https://example.com/expired"))
-        headCache.put("https://example.com/a", ByteArray(8), 8L, nowSec + 3600L)
-        headCache.put("https://example.com/b", ByteArray(8), 8L, nowSec + 3600L)
+        headCache.put("https://example.com/a", ByteArray(8), 8L, nowSec + 3600L, videoId = "vidHeadA")
+        headCache.put("https://example.com/b", ByteArray(8), 8L, nowSec + 3600L, videoId = "vidHeadB")
         assertEquals(2, headCache.size())
         assertNull(headCache.get(streamUrl))
+        assertTrue(headCache.containsVideoOrUrls("vidHeadA", emptyList()))
+        assertEquals(1, headCache.removeVideoAndUrls("vidHeadA", emptyList()))
+        assertTrue(!headCache.containsVideoOrUrls("vidHeadA", emptyList()))
+        assertTrue(headCache.containsVideoOrUrls("vidHeadB", emptyList()))
 
         // 4) ANDROID_VR defaults to 512 KiB chunks while other clients use 1 MiB.
         assertEquals(

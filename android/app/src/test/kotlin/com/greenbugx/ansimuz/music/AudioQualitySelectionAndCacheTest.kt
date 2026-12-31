@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -268,6 +269,50 @@ class AudioQualitySelectionAndCacheTest {
                 resolver.resolve(vid, EffectiveAudioQuality.LOW)
             }
             assertTrue(resolver.cachedStreamCount() <= InnerTubeXStreamResolver.MAX_MEMORY_CACHE_ENTRIES)
+            resolver.close()
+        }
+
+    @Test
+    fun isCachedCachedUrlsAndCacheVersionTrackEvictionAndExpiry() =
+        runBlocking {
+            var nowMs = 2_000_000L
+            val extractions = AtomicInteger(0)
+            val resolver =
+                InnerTubeXStreamResolver(
+                    http = BackendHttp(),
+                    extractorOverride = { id, q ->
+                        val n = extractions.incrementAndGet()
+                        fakeExtractedStream(
+                            id = id,
+                            quality = q,
+                            suffix = "gen$n",
+                            expiresAtEpochSec = (nowMs / 1000L) + 300L,
+                        )
+                    },
+                    nowMs = { nowMs },
+                )
+
+            assertFalse(resolver.isCached("vidTrack1"))
+            assertTrue(resolver.cachedUrls("vidTrack1").isEmpty())
+            val initialVer = resolver.cacheVersion.value
+
+            resolver.resolve("vidTrack1", EffectiveAudioQuality.HIGH)
+            resolver.resolve("vidTrack1", EffectiveAudioQuality.LOW)
+            assertTrue(resolver.isCached("vidTrack1"))
+            assertEquals(2, resolver.cachedUrls("vidTrack1").size)
+            assertTrue(resolver.cacheVersion.value >= initialVer + 2L)
+
+            val versionBeforeEvict = resolver.cacheVersion.value
+            resolver.evict("vidTrack1")
+            assertFalse(resolver.isCached("vidTrack1"))
+            assertTrue(resolver.cachedUrls("vidTrack1").isEmpty())
+            assertEquals(versionBeforeEvict + 1L, resolver.cacheVersion.value)
+
+            // Re-resolving populates fresh entry, which becomes uncached once past expiry.
+            resolver.resolve("vidTrack1", EffectiveAudioQuality.HIGH)
+            assertTrue(resolver.isCached("vidTrack1"))
+            nowMs += 300_000L
+            assertFalse(resolver.isCached("vidTrack1"))
             resolver.close()
         }
 

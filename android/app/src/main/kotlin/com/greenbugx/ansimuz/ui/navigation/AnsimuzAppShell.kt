@@ -339,6 +339,10 @@ fun AnsimuzAppShell(
                                     onPlayNextTrack = viewModel::playSearchResultNext,
                                     isTrackLiked = viewModel::isSearchResultLiked,
                                     onToggleTrackLike = viewModel::toggleSearchResultLike,
+                                    isTrackCached = viewModel::isSearchResultCached,
+                                    onRemoveTrackFromCache = { result ->
+                                        viewModel.removeSongFromCache(result.providerId, result.sourceUrl)
+                                    },
                                     onSelectMood = viewModel::selectHomeMood,
                                     onOpenAlbum = { albumId -> navigator.navigate(AnsimuzDestination.Album(albumId)) },
                                     onOpenPlaylist = { playlistId ->
@@ -427,6 +431,10 @@ fun AnsimuzAppShell(
                                             initialTrack = track,
                                         )
                                     },
+                                    isTrackCached = viewModel::isLibraryTrackCached,
+                                    onRemoveTrackFromCache = { track ->
+                                        viewModel.removeSongFromCache(track.videoId, track.sourceUrl)
+                                    },
                                     onLoadSongAbout = viewModel::loadSongAbout,
                                     bottomPadding = dockBottomReserve,
                                 )
@@ -501,6 +509,10 @@ fun AnsimuzAppShell(
                                             initialTrack = track,
                                         )
                                     },
+                                    isTrackCached = viewModel::isLibraryTrackCached,
+                                    onRemoveTrackFromCache = { track ->
+                                        viewModel.removeSongFromCache(track.videoId, track.sourceUrl)
+                                    },
                                     onLoadSongAbout = viewModel::loadSongAbout,
                                     bottomPadding = dockBottomReserve,
                                 )
@@ -533,12 +545,36 @@ fun AnsimuzAppShell(
                                     onPlayResult = { result ->
                                         viewModel.playSearchResultFromSearch(result, viewModel.searchState.results)
                                     },
+                                    onOpenArtist = { artistId ->
+                                        viewModel.recordSearchArtistSelection(artistId)
+                                        navigator.navigate(AnsimuzDestination.Artist(artistId))
+                                    },
+                                    onOpenAlbum = { albumId ->
+                                        viewModel.recordSearchAlbumSelection(albumId)
+                                        navigator.navigate(AnsimuzDestination.Album(albumId))
+                                    },
                                     onQueueResult = viewModel::addSearchResultToQueue,
                                     onPlayNextResult = viewModel::playSearchResultNext,
                                     onPlayHistoryItem = viewModel::playSearchHistoryEntry,
+                                    onOpenHistoryArtist = { entry ->
+                                        entry.providerId?.takeIf { it.isNotBlank() }?.let { artistId ->
+                                            viewModel.bumpSearchHistoryEntry(entry)
+                                            navigator.navigate(AnsimuzDestination.Artist(artistId))
+                                        }
+                                    },
+                                    onOpenHistoryAlbum = { entry ->
+                                        entry.providerId?.takeIf { it.isNotBlank() }?.let { albumId ->
+                                            viewModel.bumpSearchHistoryEntry(entry)
+                                            navigator.navigate(AnsimuzDestination.Album(albumId))
+                                        }
+                                    },
                                     onRemoveHistoryItem = viewModel::removeSearchHistoryEntry,
                                     isResultLiked = viewModel::isSearchResultLiked,
                                     onToggleResultLike = viewModel::toggleSearchResultLike,
+                                    isResultCached = viewModel::isSearchResultCached,
+                                    onRemoveResultFromCache = { result ->
+                                        viewModel.removeSongFromCache(result.providerId, result.sourceUrl)
+                                    },
                                     customPlaylists = viewModel.libraryState.customPlaylists,
                                     onAddResultToCustomPlaylist = { playlist, result ->
                                         viewModel.addTrackToCustomPlaylist(playlist, viewModel.toLibraryTrack(result))
@@ -632,6 +668,10 @@ fun AnsimuzAppShell(
                                     onPlayNextTrack = viewModel::playCatalogTrackNext,
                                     isTrackLiked = viewModel::isCatalogTrackLiked,
                                     onToggleTrackLike = viewModel::toggleCatalogTrackLike,
+                                    isTrackCached = viewModel::isCatalogTrackCached,
+                                    onRemoveTrackFromCache = { track ->
+                                        viewModel.removeSongFromCache(track.providerId, track.sourceUrl)
+                                    },
                                     customPlaylists = viewModel.libraryState.customPlaylists,
                                     onAddTrackToCustomPlaylist = { playlist, track ->
                                         viewModel.addTrackToCustomPlaylist(playlist, viewModel.toLibraryTrack(track))
@@ -686,6 +726,10 @@ fun AnsimuzAppShell(
                                     },
                                     isTrackLiked = viewModel::isCatalogTrackLiked,
                                     onToggleTrackLike = viewModel::toggleCatalogTrackLike,
+                                    isTrackCached = viewModel::isCatalogTrackCached,
+                                    onRemoveTrackFromCache = { track ->
+                                        viewModel.removeSongFromCache(track.providerId, track.sourceUrl)
+                                    },
                                     isAlbumLiked = viewModel::isAlbumLiked,
                                     onToggleAlbumLike = viewModel::toggleAlbumLike,
                                     customPlaylists = viewModel.libraryState.customPlaylists,
@@ -728,6 +772,10 @@ fun AnsimuzAppShell(
                                     },
                                     isTrackLiked = viewModel::isCatalogTrackLiked,
                                     onToggleTrackLike = viewModel::toggleCatalogTrackLike,
+                                    isTrackCached = viewModel::isCatalogTrackCached,
+                                    onRemoveTrackFromCache = { track ->
+                                        viewModel.removeSongFromCache(track.providerId, track.sourceUrl)
+                                    },
                                     isPlaylistLiked = viewModel::isPlaylistLiked,
                                     onTogglePlaylistLike = viewModel::togglePlaylistLike,
                                     customPlaylists = viewModel.libraryState.customPlaylists,
@@ -1075,6 +1123,11 @@ private fun FullPlayerOverlay(
                 onHeroArtworkBoundsChanged = { heroBoundsRef.rect = it },
                 isCurrentLiked = viewModel.isQueueEntryLiked(queue.currentEntry),
                 onToggleLike = { viewModel.toggleQueueEntryLike(queue.currentEntry) },
+                isCurrentCached = { viewModel.isQueueEntryCached(queue.currentEntry) },
+                onRemoveCurrentFromCache = {
+                    val current = queue.currentEntry
+                    viewModel.removeSongFromCache(current?.mediaId, current?.sourceUrl)
+                },
                 onArtistClick = {
                     viewModel.openPlayerArtist(
                         entry = queue.currentEntry,

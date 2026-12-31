@@ -55,6 +55,7 @@ import com.greenbugx.ansimuz.ui.components.EmptyStateView
 import com.greenbugx.ansimuz.ui.components.LikedSongsCoverArt
 import com.greenbugx.ansimuz.ui.components.SongOptionsMenu
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
+import com.greenbugx.ansimuz.ui.components.rememberRemoveFromCacheEnabled
 
 @Composable
 fun LikedSongsScreen(
@@ -68,6 +69,8 @@ fun LikedSongsScreen(
     onPlayNextTrack: (LibraryTrackItem) -> Unit,
     onAddTrackToCustomPlaylist: (CustomPlaylist, LibraryTrackItem) -> Unit,
     onCreateCustomPlaylistWithTrack: (name: String, coverUri: Uri?, gradientIndex: Int, LibraryTrackItem) -> Unit,
+    isTrackCached: (LibraryTrackItem) -> Boolean = { false },
+    onRemoveTrackFromCache: (LibraryTrackItem) -> Unit = {},
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
     bottomPadding: PaddingValues,
     modifier: Modifier = Modifier,
@@ -137,6 +140,8 @@ fun LikedSongsScreen(
                         onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
                             onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
                         },
+                        isCached = { isTrackCached(track) },
+                        onRemoveFromCache = { onRemoveTrackFromCache(track) },
                         onLoadSongAbout = onLoadSongAbout,
                         modifier = Modifier.padding(horizontal = 18.dp),
                     )
@@ -169,6 +174,8 @@ fun CustomPlaylistScreen(
     onRemoveTrack: (LibraryTrackItem) -> Unit,
     onAddTrackToCustomPlaylist: (CustomPlaylist, LibraryTrackItem) -> Unit,
     onCreateCustomPlaylistWithTrack: (name: String, coverUri: Uri?, gradientIndex: Int, LibraryTrackItem) -> Unit,
+    isTrackCached: (LibraryTrackItem) -> Boolean = { false },
+    onRemoveTrackFromCache: (LibraryTrackItem) -> Unit = {},
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
     bottomPadding: PaddingValues,
     modifier: Modifier = Modifier,
@@ -264,6 +271,8 @@ fun CustomPlaylistScreen(
                             onCreateCustomPlaylistWithTrack(name, coverUri, gradientIndex, track)
                         },
                         onRemoveFromPlaylist = { onRemoveTrack(track) },
+                        isCached = { isTrackCached(track) },
+                        onRemoveFromCache = { onRemoveTrackFromCache(track) },
                         onLoadSongAbout = onLoadSongAbout,
                         modifier = Modifier.padding(horizontal = 18.dp),
                     )
@@ -452,6 +461,8 @@ private fun LibraryTrackRow(
     onCreateCustomPlaylist: (name: String, coverUri: Uri?, gradientIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    isCached: () -> Boolean = { false },
+    onRemoveFromCache: () -> Unit = {},
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
 ) {
     val playable = !track.sourceUrl.isNullOrBlank() || !track.videoId.isNullOrBlank()
@@ -546,6 +557,11 @@ private fun LibraryTrackRow(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+                val removeFromCacheEnabled =
+                    rememberRemoveFromCacheEnabled(
+                        menuOpen = menuOpen,
+                        isCached = isCached,
+                    )
                 SongOptionsMenu(
                     expanded = menuOpen,
                     liked = liked,
@@ -553,6 +569,8 @@ private fun LibraryTrackRow(
                     onAddToQueue = onQueue,
                     onPlayNext = onPlayNext,
                     onAddToPlaylist = { showAddToPlaylist = true },
+                    onRemoveFromCache = onRemoveFromCache,
+                    removeFromCacheEnabled = removeFromCacheEnabled,
                     onAbout = { showAbout = true },
                     onDismissRequest = { menuOpen = false },
                 )

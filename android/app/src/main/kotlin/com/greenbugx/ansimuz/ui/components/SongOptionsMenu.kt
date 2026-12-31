@@ -89,6 +89,8 @@ fun SongOptionsMenu(
     onAddToPlaylist: (() -> Unit)? = null,
     onViewArtist: (() -> Unit)? = null,
     viewArtistLabel: String = "View artist",
+    onRemoveFromCache: (() -> Unit)? = null,
+    removeFromCacheEnabled: Boolean = true,
     onAbout: (() -> Unit)? = null,
     onDismissRequest: () -> Unit,
 ) {
@@ -150,6 +152,18 @@ fun SongOptionsMenu(
                 },
             )
         }
+        if (onRemoveFromCache != null) {
+            MenuAction(
+                icon = AnsimuzIcons.Delete,
+                label = "Remove from cache",
+                tint = MaterialTheme.colorScheme.onSurface,
+                enabled = removeFromCacheEnabled,
+                onClick = {
+                    onDismissRequest()
+                    onRemoveFromCache()
+                },
+            )
+        }
         if (onAbout != null) {
             MenuAction(
                 icon = AnsimuzIcons.Info,
@@ -174,6 +188,8 @@ fun CatalogOptionsMenu(
     liked: Boolean = false,
     likeLabel: String? = null,
     onToggleLike: (() -> Unit)? = null,
+    onRemoveFromCache: (() -> Unit)? = null,
+    removeFromCacheEnabled: Boolean = true,
     onAbout: (() -> Unit)? = null,
     onDismissRequest: () -> Unit,
 ) {
@@ -197,6 +213,18 @@ fun CatalogOptionsMenu(
                 },
             )
         }
+        if (onRemoveFromCache != null) {
+            MenuAction(
+                icon = AnsimuzIcons.Delete,
+                label = "Remove from cache",
+                tint = MaterialTheme.colorScheme.onSurface,
+                enabled = removeFromCacheEnabled,
+                onClick = {
+                    onDismissRequest()
+                    onRemoveFromCache()
+                },
+            )
+        }
         if (onAbout != null) {
             MenuAction(
                 icon = AnsimuzIcons.Info,
@@ -209,6 +237,18 @@ fun CatalogOptionsMenu(
             )
         }
     }
+}
+
+@Composable
+fun rememberRemoveFromCacheEnabled(
+    menuOpen: Boolean,
+    isCached: () -> Boolean,
+): Boolean {
+    var cached by remember { mutableStateOf(false) }
+    if (menuOpen) {
+        cached = isCached()
+    }
+    return cached
 }
 
 @Composable
@@ -296,14 +336,22 @@ private fun MenuAction(
     icon: ImageVector,
     label: String,
     tint: Color,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val effectiveTint =
+        if (enabled) {
+            tint
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_ACTION_ALPHA)
+        }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp)
                 .clickable(
+                    enabled = enabled,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onClick,
@@ -314,13 +362,13 @@ private fun MenuAction(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = tint,
+            tint = effectiveTint,
             modifier = Modifier.size(19.dp),
         )
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall,
-            color = tint,
+            color = effectiveTint,
         )
     }
 }
@@ -731,6 +779,7 @@ private class AnchoredMenuPositionProvider(
     }
 }
 
+private const val DISABLED_ACTION_ALPHA = 0.38f
 private const val ENTER_MS = 220
 private const val EXIT_MS = 160
 private val MENU_GAP = 6.dp

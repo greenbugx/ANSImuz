@@ -19,6 +19,7 @@ import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.greenbugx.ansimuz.music.ResolvedAudioStream
+import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -165,6 +166,19 @@ class AnsimuzPlaybackController(
         }
 
     fun connectionState(): PlaybackConnectionState = connectionState
+
+    val audioHeadCacheVersion: StateFlow<Long>
+        get() = StreamHeadCache.shared.version
+
+    fun isAudioHeadCached(
+        videoId: String?,
+        urls: Collection<String> = emptyList(),
+    ): Boolean = StreamHeadCache.shared.containsVideoOrUrls(videoId.orEmpty(), urls)
+
+    fun evictAudioHeadCache(
+        videoId: String?,
+        urls: Collection<String> = emptyList(),
+    ): Int = StreamHeadCache.shared.removeVideoAndUrls(videoId.orEmpty(), urls)
 
     fun addListener(listener: PlaybackListener) {
         playbackListeners.addIfAbsent(listener)

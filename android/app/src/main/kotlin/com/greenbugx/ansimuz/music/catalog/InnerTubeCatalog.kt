@@ -153,6 +153,15 @@ class InnerTubeCatalog(
         client()
     }
 
+    /** Removes cached About metadata for [videoId] when clearing song caches. */
+    fun evictSongAbout(videoId: String): Boolean {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return false
+        return synchronized(songAboutCache) {
+            songAboutCache.remove(cleanId) != null
+        }
+    }
+
     /**
      * Fetches song metadata, counts, and credits strictly on-demand when the
      * listener opens the Song "About" dialog. Cached in memory per videoId.
@@ -302,19 +311,58 @@ class InnerTubeCatalog(
         tracked {
             withContext(Dispatchers.IO) {
                 val startedAt = System.currentTimeMillis()
-                val page = client().searchPage(query, SearchFilter.SONGS)
-                val songs = page.items.filterIsInstance<SongItem>()
-                val results =
-                    songs.take(limit).map { song ->
-                        song.toSearchJson()
+                val clean = query.trim()
+                val normalized = TrackMatcher.normalized(clean)
+                coroutineScope {
+                    val songsDeferred =
+                        async {
+                            http.singleFlight("ytm:search-songs:$normalized") {
+                                client().searchPage(clean, SearchFilter.SONGS)
+                            }
+                        }
+                    val artistsDeferred =
+                        async {
+                            attemptOrNull { searchArtistsRaw(clean) }
+                        }
+                    val albumsDeferred =
+                        async {
+                            attemptOrNull { searchAlbumsRaw(clean) }
+                        }
+                    val songs = songsDeferred.await().items.filterIsInstance<SongItem>()
+                    val rawSongResults = songs.map { song -> song.toSearchJson() }
+                    val artistCandidates = artistsDeferred.await().orEmpty()
+                    val artistResults =
+                        InnerTubeSearchSupport.buildVerifiedArtistResultsJson(
+                            artists = artistCandidates,
+                            query = clean,
+                            onCacheArtist = ::cacheArtistProfile,
+                        )
+                    val albumsPage = albumsDeferred.await()
+                    val albumResults =
+                        InnerTubeSearchSupport.buildAlbumResultsJson(
+                            items = albumsPage?.items.orEmpty(),
+                            releaseTypes = albumsPage?.releaseTypes.orEmpty(),
+                            query = clean,
+                        )
+                    val (sortedResults, mixedItems) =
+                        InnerTubeSearchSupport.buildUnifiedSearchPayload(
+                            query = clean,
+                            songResults = rawSongResults,
+                            artistResults = artistResults,
+                            albumResults = albumResults,
+                            limit = limit,
+                        )
+                    envelope {
+                        put("ok", true)
+                        put("query", clean)
+                        put("provider", PROVIDER)
+                        put("results", JSONArray(sortedResults))
+                        put("artists", JSONArray(artistResults))
+                        put("albums", JSONArray(albumResults))
+                        put("items", JSONArray(mixedItems))
+                        put("elapsedMs", System.currentTimeMillis() - startedAt)
+                        put("normalizationMs", 0)
                     }
-                envelope {
-                    put("ok", true)
-                    put("query", query)
-                    put("provider", PROVIDER)
-                    put("results", JSONArray(results))
-                    put("elapsedMs", System.currentTimeMillis() - startedAt)
-                    put("normalizationMs", 0)
                 }
             }
         }
@@ -899,30 +947,55 @@ class InnerTubeCatalog(
         return match?.let { album to it }
     }
 
-    private suspend fun searchAlbumsRaw(cleanQuery: String): RawAlbumSearchResult =
-        http.singleFlight("ytm:album-search:${TrackMatcher.normalized(cleanQuery)}") {
-            tracked {
-                val response =
-                    client().search(
-                        client = YouTubeClient.WEB_REMIX,
-                        query = cleanQuery,
-                        params = SearchFilter.ALBUMS.params,
-                    )
-                if (response.status.value !in HTTP_OK_START..HTTP_OK_END) {
-                    throw CatalogUnavailableException("Album search returned HTTP ${response.status.value}.")
-                }
-                val body = response.bodyAsText()
-                if (body.length > MAX_CATALOG_JSON_BYTES) {
-                    throw CatalogUnavailableException("Album search response exceeded byte limit.")
-                }
-                val root = Json.parseToJsonElement(body).jsonObject
-                val parsed = InnerTubeReleaseTypeParser.parseAlbumSearchPage(root)
-                RawAlbumSearchResult(
-                    items = parsed.items,
-                    releaseTypes = parsed.releaseTypes,
+    private suspend fun searchArtistsRaw(cleanQuery: String): List<VerifiedArtistCandidate> =
+        InnerTubeSearchSupport.parseArtistSearchPage(
+            searchRawJson(
+                cacheKey = "ytm:artist-search:${TrackMatcher.normalized(cleanQuery)}",
+                cleanQuery = cleanQuery,
+                params = SearchFilter.ARTISTS.params,
+                label = "Artist search",
+            ),
+        )
+
+    private suspend fun searchAlbumsRaw(cleanQuery: String): RawAlbumSearchResult {
+        val parsed =
+            InnerTubeReleaseTypeParser.parseAlbumSearchPage(
+                searchRawJson(
+                    cacheKey = "ytm:album-search:${TrackMatcher.normalized(cleanQuery)}",
+                    cleanQuery = cleanQuery,
+                    params = SearchFilter.ALBUMS.params,
+                    label = "Album search",
+                ),
+            )
+        return RawAlbumSearchResult(
+            items = parsed.items,
+            releaseTypes = parsed.releaseTypes,
+        )
+    }
+
+    private suspend fun searchRawJson(
+        cacheKey: String,
+        cleanQuery: String,
+        params: String,
+        label: String,
+    ) = http.singleFlight(cacheKey) {
+        tracked {
+            val response =
+                client().search(
+                    client = YouTubeClient.WEB_REMIX,
+                    query = cleanQuery,
+                    params = params,
                 )
+            if (response.status.value !in HTTP_OK_START..HTTP_OK_END) {
+                throw CatalogUnavailableException("$label returned HTTP ${response.status.value}.")
             }
+            val body = response.bodyAsText()
+            if (body.length > MAX_CATALOG_JSON_BYTES) {
+                throw CatalogUnavailableException("$label response exceeded byte limit.")
+            }
+            Json.parseToJsonElement(body).jsonObject
         }
+    }
 
     override suspend fun trackArtists(videoId: String): List<CatalogArtistRef> {
         val cleanId = videoId.trim()

@@ -1,6 +1,8 @@
 package com.greenbugx.ansimuz.history
 
 import com.greenbugx.ansimuz.music.MusicProvider
+import com.greenbugx.ansimuz.music.MusicSearchAlbum
+import com.greenbugx.ansimuz.music.MusicSearchArtist
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.TrackPlayability
 import kotlinx.coroutines.Dispatchers
@@ -44,19 +46,17 @@ class SearchHistoryRepositoryTest {
 
         fun rawCount(): Int = synchronized(lock) { rows.size }
 
-        override fun observeTracks(limit: Int): Flow<List<SearchHistoryEntity>> =
+        override fun observeEntries(limit: Int): Flow<List<SearchHistoryEntity>> =
             snapshotFlow.map { all ->
-                all.filter { it.mediaType == SearchMediaType.SONG.id }.take(limit)
+                all.take(limit)
             }
 
-        override suspend fun trackSnapshot(limit: Int): List<SearchHistoryEntity> =
+        override suspend fun entriesSnapshot(limit: Int): List<SearchHistoryEntity> =
             synchronized(lock) {
-                sortedAllLocked()
-                    .filter { it.mediaType == SearchMediaType.SONG.id }
-                    .take(limit)
+                sortedAllLocked().take(limit)
             }
 
-        override suspend fun recordTrack(
+        override suspend fun recordEntry(
             entry: SearchHistoryEntity,
             maxEntries: Int,
         ) = synchronized(lock) {
@@ -388,12 +388,16 @@ class SearchHistoryRepositoryTest {
             )
             assertTrue(repo.recordTrackSelection(song("sharedId1", title = "Song Title")))
 
-            val songHistory = repo.recentTracksSnapshot()
-            assertEquals(1, songHistory.size)
-            assertEquals("song:ytmusic:sharedId1", songHistory.single().historyKey)
-            assertEquals(SearchMediaType.SONG, songHistory.single().mediaType)
+            val history = repo.recentEntriesSnapshot()
+            assertEquals(2, history.size)
+            assertEquals(
+                listOf("album:ytmusic:sharedId1", "song:ytmusic:sharedId1"),
+                history.map { it.historyKey },
+            )
+            assertEquals(SearchMediaType.ALBUM, history[0].mediaType)
+            assertEquals(SearchMediaType.SONG, history[1].mediaType)
 
-            // Future non-song entry converts cleanly to null in song-only replay helper.
+            // Non-song entry converts cleanly to null in song-only replay helper and converts to album model.
             val futureAlbumEntry =
                 SearchHistoryEntry(
                     historyKey = albumKey,
@@ -401,10 +405,94 @@ class SearchHistoryRepositoryTest {
                     provider = MusicProvider.YOUTUBE_MUSIC,
                     providerId = "sharedId1",
                     title = "Album Title",
+                    artists = listOf("Artist"),
+                    album = "2024",
                     selectedAtEpochMs = 9_000L,
                 )
             assertNull(futureAlbumEntry.toMusicSearchResult())
             assertFalse(futureAlbumEntry.isPlayable)
+            assertEquals("Album • Artist • 2024", futureAlbumEntry.toMusicSearchAlbum()?.descriptionDisplay)
+        }
+
+    @Test
+    fun recordArtistAndAlbumAndEpSelectionsPersistConvertAndBumpOnRevisit() =
+        runBlocking {
+            val store = FakeSearchHistoryStore()
+            var now = 1_000L
+            val repo =
+                SearchHistoryRepository(
+                    store = store,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    clock = { now },
+                )
+
+            assertFalse(repo.recordArtistSelection(MusicSearchArtist("", "No Id")))
+            assertFalse(repo.recordAlbumSelection(MusicSearchAlbum("", "No Id")))
+
+            assertTrue(
+                repo.recordArtistSelection(
+                    MusicSearchArtist(
+                        artistId = "UC_sza",
+                        name = "SZA",
+                        description = "9.85 crore monthly listeners",
+                        artworkUrl = "https://img.example/sza.jpg",
+                    ),
+                ),
+            )
+            now = 2_000L
+            assertTrue(
+                repo.recordAlbumSelection(
+                    MusicSearchAlbum(
+                        albumId = "MPREb_sos",
+                        title = "SOS",
+                        releaseType = "Album",
+                        artists = listOf("SZA"),
+                        year = "2022",
+                        artworkUrl = "https://img.example/sos.jpg",
+                    ),
+                ),
+            )
+            now = 3_000L
+            assertTrue(
+                repo.recordAlbumSelection(
+                    MusicSearchAlbum(
+                        albumId = "MPREb_mdm",
+                        title = "My Dear Melancholy,",
+                        releaseType = "EP",
+                        artists = listOf("The Weeknd"),
+                        year = "2018",
+                        artworkUrl = "https://img.example/mdm.jpg",
+                    ),
+                ),
+            )
+            now = 4_000L
+            assertTrue(repo.recordTrackSelection(song("vid_snooze", title = "Snooze")))
+
+            val entries = repo.recentEntriesSnapshot()
+            assertEquals(
+                listOf(
+                    "song:ytmusic:vid_snooze",
+                    "ep:ytmusic:MPREb_mdm",
+                    "album:ytmusic:MPREb_sos",
+                    "artist:ytmusic:UC_sza",
+                ),
+                entries.map { it.historyKey },
+            )
+
+            val artistEntry = entries[3].toMusicSearchArtist()!!
+            assertEquals("SZA", artistEntry.name)
+            assertEquals("9.85 crore monthly listeners", artistEntry.description)
+            val albumEntry = entries[2].toMusicSearchAlbum()!!
+            assertEquals("Album • SZA • 2022", albumEntry.descriptionDisplay)
+            val epEntry = entries[1].toMusicSearchAlbum()!!
+            assertEquals("EP • The Weeknd • 2018", epEntry.descriptionDisplay)
+
+            // Reopening Artist from Search History bumps it to the top without duplicating entries.
+            now = 5_000L
+            assertTrue(repo.bumpEntry(entries[3]))
+            val bumped = repo.recentEntriesSnapshot()
+            assertEquals(4, bumped.size)
+            assertEquals("artist:ytmusic:UC_sza", bumped.first().historyKey)
         }
 
     @Test

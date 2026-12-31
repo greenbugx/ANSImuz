@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -39,6 +41,8 @@ import com.greenbugx.ansimuz.music.MusicArtist
 import com.greenbugx.ansimuz.music.MusicCatalogTrack
 import com.greenbugx.ansimuz.music.MusicPlaylist
 import com.greenbugx.ansimuz.music.MusicProvider
+import com.greenbugx.ansimuz.music.MusicSearchAlbum
+import com.greenbugx.ansimuz.music.MusicSearchArtist
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.TrackPlayability
 import com.greenbugx.ansimuz.playback.PlaybackConnectionState
@@ -70,6 +74,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -192,31 +197,16 @@ class AnsimuzUiTest {
 
     @Test
     fun searchScreenShowsHistoryWhenEmptyQueryIsolatesDeleteClicksAndHidesDuringSearch() {
-        val h1 =
-            SearchHistoryEntry(
-                historyKey = "song:ytmusic:v1",
-                mediaType = SearchMediaType.SONG,
-                provider = MusicProvider.YOUTUBE_MUSIC,
-                providerId = "v1",
-                title = "Circles",
-                artists = listOf("Post Malone"),
-                sourceUrl = "https://www.youtube.com/watch?v=v1",
-                selectedAtEpochMs = 2_000L,
+        var screenState by
+            mutableStateOf(
+                SearchUiState(
+                    query = "",
+                    history = searchHistoryTestFixture(),
+                ),
             )
-        val h2 =
-            SearchHistoryEntry(
-                historyKey = "song:ytmusic:v2",
-                mediaType = SearchMediaType.SONG,
-                provider = MusicProvider.YOUTUBE_MUSIC,
-                providerId = "v2",
-                title = "No Art Song",
-                artists = emptyList(),
-                artworkUrl = null,
-                sourceUrl = "https://www.youtube.com/watch?v=v2",
-                selectedAtEpochMs = 1_000L,
-            )
-        var screenState by mutableStateOf(SearchUiState(query = "", history = listOf(h1, h2)))
         var playedHistoryKey: String? = null
+        var openedArtistId: String? = null
+        var openedAlbumId: String? = null
         var removedHistoryKey: String? = null
 
         composeRule.setContent {
@@ -227,6 +217,8 @@ class AnsimuzUiTest {
                     onSubmit = {},
                     onProviderChange = {},
                     onPlayResult = {},
+                    onOpenArtist = { openedArtistId = it },
+                    onOpenAlbum = { openedAlbumId = it },
                     onQueueResult = {},
                     onPlayHistoryItem = { playedHistoryKey = it.historyKey },
                     onRemoveHistoryItem = {
@@ -241,19 +233,36 @@ class AnsimuzUiTest {
             }
         }
 
-        // Empty query with history shows "Search history" + entries.
+        // Empty query with history shows "Search history" + Artist, EP, Album, and Song entries.
         composeRule.onNodeWithText("Search history").assertIsDisplayed()
+        composeRule.onNodeWithText("9.85 crore monthly listeners").assertIsDisplayed()
+        composeRule.onNodeWithText("EP • The Weeknd • 2018").assertIsDisplayed()
+        composeRule.onNodeWithText("Album • SZA • 2022").assertIsDisplayed()
         composeRule.onNodeWithText("Circles").assertIsDisplayed()
         composeRule.onNodeWithText("Post Malone").assertIsDisplayed()
         composeRule.onNodeWithText("No Art Song").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Unavailable").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
 
-        // Tapping delete ("×") removes only that entry and must NEVER trigger playback.
+        // Clicking Artist / EP / Album in Search history opens their screens without triggering playback.
+        composeRule.onNodeWithText("9.85 crore monthly listeners").performClick()
+        assertEquals("UC_sza", openedArtistId)
+        composeRule.onNodeWithText("EP • The Weeknd • 2018").performClick()
+        assertEquals("MPREb_mdm", openedAlbumId)
+        composeRule.onNodeWithText("Album • SZA • 2022").performClick()
+        assertEquals("MPREb_sos", openedAlbumId)
+        assertEquals(null, playedHistoryKey)
+
+        // Tapping delete ("×") removes only that entry and must NEVER trigger playback or navigation.
+        openedArtistId = null
+        openedAlbumId = null
         composeRule
             .onNodeWithContentDescription("Remove Circles from search history")
             .assertIsDisplayed()
             .performClick()
         assertEquals("song:ytmusic:v1", removedHistoryKey)
         assertEquals(null, playedHistoryKey)
+        assertEquals(null, openedArtistId)
+        assertEquals(null, openedAlbumId)
         composeRule.onNodeWithText("Circles").assertDoesNotExist()
         composeRule.onNodeWithText("No Art Song").assertIsDisplayed()
 
@@ -281,6 +290,163 @@ class AnsimuzUiTest {
         }
         composeRule.onNodeWithText("Find music").assertIsDisplayed()
         composeRule.onAllNodesWithText("Search history").fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+    }
+
+    private fun searchHistoryTestFixture(): List<SearchHistoryEntry> =
+        listOf(
+            SearchHistoryEntry(
+                historyKey = "artist:ytmusic:UC_sza",
+                mediaType = SearchMediaType.ARTIST,
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "UC_sza",
+                title = "SZA",
+                album = "9.85 crore monthly listeners",
+                selectedAtEpochMs = 4_000L,
+            ),
+            SearchHistoryEntry(
+                historyKey = "ep:ytmusic:MPREb_mdm",
+                mediaType = SearchMediaType.EP,
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "MPREb_mdm",
+                title = "My Dear Melancholy,",
+                artists = listOf("The Weeknd"),
+                album = "2018",
+                selectedAtEpochMs = 3_000L,
+            ),
+            SearchHistoryEntry(
+                historyKey = "album:ytmusic:MPREb_sos",
+                mediaType = SearchMediaType.ALBUM,
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "MPREb_sos",
+                title = "SOS",
+                artists = listOf("SZA"),
+                album = "2022",
+                selectedAtEpochMs = 2_500L,
+            ),
+            SearchHistoryEntry(
+                historyKey = "song:ytmusic:v1",
+                mediaType = SearchMediaType.SONG,
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "v1",
+                title = "Circles",
+                artists = listOf("Post Malone"),
+                sourceUrl = "https://www.youtube.com/watch?v=v1",
+                selectedAtEpochMs = 2_000L,
+            ),
+            SearchHistoryEntry(
+                historyKey = "song:ytmusic:v2",
+                mediaType = SearchMediaType.SONG,
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                providerId = "v2",
+                title = "No Art Song",
+                artists = emptyList(),
+                artworkUrl = null,
+                sourceUrl = "https://www.youtube.com/watch?v=v2",
+                selectedAtEpochMs = 1_000L,
+            ),
+        )
+
+    @Test
+    fun searchScreenShowsArtistsAlbumsEpsAndOpensTargets() {
+        var openedArtistId: String? = null
+        var openedAlbumId: String? = null
+        var playedTrackId: String? = null
+        val szaArtist =
+            MusicSearchArtist(
+                artistId = "UC_sza",
+                name = "SZA",
+                description = "9.85 crore monthly listeners",
+            )
+        val saturnEp =
+            MusicSearchAlbum(
+                albumId = "MPREb_saturn",
+                title = "Saturn",
+                releaseType = "EP",
+                artists = listOf("SZA"),
+                year = "2024",
+            )
+        val sosAlbum =
+            MusicSearchAlbum(
+                albumId = "MPREb_sos",
+                title = "SOS",
+                releaseType = "Album",
+                artists = listOf("SZA"),
+                year = "2022",
+            )
+        val snoozeSong =
+            MusicSearchResult(
+                providerId = "vid_snooze",
+                provider = MusicProvider.YOUTUBE_MUSIC,
+                title = "Snooze",
+                artists = listOf("SZA"),
+                album = "SOS",
+                sourceUrl = "https://www.youtube.com/watch?v=vid_snooze",
+                playability = TrackPlayability.PLAYABLE,
+            )
+        var screenState by
+            mutableStateOf(
+                SearchUiState(
+                    query = "SZA",
+                    hasSearched = true,
+                    artistResults = listOf(szaArtist),
+                    albumResults = listOf(saturnEp, sosAlbum),
+                    results = listOf(snoozeSong),
+                ),
+            )
+
+        composeRule.setContent {
+            AnsimuzTheme {
+                SearchScreen(
+                    state = screenState,
+                    onQueryChange = {},
+                    onSubmit = {},
+                    onProviderChange = {},
+                    onPlayResult = { playedTrackId = it.providerId },
+                    onOpenArtist = { openedArtistId = it },
+                    onOpenAlbum = { openedAlbumId = it },
+                    onQueueResult = {},
+                    bottomPadding = PaddingValues(0.dp),
+                )
+            }
+        }
+
+        // Section headers must not exist in the unified mixed search feed.
+        composeRule.onNodeWithText("Artists").assertDoesNotExist()
+        composeRule.onNodeWithText("Albums & EP's").assertDoesNotExist()
+        composeRule.onNodeWithText("Songs").assertDoesNotExist()
+
+        // For an artist query ("SZA"), verified Artist comes first, followed by Songs, then Albums/EPs.
+        val artistTop = composeRule.onNodeWithText("9.85 crore monthly listeners").getUnclippedBoundsInRoot().top
+        val songTop = composeRule.onNodeWithText("Snooze").getUnclippedBoundsInRoot().top
+        val epTop = composeRule.onNodeWithText("EP • SZA • 2024").getUnclippedBoundsInRoot().top
+        val albumTop = composeRule.onNodeWithText("Album • SZA • 2022").getUnclippedBoundsInRoot().top
+        assertTrue(artistTop < songTop)
+        assertTrue(songTop < epTop)
+        assertTrue(epTop < albumTop)
+
+        composeRule.onNodeWithText("9.85 crore monthly listeners").performClick()
+        assertEquals("UC_sza", openedArtistId)
+        composeRule.onNodeWithText("EP • SZA • 2024").performClick()
+        assertEquals("MPREb_saturn", openedAlbumId)
+        composeRule.onNodeWithText("Snooze").performClick()
+        assertEquals("vid_snooze", playedTrackId)
+
+        // When searching exact Album + Artist ("SOS SZA"), the matching Album ranks at the very top.
+        composeRule.runOnIdle {
+            screenState =
+                screenState.copy(
+                    query = "SOS SZA",
+                )
+        }
+        val sosTopAfterQuery = composeRule.onNodeWithText("Album • SZA • 2022").getUnclippedBoundsInRoot().top
+        val songTopAfterQuery = composeRule.onNodeWithText("Snooze").getUnclippedBoundsInRoot().top
+        val artistTopAfterQuery =
+            composeRule
+                .onNodeWithText("9.85 crore monthly listeners")
+                .getUnclippedBoundsInRoot()
+                .top
+        assertTrue(sosTopAfterQuery < songTopAfterQuery)
+        assertTrue(songTopAfterQuery < artistTopAfterQuery)
     }
 
     private fun artistAlbumPlaylistFixture(): Triple<MusicArtist, MusicAlbum, MusicPlaylist> {
@@ -981,5 +1147,60 @@ class AnsimuzUiTest {
         assertTrue(composeRule.onAllNodesWithText("Collab Tape").fetchSemanticsNodes().size <= 1)
         composeRule.onAllNodesWithText("Artist Two").onLast().performClick()
         assertEquals(CatalogArtistRef("Artist Two", "UC_TWO", "https://img.example/two.jpg"), pickedArtist)
+    }
+
+    @Test
+    fun songOptionsMenuDisplaysRemoveFromCacheAndGreysOutAfterClearingCache() {
+        var cachedIds by mutableStateOf(setOf("vid_cached"))
+        var removedId: String? = null
+        val cachedSong = playableResult("vid_cached", "Snooze")
+        val state =
+            SearchUiState(
+                query = "SZA",
+                hasSearched = true,
+                results = listOf(cachedSong),
+            )
+
+        composeRule.setContent {
+            AnsimuzTheme {
+                SearchScreen(
+                    state = state,
+                    onQueryChange = {},
+                    onSubmit = {},
+                    onProviderChange = {},
+                    onPlayResult = {},
+                    isResultCached = { it.providerId in cachedIds },
+                    onRemoveResultFromCache = { result ->
+                        val id = result.providerId ?: return@SearchScreen
+                        removedId = id
+                        cachedIds = cachedIds - id
+                    },
+                    onQueueResult = {},
+                    bottomPadding = PaddingValues(0.dp),
+                )
+            }
+        }
+
+        // Open options for cached song -> "Remove from cache" is enabled and clears cache on click.
+        composeRule.onNodeWithContentDescription("Options for Snooze").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText("Remove from cache")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals("vid_cached", removedId)
+
+        // Re-opening options after removal keeps "Remove from cache" visible but disabled/non-clickable.
+        removedId = null
+        composeRule.onNodeWithContentDescription("Options for Snooze").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Add to queue").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Remove from cache")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .performClick()
+        assertNull(removedId)
     }
 }

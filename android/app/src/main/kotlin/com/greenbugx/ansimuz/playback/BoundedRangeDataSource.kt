@@ -8,6 +8,9 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import com.greenbugx.ansimuz.music.ResolvedAudioStream
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
@@ -30,9 +33,12 @@ internal class StreamHeadCache(
         val bytes: ByteArray,
         val totalLength: Long?,
         val expiresAtEpochSeconds: Long?,
+        val videoId: String? = null,
     )
 
     private val lock = Any()
+    private val _version = MutableStateFlow(0L)
+    val version: StateFlow<Long> = _version.asStateFlow()
 
     // accessOrder = true keeps entries ordered by access for LRU eviction.
     private val entries = LinkedHashMap<String, Entry>(maxEntries + 1, 0.75f, true)
@@ -52,6 +58,7 @@ internal class StreamHeadCache(
         bytes: ByteArray,
         totalLength: Long?,
         expiresAtEpochSeconds: Long?,
+        videoId: String? = null,
     ) {
         if (url.isBlank() || bytes.isEmpty()) return
         if (isExpired(expiresAtEpochSeconds)) return
@@ -63,17 +70,59 @@ internal class StreamHeadCache(
                     bytes = bytes,
                     totalLength = totalLength?.takeIf { it > 0L },
                     expiresAtEpochSeconds = expiresAtEpochSeconds,
+                    videoId = videoId?.trim()?.takeIf { it.isNotEmpty() },
                 )
             while (entries.size > maxEntries) {
                 val eldestKey = entries.entries.firstOrNull()?.key ?: break
                 entries.remove(eldestKey)
             }
+            _version.value++
         }
+    }
+
+    fun containsVideoOrUrls(
+        videoId: String,
+        urls: Collection<String> = emptyList(),
+    ): Boolean {
+        val cleanId = videoId.trim()
+        val urlSet = urls.filterTo(HashSet()) { it.isNotBlank() }
+        if (cleanId.isEmpty() && urlSet.isEmpty()) return false
+        return synchronized(lock) {
+            pruneExpiredLocked()
+            entries.values.any { entry ->
+                (cleanId.isNotEmpty() && entry.videoId == cleanId) || entry.url in urlSet
+            }
+        }
+    }
+
+    fun removeVideoAndUrls(
+        videoId: String,
+        urls: Collection<String> = emptyList(),
+    ): Int {
+        val cleanId = videoId.trim()
+        val urlSet = urls.filterTo(HashSet()) { it.isNotBlank() }
+        if (cleanId.isEmpty() && urlSet.isEmpty()) return 0
+        var removed = 0
+        synchronized(lock) {
+            val iterator = entries.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next().value
+                if ((cleanId.isNotEmpty() && entry.videoId == cleanId) || entry.url in urlSet) {
+                    iterator.remove()
+                    removed++
+                }
+            }
+            if (removed > 0) {
+                _version.value++
+            }
+        }
+        return removed
     }
 
     fun clear() =
         synchronized(lock) {
             entries.clear()
+            _version.value++
         }
 
     fun size(): Int = synchronized(lock) { entries.size }
@@ -186,6 +235,7 @@ internal object StreamHeadPrefetcher {
                 bytes = bytes,
                 totalLength = resolvedTotal,
                 expiresAtEpochSeconds = stream.expiresAtEpochSeconds,
+                videoId = stream.videoId,
             )
             true
         } catch (_: Throwable) {

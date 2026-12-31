@@ -2537,6 +2537,85 @@ class HomeFeedRepositoryTest {
             assertEquals(listOf("MPREb_deep_ep_1", "MPREb_deep_ep_2"), albumIdsOf(stale.getJSONArray("eps")))
         }
 
+    @Test
+    fun searchJsonCachesInRoomRefinesAlbumTypesAndFallsBackWhenOffline() =
+        runBlocking {
+            val store = FakeStore()
+            var now = 100_000L
+            var shouldFail = false
+            store.upsertAlbumCache(
+                AlbumCacheEntity(
+                    albumId = "MPREb_bundle",
+                    payloadJson = playableAlbumJson("MPREb_bundle", "Two Track", "EP", List(2) { 3L * 60_000L }),
+                    fetchedAtEpochMs = now,
+                    expiresAtEpochMs = now + HomeFeedRepository.ALBUM_CACHE_TTL_MS,
+                ),
+            )
+            store.upsertAlbumCache(
+                AlbumCacheEntity(
+                    albumId = "MPREb_cached_ep",
+                    payloadJson = playableAlbumJson("MPREb_cached_ep", "Cached EP", "Album", List(5) { 3L * 60_000L }),
+                    fetchedAtEpochMs = now,
+                    expiresAtEpochMs = now + HomeFeedRepository.ALBUM_CACHE_TTL_MS,
+                ),
+            )
+            val catalog =
+                FakeCatalog().apply {
+                    searchHandler = { _, _ ->
+                        if (shouldFail) throw IllegalStateException("offline")
+                        """
+                        {
+                          "ok":true,"query":"sza","provider":"ytmusic",
+                          "results":[{"providerId":"v1","provider":"ytmusic","title":"Snooze","artists":["SZA"],"sourceUrl":"https://www.youtube.com/watch?v=v1","playability":"PLAYABLE"}],
+                          "artists":[{"artistId":"UC_sza","name":"SZA","description":"9.85 crore monthly listeners","artworkUrl":"https://cdn.example/sza.jpg"}],
+                          "albums":[
+                            {"albumId":"MPREb_bundle","title":"Two Track","releaseType":"EP","artists":["SZA"],"year":"2025"},
+                            {"albumId":"MPREb_cached_ep","title":"Cached EP","releaseType":"Album","artists":["SZA"],"year":"2024"},
+                            {"albumId":"MPREb_uncached_alb","title":"SOS","releaseType":"Album","artists":["SZA"],"year":"2022"}
+                          ],
+                          "items":[
+                            {"kind":"artist","artistId":"UC_sza","name":"SZA","description":"9.85 crore monthly listeners"},
+                            {"kind":"song","providerId":"v1","provider":"ytmusic","title":"Snooze","artists":["SZA"],"sourceUrl":"https://www.youtube.com/watch?v=v1","playability":"PLAYABLE"},
+                            {"kind":"album","albumId":"MPREb_bundle","title":"Two Track","releaseType":"EP","artists":["SZA"],"year":"2025"},
+                            {"kind":"album","albumId":"MPREb_cached_ep","title":"Cached EP","releaseType":"Album","artists":["SZA"],"year":"2024"},
+                            {"kind":"album","albumId":"MPREb_uncached_alb","title":"SOS","releaseType":"Album","artists":["SZA"],"year":"2022"}
+                          ]
+                        }
+                        """.trimIndent()
+                    }
+                }
+            val repository = repo(store, catalog = catalog, clock = { now })
+
+            val first = JSONObject(repository.searchJson("  SZA  ", 20))
+            assertEquals(1, catalog.searchCalls)
+            assertEquals(0, catalog.albumJsonCalls)
+            val albums = first.getJSONArray("albums")
+            // 2-track bundle dropped locally as Single; Cached EP refined to EP; uncached album kept.
+            assertEquals(listOf("MPREb_cached_ep", "MPREb_uncached_alb"), albumIdsOf(albums))
+            assertEquals("EP", albums.getJSONObject(0).getString("releaseType"))
+            assertEquals("Album", albums.getJSONObject(1).getString("releaseType"))
+            val items = first.getJSONArray("items")
+            assertEquals(
+                listOf("artist", "song", "album", "album"),
+                (0 until items.length()).map { items.getJSONObject(it).getString("kind") },
+            )
+            assertEquals("EP", items.getJSONObject(2).getString("releaseType"))
+            assertEquals("MPREb_uncached_alb", items.getJSONObject(3).getString("albumId"))
+
+            // Repeated search hits Room cache with 0 network requests.
+            now += 10_000L
+            val cachedHit = JSONObject(repository.searchJson("sza", 20))
+            assertEquals(first.toString(), cachedHit.toString())
+            assertEquals(1, catalog.searchCalls)
+
+            // Offline after TTL expiry returns stale Room cache cleanly.
+            now += SearchFeedSupport.SEARCH_CACHE_TTL_MS + 1L
+            shouldFail = true
+            val staleHit = JSONObject(repository.searchJson("sza", 20))
+            assertEquals(listOf("MPREb_cached_ep", "MPREb_uncached_alb"), albumIdsOf(staleHit.getJSONArray("albums")))
+            assertEquals(4, staleHit.getJSONArray("items").length())
+        }
+
     private fun albumIdsOf(array: org.json.JSONArray): List<String> =
         (0 until array.length()).map { array.getJSONObject(it).getString("albumId") }
 }

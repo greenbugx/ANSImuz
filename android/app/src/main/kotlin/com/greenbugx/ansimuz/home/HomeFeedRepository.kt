@@ -118,6 +118,15 @@ class HomeFeedRepository internal constructor(
             coalesce = { key, block -> coalesce(key, block) },
         )
 
+    private val searchSupport =
+        SearchFeedSupport(
+            store = store,
+            catalog = catalog,
+            metrics = metrics,
+            clock = clock,
+            coalesce = { key, block -> coalesce(key, block) },
+        )
+
     private val failureLock = Any()
     private val failures = HashMap<String, FailureState>()
 
@@ -1575,6 +1584,11 @@ class HomeFeedRepository internal constructor(
     // Lazy album resolution and cache
 
     suspend fun getArtistJson(artistId: String): String = artistSupport.getArtistJson(artistId)
+
+    suspend fun searchJson(
+        query: String,
+        limit: Int,
+    ): String = searchSupport.searchJson(query, limit)
 
     suspend fun getArtistAlbumsJson(
         artistId: String,

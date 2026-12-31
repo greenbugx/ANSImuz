@@ -20,6 +20,7 @@ import com.greenbugx.ansimuz.music.stream.AudioStreamResolver
 import com.greenbugx.ansimuz.music.stream.InnerTubeXStreamResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
@@ -126,6 +127,9 @@ class MusicBackendClient internal constructor(
     /** Cached, single-flight recommendation provider for playback queue autoplay. */
     val queueRecommendations: QueueRecommendationProvider
         get() = queueRecommendationsRepo
+
+    val streamCacheVersion: StateFlow<Long>
+        get() = streamResolver.cacheVersion
 
     fun initialize(): CompletableFuture<ResolverStatus> = submit { resolverStatus() }
 
@@ -313,9 +317,43 @@ class MusicBackendClient internal constructor(
     ): CompletableFuture<ResolvedAudioStream> =
         resolveYouTubeStream(url = url, background = background, forceRefresh = true)
 
-    fun evictCachedStream(videoId: String) {
-        streamResolver.evict(videoId)
+    fun isSongCached(
+        videoId: String?,
+        sourceUrl: String? = null,
+    ): Boolean {
+        val cleanId = resolveVideoId(videoId, sourceUrl) ?: return false
+        return streamResolver.isCached(cleanId)
     }
+
+    fun cachedStreamUrls(
+        videoId: String?,
+        sourceUrl: String? = null,
+    ): List<String> {
+        val cleanId = resolveVideoId(videoId, sourceUrl) ?: return emptyList()
+        return streamResolver.cachedUrls(cleanId)
+    }
+
+    fun removeSongFromCache(
+        videoId: String?,
+        sourceUrl: String? = null,
+    ): List<String> {
+        val cleanId = resolveVideoId(videoId, sourceUrl) ?: return emptyList()
+        val urls = streamResolver.cachedUrls(cleanId)
+        streamResolver.evict(cleanId)
+        catalog.evictSongAbout(cleanId)
+        return urls
+    }
+
+    fun evictCachedStream(videoId: String) {
+        removeSongFromCache(videoId)
+    }
+
+    private fun resolveVideoId(
+        videoId: String?,
+        sourceUrl: String?,
+    ): String? =
+        videoId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sourceUrl?.let(InnerTubeXStreamResolver::videoIdFromUrl)
 
     private fun safeDebugLog(message: String) {
         try {
@@ -357,7 +395,7 @@ class MusicBackendClient internal constructor(
             if (providerId.trim().lowercase() != "ytmusic") {
                 errorEnvelope("UnsupportedProviderError", "Only YouTube Music search is supported.")
             } else {
-                catalog.searchJson(query, limit)
+                homeFeed.searchJson(query, limit)
             }
         }
 

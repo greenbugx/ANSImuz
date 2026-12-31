@@ -118,6 +118,72 @@ data class MusicSearchResult(
 }
 
 /**
+ * Normalized artist match returned alongside track search results.
+ */
+@Immutable
+data class MusicSearchArtist(
+    val artistId: String,
+    val name: String,
+    val description: String? = null,
+    val artworkUrl: String? = null,
+)
+
+/**
+ * Normalized Album or EP match returned alongside track search results.
+ */
+@Immutable
+data class MusicSearchAlbum(
+    val albumId: String,
+    val title: String,
+    val releaseType: String = "Album",
+    val artists: List<String> = emptyList(),
+    val year: String? = null,
+    val artworkUrl: String? = null,
+) {
+    val artistDisplay: String
+        get() = artists.joinToString(", ")
+
+    val descriptionDisplay: String
+        get() =
+            listOfNotNull(
+                releaseType.takeIf { it.isNotBlank() },
+                artistDisplay.takeIf { it.isNotBlank() },
+                year?.takeIf { it.isNotBlank() },
+            ).joinToString(" • ")
+}
+
+/**
+ * Unified mixed search item displayed in score order without section silos.
+ */
+sealed interface MusicSearchFeedItem {
+    val stableKey: String
+
+    @Immutable
+    data class Artist(
+        val artist: MusicSearchArtist,
+    ) : MusicSearchFeedItem {
+        override val stableKey: String
+            get() = "artist:${artist.artistId}"
+    }
+
+    @Immutable
+    data class Album(
+        val album: MusicSearchAlbum,
+    ) : MusicSearchFeedItem {
+        override val stableKey: String
+            get() = "album:${album.albumId}"
+    }
+
+    @Immutable
+    data class Song(
+        val song: MusicSearchResult,
+    ) : MusicSearchFeedItem {
+        override val stableKey: String
+            get() = "song:${song.provider.id}:${song.providerId ?: song.title}:${song.artistDisplay}"
+    }
+}
+
+/**
  * Immutable structured response returned by [MusicSearchClient.searchTracks].
  *
  * An ordinary empty result set is represented as [isSuccess] `== true` with
@@ -128,6 +194,9 @@ data class MusicSearchResponse(
     val query: String,
     val provider: MusicProvider,
     val results: List<MusicSearchResult> = emptyList(),
+    val artistResults: List<MusicSearchArtist> = emptyList(),
+    val albumResults: List<MusicSearchAlbum> = emptyList(),
+    val mixedResults: List<MusicSearchFeedItem> = emptyList(),
     val resultCount: Int = results.size,
     val elapsedMs: Long = 0L,
     val normalizationMs: Long = 0L,

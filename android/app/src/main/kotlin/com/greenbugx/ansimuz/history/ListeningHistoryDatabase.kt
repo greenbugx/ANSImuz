@@ -565,6 +565,20 @@ interface ListeningHistoryDao {
 
     @Query(
         "SELECT * FROM search_history " +
+            "ORDER BY selectedAtEpochMs DESC, selectionSeq DESC " +
+            "LIMIT :limit",
+    )
+    fun observeAllSearchHistory(limit: Int): Flow<List<SearchHistoryEntity>>
+
+    @Query(
+        "SELECT * FROM search_history " +
+            "ORDER BY selectedAtEpochMs DESC, selectionSeq DESC " +
+            "LIMIT :limit",
+    )
+    suspend fun allSearchHistorySnapshot(limit: Int): List<SearchHistoryEntity>
+
+    @Query(
+        "SELECT * FROM search_history " +
             "WHERE mediaType = :mediaType " +
             "ORDER BY selectedAtEpochMs DESC, selectionSeq DESC " +
             "LIMIT :limit",

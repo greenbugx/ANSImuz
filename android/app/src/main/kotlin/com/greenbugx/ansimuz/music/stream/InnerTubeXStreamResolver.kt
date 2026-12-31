@@ -22,6 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -74,6 +77,8 @@ class InnerTubeXStreamResolver internal constructor(
     private var extractor: InnerTubeExtractor? = null
 
     private val cache = ConcurrentHashMap<StreamCacheKey, CachedStreamEntry>()
+    private val _cacheVersion = MutableStateFlow(0L)
+    override val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
     private val flights = HashMap<StreamCacheKey, Deferred<ResolvedAudioStream>>()
     private val flightGeneration = AtomicLong()
     private val minValidGenerationByVideo = ConcurrentHashMap<String, Long>()
@@ -252,6 +257,7 @@ class InnerTubeXStreamResolver internal constructor(
                     )
                 }
             }
+            _cacheVersion.value++
         }
         return resolved
     }
@@ -286,11 +292,45 @@ class InnerTubeXStreamResolver internal constructor(
         }
     }
 
+    override fun isCached(videoId: String): Boolean {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return false
+        var hit = false
+        for (quality in EffectiveAudioQuality.entries) {
+            val key = StreamCacheKey(videoId = cleanId, quality = quality)
+            val entry = cache[key] ?: continue
+            if (isExpired(entry.stream)) {
+                cache.remove(key, entry)
+            } else {
+                hit = true
+            }
+        }
+        return hit
+    }
+
+    override fun cachedUrls(videoId: String): List<String> {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return emptyList()
+        return EffectiveAudioQuality.entries
+            .mapNotNull { quality ->
+                cache[StreamCacheKey(videoId = cleanId, quality = quality)]
+                    ?.stream
+                    ?.url
+                    ?.takeIf { it.isNotBlank() }
+            }.distinct()
+    }
+
     override fun evict(videoId: String) {
         val cleanId = videoId.trim()
         minValidGenerationByVideo[cleanId] = flightGeneration.incrementAndGet()
+        var removed = false
         for (quality in EffectiveAudioQuality.entries) {
-            cache.remove(StreamCacheKey(videoId = cleanId, quality = quality))
+            if (cache.remove(StreamCacheKey(videoId = cleanId, quality = quality)) != null) {
+                removed = true
+            }
+        }
+        if (removed) {
+            _cacheVersion.value++
         }
     }
 
@@ -310,6 +350,7 @@ class InnerTubeXStreamResolver internal constructor(
 
     fun close() {
         cache.clear()
+        _cacheVersion.value++
         flights.clear()
         minValidGenerationByVideo.clear()
         extractor = null

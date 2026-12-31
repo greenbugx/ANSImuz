@@ -1,8 +1,15 @@
 package com.greenbugx.ansimuz.music.catalog
 
 import com.greenbugx.ansimuz.core.network.BackendHttp
+import com.greenbugx.ansimuz.music.MusicProvider
+import com.greenbugx.ansimuz.music.MusicSearchAlbum
+import com.greenbugx.ansimuz.music.MusicSearchArtist
+import com.greenbugx.ansimuz.music.MusicSearchResult
+import com.greenbugx.ansimuz.music.SearchResultRanker
+import com.greenbugx.ansimuz.music.TrackPlayability
 import com.greenbugx.ansimuz.music.monochrome.MonochromeAlbum
 import com.metrolist.innertubex.pages.AlbumItem
+import com.metrolist.innertubex.pages.ArtistItem
 import com.metrolist.innertubex.pages.ArtistRef
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -13,8 +20,10 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -546,4 +555,303 @@ class InnerTubeReleaseTypeParserTest {
           }
         }
         """.trimIndent()
+
+    @Test
+    fun innerTubeSearchSupportFormatsArtistsDropsSinglesAndRanksAlbums() {
+        assertEquals(
+            "9.85 crore monthly listeners",
+            InnerTubeSearchSupport.formatArtistDescription("Artist • 9.85\u00A0crore monthly audience"),
+        )
+        assertEquals(
+            "6.72K subscribers",
+            InnerTubeSearchSupport.formatArtistDescription("Artist • 6.72K subscribers"),
+        )
+
+        val cached = mutableListOf<Triple<String, String, String?>>()
+        val artists =
+            InnerTubeSearchSupport.buildArtistResultsJson(
+                artists =
+                    listOf(
+                        ArtistItem(
+                            "UC_sza",
+                            "SZA",
+                            "https://cdn.example/sza.jpg",
+                            "Artist • 9.85 crore monthly audience",
+                        ),
+                        ArtistItem(
+                            "UC_other",
+                            "Doja Cat",
+                            "https://cdn.example/doja.jpg",
+                            "Artist • 24 crore monthly audience",
+                        ),
+                    ),
+                query = "SZA",
+            ) { name, id, art -> cached.add(Triple(name, id, art)) }
+        assertEquals(1, artists.size)
+        assertEquals("UC_sza", artists[0].getString("artistId"))
+        assertEquals("9.85 crore monthly listeners", artists[0].getString("description"))
+        assertEquals(1, cached.size)
+
+        val albums =
+            InnerTubeSearchSupport.buildAlbumResultsJson(
+                items =
+                    listOf(
+                        AlbumItem("MPREb_single", "Solo Single", "", listOf(ArtistRef("SZA", "UC_sza")), 2025),
+                        AlbumItem("MPREb_ep", "Saturn", "", listOf(ArtistRef("SZA", "UC_sza")), 2024),
+                        AlbumItem("MPREb_alb", "SOS", "", listOf(ArtistRef("SZA", "UC_sza")), 2022),
+                    ),
+                releaseTypes = mapOf("MPREb_single" to "SINGLE", "MPREb_ep" to "EP", "MPREb_alb" to "ALBUM"),
+                query = "Saturn",
+            )
+        assertEquals(listOf("MPREb_ep", "MPREb_alb"), albums.map { it.getString("albumId") })
+        assertEquals("EP", albums[0].getString("releaseType"))
+        assertEquals("Album", albums[1].getString("releaseType"))
+    }
+
+    @Test
+    fun parseArtistSearchPageFiltersUnverifiedUserChannelsFansAndGimmicks() {
+        val parsed =
+            InnerTubeSearchSupport.parseArtistSearchPage(
+                Json.parseToJsonElement(mixedArtistSearchJson()).jsonObject,
+            )
+        assertEquals(6, parsed.size)
+
+        // Official artist with monthly audience passes; fan/tribute accounts are dropped.
+        val vkieVerified =
+            InnerTubeSearchSupport.buildVerifiedArtistResultsJson(parsed, "vkie") { _, _, _ -> }
+        assertEquals(listOf("UC_vkie_oac"), vkieVerified.map { it.getString("artistId") })
+        assertEquals("84.4K monthly listeners", vkieVerified[0].getString("description"))
+
+        // User-channel profile is strictly rejected even with 3.01 crore subscribers.
+        val trapRejected =
+            InnerTubeSearchSupport.buildVerifiedArtistResultsJson(parsed, "Trap Nation") { _, _, _ -> }
+        assertTrue(trapRejected.isEmpty())
+
+        // Impersonator channel with 313 subscribers and no monthly listeners is rejected with zero fallback.
+        val fakeD4vdRejected =
+            InnerTubeSearchSupport.buildVerifiedArtistResultsJson(parsed, "d4vd") { _, _, _ -> }
+        assertTrue(fakeD4vdRejected.isEmpty())
+
+        // Exact-name legacy official artist >= 100K subscribers passes.
+        val lataLegacy =
+            InnerTubeSearchSupport.buildVerifiedArtistResultsJson(parsed, "Lata Mangeshkar") { _, _, _ -> }
+        assertEquals(listOf("UC_lata_legacy"), lataLegacy.map { it.getString("artistId") })
+    }
+
+    private fun mixedArtistSearchJson(): String {
+        val rows =
+            listOf(
+                artistRowJson(
+                    browseId = "UC_vkie_oac",
+                    name = "vkie",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 84.4K monthly audience",
+                ),
+                artistRowJson(
+                    browseId = "UC_vkie_fan",
+                    name = "vkie fan",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 189 subscribers",
+                ),
+                artistRowJson(
+                    browseId = "UC_trap_user",
+                    name = "Trap Nation",
+                    pageType = "MUSIC_PAGE_TYPE_USER_CHANNEL",
+                    subtitle = "Profile • 3.01 crore subscribers",
+                ),
+                artistRowJson(
+                    browseId = "UC_fake_d4vd",
+                    name = "d4vd",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 313 subscribers",
+                ),
+                artistRowJson(
+                    browseId = "UC_lata_legacy",
+                    name = "Lata Mangeshkar",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 12.9 lakh subscribers",
+                ),
+                artistRowJson(
+                    browseId = "UC_tribute_monthly",
+                    name = "vkie Tribute",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 50K monthly audience",
+                ),
+            ).joinToString(",")
+        return """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "musicShelfRenderer": {
+                              "contents": [$rows]
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+            """.trimIndent()
+    }
+
+    private fun artistRowJson(
+        browseId: String,
+        name: String,
+        pageType: String,
+        subtitle: String,
+    ): String =
+        """
+        {
+          "musicResponsiveListItemRenderer": {
+            "navigationEndpoint": {
+              "browseEndpoint": {
+                "browseId": "$browseId",
+                "browseEndpointContextSupportedConfigs": {
+                  "browseEndpointContextMusicConfig": { "pageType": "$pageType" }
+                }
+              }
+            },
+            "flexColumns": [
+              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "$name" } ] } } },
+              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "$subtitle" } ] } } }
+            ]
+          }
+        }
+        """.trimIndent()
+
+    @Test
+    fun searchResultRankerOrdersArtistSongsAndExactAlbumsAcrossQueries() {
+        val szaArtist = MusicSearchArtist("UC_sza", "SZA", "9.85 crore monthly listeners")
+        val weekndArtist = MusicSearchArtist("UC_wknd", "The Weeknd", "11 crore monthly listeners")
+        val snooze = playableSong("v_snooze", "Snooze", listOf("SZA"), "SOS")
+        val saturnSong = playableSong("v_saturn", "Saturn", listOf("SZA"), "Saturn")
+        val killBill = playableSong("v_kb", "Kill Bill", listOf("SZA"), "SOS")
+        val callOut = playableSong("v_con", "Call Out My Name", listOf("The Weeknd"), "My Dear Melancholy,")
+        val sosAlbum = MusicSearchAlbum("MPREb_sos", "SOS", "Album", listOf("SZA"), "2022")
+        val ctrlAlbum = MusicSearchAlbum("MPREb_ctrl", "Ctrl", "Album", listOf("SZA"), "2017")
+        val saturnEp = MusicSearchAlbum("MPREb_saturn", "Saturn", "EP", listOf("SZA"), "2024")
+        val mdmEp = MusicSearchAlbum("MPREb_mdm", "My Dear Melancholy,", "EP", listOf("The Weeknd"), "2018")
+
+        // Artist query: Artist -> Songs -> Albums/EPs.
+        val szaRanked =
+            SearchResultRanker.rankMixedItems(
+                query = "SZA",
+                songs = listOf(snooze, killBill),
+                artists = listOf(szaArtist),
+                albums = listOf(sosAlbum, ctrlAlbum),
+            )
+        assertEquals(
+            listOf(
+                "artist:UC_sza",
+                "song:ytmusic:v_snooze:SZA",
+                "song:ytmusic:v_kb:SZA",
+                "album:MPREb_sos",
+                "album:MPREb_ctrl",
+            ),
+            szaRanked.map { it.stableKey },
+        )
+
+        // Album + Artist query: Matching album ranks #1 before songs and artist.
+        val sosSzaRanked =
+            SearchResultRanker.rankMixedItems(
+                query = "SOS SZA",
+                songs = listOf(killBill, snooze),
+                artists = listOf(szaArtist),
+                albums = listOf(ctrlAlbum, sosAlbum),
+            )
+        assertEquals("album:MPREb_sos", sosSzaRanked.first().stableKey)
+
+        val ctrlSzaRanked =
+            SearchResultRanker.rankMixedItems(
+                query = "Ctrl SZA",
+                songs = listOf(killBill, snooze),
+                artists = listOf(szaArtist),
+                albums = listOf(sosAlbum, ctrlAlbum),
+            )
+        assertEquals("album:MPREb_ctrl", ctrlSzaRanked.first().stableKey)
+
+        // Exact EP title & EP + Artist queries place EP at #1.
+        val mdmExactRanked =
+            SearchResultRanker.rankMixedItems(
+                query = "My Dear Melancholy",
+                songs = listOf(callOut),
+                artists = listOf(weekndArtist),
+                albums = listOf(mdmEp),
+            )
+        assertEquals("album:MPREb_mdm", mdmExactRanked.first().stableKey)
+
+        val mdmArtistRanked =
+            SearchResultRanker.rankMixedItems(
+                query = "My Dear Melancholy The Weeknd",
+                songs = listOf(callOut),
+                artists = listOf(weekndArtist),
+                albums = listOf(mdmEp),
+            )
+        assertEquals("album:MPREb_mdm", mdmArtistRanked.first().stableKey)
+
+        // Shared song + EP title places song first and EP right after.
+        val saturnRanked =
+            SearchResultRanker.rankMixedItems(
+                query = "Saturn",
+                songs = listOf(saturnSong, killBill),
+                artists = emptyList(),
+                albums = listOf(saturnEp, sosAlbum),
+            )
+        assertEquals("song:ytmusic:v_saturn:SZA", saturnRanked[0].stableKey)
+        assertEquals("album:MPREb_saturn", saturnRanked[1].stableKey)
+
+        // Non-ASCII diacritics fold cleanly and buildUnifiedSearchPayload emits mixed JSON "items".
+        val (_, unifiedItems) =
+            InnerTubeSearchSupport.buildUnifiedSearchPayload(
+                query = "juz pozno vkie",
+                songResults =
+                    listOf(
+                        songJson("v_other", "Other", listOf("vkie")),
+                        songJson("v_juz", "JUŻ PÓŹNO", listOf("vkie")),
+                    ),
+                artistResults = emptyList(),
+                albumResults = emptyList(),
+                limit = 2,
+            )
+        assertFalse(unifiedItems.isEmpty())
+        assertEquals("song", unifiedItems[0].getString("kind"))
+        assertEquals("v_juz", unifiedItems[0].getString("providerId"))
+    }
+
+    private fun playableSong(
+        id: String,
+        title: String,
+        artists: List<String>,
+        album: String? = null,
+    ): MusicSearchResult =
+        MusicSearchResult(
+            providerId = id,
+            provider = MusicProvider.YOUTUBE_MUSIC,
+            title = title,
+            artists = artists,
+            album = album,
+            sourceUrl = "https://www.youtube.com/watch?v=$id",
+            playability = TrackPlayability.PLAYABLE,
+        )
+
+    private fun songJson(
+        id: String,
+        title: String,
+        artists: List<String>,
+    ): JSONObject =
+        JSONObject().apply {
+            put("providerId", id)
+            put("provider", "ytmusic")
+            put("title", title)
+            put("artists", JSONArray(artists))
+            put("sourceUrl", "https://www.youtube.com/watch?v=$id")
+            put("playability", "PLAYABLE")
+        }
 }

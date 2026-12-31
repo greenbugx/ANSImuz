@@ -14,8 +14,12 @@ import com.greenbugx.ansimuz.music.MusicAlbumSummary
 import com.greenbugx.ansimuz.music.MusicArtist
 import com.greenbugx.ansimuz.music.MusicPlaylist
 import com.greenbugx.ansimuz.music.MusicProvider
+import com.greenbugx.ansimuz.music.MusicSearchAlbum
+import com.greenbugx.ansimuz.music.MusicSearchArtist
+import com.greenbugx.ansimuz.music.MusicSearchFeedItem
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.ResolverStatus
+import com.greenbugx.ansimuz.music.SearchResultRanker
 
 enum class ThemePreference(
     val label: String,
@@ -106,9 +110,25 @@ data class SearchUiState(
     val isLoading: Boolean = false,
     val hasSearched: Boolean = false,
     val results: List<MusicSearchResult> = emptyList(),
+    val artistResults: List<MusicSearchArtist> = emptyList(),
+    val albumResults: List<MusicSearchAlbum> = emptyList(),
+    val mixedResults: List<MusicSearchFeedItem> = emptyList(),
     val errorMessage: String? = null,
     val history: List<SearchHistoryEntry> = emptyList(),
-)
+) {
+    fun effectiveMixedResults(): List<MusicSearchFeedItem> {
+        if (mixedResults.isNotEmpty()) return mixedResults
+        if (artistResults.isEmpty() && albumResults.isEmpty()) {
+            return results.map { MusicSearchFeedItem.Song(it) }
+        }
+        return SearchResultRanker.rankMixedItems(
+            query = query,
+            songs = results,
+            artists = artistResults,
+            albums = albumResults,
+        )
+    }
+}
 
 @Immutable
 data class ArtistUiState(

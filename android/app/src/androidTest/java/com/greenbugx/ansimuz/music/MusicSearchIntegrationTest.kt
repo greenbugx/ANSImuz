@@ -146,6 +146,49 @@ class MusicSearchIntegrationTest {
         assertEquals(TrackPlayability.METADATA_ONLY, spResp.results.single().playability)
         assertFalse(spResp.results.single().isPlayable)
         assertNull(spResp.results.single().toQueueEntry())
+
+        // Unified search parses Artists and Albums/EP's while dropping Singles.
+        nextJson.set(
+            """{"ok":true,"query":"sza","provider":"ytmusic",""" +
+                """"results":[{"providerId":"v1","provider":"ytmusic","title":"Snooze","artists":["SZA"],""" +
+                """"sourceUrl":"https://www.youtube.com/watch?v=v1","playability":"PLAYABLE"}],""" +
+                """"artists":[{"artistId":"UC_sza","name":"SZA","description":"9.85 crore monthly listeners",""" +
+                """"artworkUrl":"https://img.example/sza.jpg"}],""" +
+                """"albums":[{"albumId":"MPREb_saturn","title":"Saturn","releaseType":"EP",""" +
+                """"artists":["SZA"],"year":"2024","artworkUrl":"https://img.example/saturn.jpg"},""" +
+                """{"albumId":"MPREb_sos","title":"SOS","releaseType":"Album",""" +
+                """"artists":["SZA"],"year":"2022"},""" +
+                """{"albumId":"MPREb_drop","title":"Solo Cut","releaseType":"Single","artists":["SZA"]}]}""",
+        )
+        val unified = client.searchTracks("sza", MusicProvider.YOUTUBE_MUSIC).get(5L, TimeUnit.SECONDS)
+        assertTrue(unified.isSuccess)
+        assertEquals(1, unified.artistResults.size)
+        assertEquals("9.85 crore monthly listeners", unified.artistResults.single().description)
+        assertEquals(2, unified.albumResults.size)
+        assertEquals("EP • SZA • 2024", unified.albumResults[0].descriptionDisplay)
+        assertEquals("Album • SZA • 2022", unified.albumResults[1].descriptionDisplay)
+        assertEquals(
+            listOf("artist:UC_sza", "song:ytmusic:v1:SZA", "album:MPREb_saturn", "album:MPREb_sos"),
+            unified.mixedResults.map { it.stableKey },
+        )
+
+        // Explicit server-ranked "items" array preserves exact order and rejects Spotify playback.
+        nextJson.set(
+            """{"ok":true,"query":"sos sza","provider":"spotify",""" +
+                """"results":[{"providerId":"sp2","provider":"spotify","title":"Kill Bill","artists":["SZA"],""" +
+                """"sourceUrl":"https://open.spotify.com/track/sp2","playability":"PLAYABLE"}],""" +
+                """"items":[""" +
+                """{"kind":"album","albumId":"MPREb_sos","title":"SOS",""" +
+                """"releaseType":"Album","artists":["SZA"],"year":"2022"},""" +
+                """{"kind":"song","providerId":"sp2","provider":"spotify","title":"Kill Bill","artists":["SZA"],""" +
+                """"sourceUrl":"https://open.spotify.com/track/sp2","playability":"PLAYABLE"}]}""",
+        )
+        val rankedSpotify = client.searchTracks("sos sza", MusicProvider.SPOTIFY).get(5L, TimeUnit.SECONDS)
+        assertTrue(rankedSpotify.isSuccess)
+        assertEquals(2, rankedSpotify.mixedResults.size)
+        assertTrue(rankedSpotify.mixedResults[0] is MusicSearchFeedItem.Album)
+        val mixedSong = rankedSpotify.mixedResults[1] as MusicSearchFeedItem.Song
+        assertEquals(TrackPlayability.METADATA_ONLY, mixedSong.song.playability)
     }
 
     @Test

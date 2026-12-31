@@ -6,6 +6,8 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.greenbugx.ansimuz.music.MusicProvider
+import com.greenbugx.ansimuz.music.MusicSearchAlbum
+import com.greenbugx.ansimuz.music.MusicSearchArtist
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.TrackPlayability
 import kotlinx.coroutines.runBlocking
@@ -474,6 +476,26 @@ class RoomMigrationTest {
                     ),
                 )
                 repo1.removeEntry("song:ytmusic:yt25")
+                assertTrue(
+                    repo1.recordArtistSelection(
+                        MusicSearchArtist(
+                            artistId = "UC_room_artist",
+                            name = "Room Artist",
+                            description = "1M monthly listeners",
+                        ),
+                    ),
+                )
+                assertTrue(
+                    repo1.recordAlbumSelection(
+                        MusicSearchAlbum(
+                            albumId = "MPREb_room_ep",
+                            title = "Room EP",
+                            releaseType = "EP",
+                            artists = listOf("Room Artist"),
+                            year = "2024",
+                        ),
+                    ),
+                )
             }
         } finally {
             firstDb.close()
@@ -486,9 +508,13 @@ class RoomMigrationTest {
                     store = RoomSearchHistoryStore(reopenedDb.listeningHistoryDao()),
                 )
             runBlocking {
-                val restored = repo2.recentTracksSnapshot()
-                assertEquals(24, restored.size)
-                assertEquals("yt10", restored.first().providerId)
+                val restored = repo2.recentEntriesSnapshot()
+                assertEquals(25, restored.size)
+                assertEquals("ep:ytmusic:MPREb_room_ep", restored[0].historyKey)
+                assertEquals("artist:ytmusic:UC_room_artist", restored[1].historyKey)
+                assertEquals("EP • Room Artist • 2024", restored[0].toMusicSearchAlbum()?.descriptionDisplay)
+                assertEquals("1M monthly listeners", restored[1].toMusicSearchArtist()?.description)
+                assertEquals("yt10", restored[2].providerId)
                 assertTrue(restored.none { it.providerId == "yt25" })
                 assertTrue(restored.none { it.providerId == "yt1" })
             }

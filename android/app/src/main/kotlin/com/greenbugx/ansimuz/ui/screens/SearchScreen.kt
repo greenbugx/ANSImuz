@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -56,8 +57,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.greenbugx.ansimuz.history.SearchHistoryEntry
+import com.greenbugx.ansimuz.history.SearchMediaType
 import com.greenbugx.ansimuz.library.CustomPlaylist
 import com.greenbugx.ansimuz.music.MusicProvider
+import com.greenbugx.ansimuz.music.MusicSearchAlbum
+import com.greenbugx.ansimuz.music.MusicSearchArtist
+import com.greenbugx.ansimuz.music.MusicSearchFeedItem
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.SongAboutDetails
 import com.greenbugx.ansimuz.ui.components.AboutSongDialog
@@ -70,6 +75,7 @@ import com.greenbugx.ansimuz.ui.components.ErrorStateView
 import com.greenbugx.ansimuz.ui.components.LoadingStateView
 import com.greenbugx.ansimuz.ui.components.SongOptionsMenu
 import com.greenbugx.ansimuz.ui.components.StatusPill
+import com.greenbugx.ansimuz.ui.components.rememberRemoveFromCacheEnabled
 import com.greenbugx.ansimuz.ui.state.SearchUiState
 import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
 import com.greenbugx.ansimuz.ui.theme.LocalAnsimuzTypography
@@ -85,12 +91,22 @@ fun SearchScreen(
     onSubmit: () -> Unit,
     onProviderChange: (MusicProvider) -> Unit,
     onPlayResult: (MusicSearchResult) -> Unit,
+    onOpenArtist: (String) -> Unit = {},
+    onOpenAlbum: (String) -> Unit = {},
     onQueueResult: (MusicSearchResult) -> Unit,
     onPlayNextResult: (MusicSearchResult) -> Unit = {},
     onPlayHistoryItem: (SearchHistoryEntry) -> Unit = {},
+    onOpenHistoryArtist: (SearchHistoryEntry) -> Unit = { entry ->
+        entry.providerId?.takeIf { it.isNotBlank() }?.let(onOpenArtist)
+    },
+    onOpenHistoryAlbum: (SearchHistoryEntry) -> Unit = { entry ->
+        entry.providerId?.takeIf { it.isNotBlank() }?.let(onOpenAlbum)
+    },
     onRemoveHistoryItem: (SearchHistoryEntry) -> Unit = {},
     isResultLiked: (MusicSearchResult) -> Boolean = { false },
     onToggleResultLike: (MusicSearchResult) -> Unit = {},
+    isResultCached: (MusicSearchResult) -> Boolean = { false },
+    onRemoveResultFromCache: (MusicSearchResult) -> Unit = {},
     customPlaylists: List<CustomPlaylist> = emptyList(),
     onAddResultToCustomPlaylist: (CustomPlaylist, MusicSearchResult) -> Unit = { _, _ -> },
     onCreateCustomPlaylistWithResult: (String, Uri?, Int, MusicSearchResult) -> Unit = { _, _, _, _ -> },
@@ -219,7 +235,10 @@ fun SearchScreen(
                 state.errorMessage != null -> SearchBodyPhase.ERROR
                 !state.hasSearched && state.history.isNotEmpty() -> SearchBodyPhase.HISTORY
                 !state.hasSearched -> SearchBodyPhase.EMPTY_INITIAL
-                state.results.isEmpty() -> SearchBodyPhase.EMPTY_RESULTS
+                state.results.isEmpty() &&
+                    state.artistResults.isEmpty() &&
+                    state.albumResults.isEmpty() &&
+                    state.mixedResults.isEmpty() -> SearchBodyPhase.EMPTY_RESULTS
                 else -> SearchBodyPhase.RESULTS
             }
 
@@ -284,6 +303,8 @@ fun SearchScreen(
                             SearchHistoryRow(
                                 entry = entry,
                                 onPlay = { onPlayHistoryItem(entry) },
+                                onOpenArtist = { onOpenHistoryArtist(entry) },
+                                onOpenAlbum = { onOpenHistoryAlbum(entry) },
                                 onRemove = { onRemoveHistoryItem(entry) },
                             )
                         }
@@ -307,43 +328,23 @@ fun SearchScreen(
                     )
                 }
                 SearchBodyPhase.RESULTS -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding =
-                            PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 4.dp,
-                                bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        itemsIndexed(
-                            items = state.results,
-                            key = {
-                                idx,
-                                item,
-                                ->
-                                "${item.provider.id}:${item.providerId ?: item.title}:${item.artistDisplay}:$idx"
-                            },
-                            contentType = { _, _ -> "search_result" },
-                        ) { _, result ->
-                            SearchResultRow(
-                                result = result,
-                                liked = isResultLiked(result),
-                                customPlaylists = customPlaylists,
-                                onToggleLike = { onToggleResultLike(result) },
-                                onPlay = { onPlayResult(result) },
-                                onQueue = { onQueueResult(result) },
-                                onPlayNext = { onPlayNextResult(result) },
-                                onAddToCustomPlaylist = { playlist -> onAddResultToCustomPlaylist(playlist, result) },
-                                onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
-                                    onCreateCustomPlaylistWithResult(name, coverUri, gradientIndex, result)
-                                },
-                                onLoadSongAbout = onLoadSongAbout,
-                            )
-                        }
-                    }
+                    SearchResultsBody(
+                        state = state,
+                        isResultLiked = isResultLiked,
+                        isResultCached = isResultCached,
+                        customPlaylists = customPlaylists,
+                        onToggleResultLike = onToggleResultLike,
+                        onPlayResult = onPlayResult,
+                        onOpenArtist = onOpenArtist,
+                        onOpenAlbum = onOpenAlbum,
+                        onQueueResult = onQueueResult,
+                        onPlayNextResult = onPlayNextResult,
+                        onRemoveResultFromCache = onRemoveResultFromCache,
+                        onAddResultToCustomPlaylist = onAddResultToCustomPlaylist,
+                        onCreateCustomPlaylistWithResult = onCreateCustomPlaylistWithResult,
+                        onLoadSongAbout = onLoadSongAbout,
+                        bottomPadding = bottomPadding,
+                    )
                 }
             }
         }
@@ -399,6 +400,8 @@ private fun SearchResultRow(
     onPlay: () -> Unit,
     onQueue: () -> Unit,
     onPlayNext: () -> Unit,
+    isCached: () -> Boolean = { false },
+    onRemoveFromCache: () -> Unit = {},
     onAddToCustomPlaylist: (CustomPlaylist) -> Unit = {},
     onCreateCustomPlaylist: (String, Uri?, Int) -> Unit = { _, _, _ -> },
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
@@ -448,6 +451,11 @@ private fun SearchResultRow(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+                val removeFromCacheEnabled =
+                    rememberRemoveFromCacheEnabled(
+                        menuOpen = menuOpen,
+                        isCached = isCached,
+                    )
                 SongOptionsMenu(
                     expanded = menuOpen,
                     liked = liked,
@@ -455,6 +463,8 @@ private fun SearchResultRow(
                     onAddToQueue = onQueue,
                     onPlayNext = onPlayNext,
                     onAddToPlaylist = { showAddToPlaylist = true },
+                    onRemoveFromCache = onRemoveFromCache,
+                    removeFromCacheEnabled = removeFromCacheEnabled,
                     onAbout = { showAbout = true },
                     onDismissRequest = { menuOpen = false },
                 )
@@ -467,28 +477,75 @@ private fun SearchResultRow(
 private fun SearchHistoryRow(
     entry: SearchHistoryEntry,
     onPlay: () -> Unit,
+    onOpenArtist: () -> Unit,
+    onOpenAlbum: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val playable = entry.isPlayable
-    TrackListRow(
-        title = entry.title,
-        artistDisplay = entry.artistDisplay,
-        artworkUrl = entry.artworkUrl,
-        playable = playable,
-        unavailableLabel = if (!playable) "Unavailable" else null,
-        onClick = onPlay,
-    ) {
-        IconButton(
-            onClick = onRemove,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                imageVector = AnsimuzIcons.Close,
-                contentDescription = "Remove ${entry.title} from search history",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
+    when (entry.mediaType) {
+        SearchMediaType.ARTIST -> {
+            val artist =
+                entry.toMusicSearchArtist()
+                    ?: MusicSearchArtist(
+                        artistId = entry.providerId.orEmpty(),
+                        name = entry.title,
+                        description = entry.album,
+                        artworkUrl = entry.artworkUrl,
+                    )
+            SearchArtistRow(
+                artist = artist,
+                fallbackDescription = "Artist",
+                onClick = onOpenArtist,
+                trailingContent = { RemoveHistoryIconButton(entry.title, onRemove) },
             )
         }
+        SearchMediaType.ALBUM, SearchMediaType.EP -> {
+            val album =
+                entry.toMusicSearchAlbum()
+                    ?: MusicSearchAlbum(
+                        albumId = entry.providerId.orEmpty(),
+                        title = entry.title,
+                        releaseType = if (entry.mediaType == SearchMediaType.EP) "EP" else "Album",
+                        artists = entry.artists,
+                        year = entry.album,
+                        artworkUrl = entry.artworkUrl,
+                    )
+            SearchAlbumRow(
+                album = album,
+                onClick = onOpenAlbum,
+                trailingContent = { RemoveHistoryIconButton(entry.title, onRemove) },
+            )
+        }
+        SearchMediaType.SONG -> {
+            val playable = entry.isPlayable
+            TrackListRow(
+                title = entry.title,
+                artistDisplay = entry.artistDisplay,
+                artworkUrl = entry.artworkUrl,
+                playable = playable,
+                unavailableLabel = if (!playable) "Unavailable" else null,
+                onClick = onPlay,
+            ) {
+                RemoveHistoryIconButton(entry.title, onRemove)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoveHistoryIconButton(
+    title: String,
+    onRemove: () -> Unit,
+) {
+    IconButton(
+        onClick = onRemove,
+        modifier = Modifier.size(48.dp),
+    ) {
+        Icon(
+            imageVector = AnsimuzIcons.Close,
+            contentDescription = "Remove $title from search history",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -541,6 +598,183 @@ private fun TrackListRow(
             if (unavailableLabel != null) {
                 Spacer(Modifier.height(4.dp))
                 StatusPill(text = unavailableLabel)
+            }
+        }
+        trailingContent()
+    }
+}
+
+@Composable
+private fun SearchResultsBody(
+    state: SearchUiState,
+    isResultLiked: (MusicSearchResult) -> Boolean,
+    isResultCached: (MusicSearchResult) -> Boolean,
+    customPlaylists: List<CustomPlaylist>,
+    onToggleResultLike: (MusicSearchResult) -> Unit,
+    onPlayResult: (MusicSearchResult) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onOpenAlbum: (String) -> Unit,
+    onQueueResult: (MusicSearchResult) -> Unit,
+    onPlayNextResult: (MusicSearchResult) -> Unit,
+    onRemoveResultFromCache: (MusicSearchResult) -> Unit,
+    onAddResultToCustomPlaylist: (CustomPlaylist, MusicSearchResult) -> Unit,
+    onCreateCustomPlaylistWithResult: (String, Uri?, Int, MusicSearchResult) -> Unit,
+    onLoadSongAbout: suspend (String) -> SongAboutDetails?,
+    bottomPadding: PaddingValues,
+) {
+    val mixedItems = remember(state) { state.effectiveMixedResults() }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding =
+            PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 4.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        itemsIndexed(
+            items = mixedItems,
+            key = { idx, item -> "${item.stableKey}:$idx" },
+            contentType = { _, item ->
+                when (item) {
+                    is MusicSearchFeedItem.Artist -> "search_artist_result"
+                    is MusicSearchFeedItem.Album -> "search_album_result"
+                    is MusicSearchFeedItem.Song -> "search_result"
+                }
+            },
+        ) { _, item ->
+            when (item) {
+                is MusicSearchFeedItem.Artist ->
+                    SearchArtistRow(
+                        artist = item.artist,
+                        onClick = { onOpenArtist(item.artist.artistId) },
+                    )
+                is MusicSearchFeedItem.Album ->
+                    SearchAlbumRow(
+                        album = item.album,
+                        onClick = { onOpenAlbum(item.album.albumId) },
+                    )
+                is MusicSearchFeedItem.Song -> {
+                    val result = item.song
+                    SearchResultRow(
+                        result = result,
+                        liked = isResultLiked(result),
+                        isCached = { isResultCached(result) },
+                        customPlaylists = customPlaylists,
+                        onToggleLike = { onToggleResultLike(result) },
+                        onPlay = { onPlayResult(result) },
+                        onQueue = { onQueueResult(result) },
+                        onPlayNext = { onPlayNextResult(result) },
+                        onRemoveFromCache = { onRemoveResultFromCache(result) },
+                        onAddToCustomPlaylist = { playlist -> onAddResultToCustomPlaylist(playlist, result) },
+                        onCreateCustomPlaylist = { name, coverUri, gradientIndex ->
+                            onCreateCustomPlaylistWithResult(name, coverUri, gradientIndex, result)
+                        },
+                        onLoadSongAbout = onLoadSongAbout,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchArtistRow(
+    artist: MusicSearchArtist,
+    onClick: () -> Unit,
+    fallbackDescription: String? = null,
+    trailingContent: @Composable () -> Unit = {},
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnsimuzArtwork(
+            url = artist.artworkUrl,
+            contentDescription = artist.name,
+            sizeTier = ArtworkSizeTier.LARGE,
+            shape = CircleShape,
+            placeholderIcon = AnsimuzIcons.Person,
+            placeholderIconSize = 24.dp,
+            modifier = Modifier.size(52.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = artist.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val desc =
+                artist.description?.takeIf { it.isNotBlank() }
+                    ?: fallbackDescription?.takeIf { it.isNotBlank() }
+            if (desc != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = desc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        trailingContent()
+    }
+}
+
+@Composable
+private fun SearchAlbumRow(
+    album: MusicSearchAlbum,
+    onClick: () -> Unit,
+    trailingContent: @Composable () -> Unit = {},
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnsimuzArtwork(
+            url = album.artworkUrl,
+            contentDescription = album.title,
+            sizeTier = ArtworkSizeTier.SMALL,
+            shape = RoundedCornerShape(4.dp),
+            placeholderIcon = AnsimuzIcons.Disc,
+            placeholderIconSize = 24.dp,
+            modifier = Modifier.size(50.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = album.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val desc = album.descriptionDisplay
+            if (desc.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = desc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         trailingContent()

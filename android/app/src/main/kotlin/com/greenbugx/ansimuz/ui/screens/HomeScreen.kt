@@ -108,6 +108,7 @@ import com.greenbugx.ansimuz.ui.components.ErrorStateView
 import com.greenbugx.ansimuz.ui.components.SongOptionsMenu
 import com.greenbugx.ansimuz.ui.components.StaticBrandLogo
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
+import com.greenbugx.ansimuz.ui.components.rememberRemoveFromCacheEnabled
 import com.greenbugx.ansimuz.ui.state.HomeFeedItem
 import com.greenbugx.ansimuz.ui.state.HomeFeedSection
 import com.greenbugx.ansimuz.ui.state.HomeItemKind
@@ -137,6 +138,8 @@ fun HomeScreen(
     onPlayNextTrack: (MusicSearchResult) -> Unit = {},
     isTrackLiked: (MusicSearchResult) -> Boolean = { false },
     onToggleTrackLike: (MusicSearchResult) -> Unit = {},
+    isTrackCached: (MusicSearchResult) -> Boolean = { false },
+    onRemoveTrackFromCache: (MusicSearchResult) -> Unit = {},
     onSelectMood: (HomeMood) -> Unit,
     onOpenAlbum: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
@@ -447,6 +450,8 @@ fun HomeScreen(
                                 HomeTrackRow(
                                     track = track,
                                     liked = isTrackLiked(track),
+                                    isCached = { isTrackCached(track) },
+                                    onRemoveFromCache = { onRemoveTrackFromCache(track) },
                                     customPlaylists = customPlaylists,
                                     onToggleLike = { onToggleTrackLike(track) },
                                     onPlay = { onPlayTrack(track) },
@@ -475,6 +480,8 @@ fun HomeScreen(
                                     onPlayNextTrack = onPlayNextTrack,
                                     isTrackLiked = isTrackLiked,
                                     onToggleTrackLike = onToggleTrackLike,
+                                    isTrackCached = isTrackCached,
+                                    onRemoveTrackFromCache = onRemoveTrackFromCache,
                                     customPlaylists = customPlaylists,
                                     onAddTrackToCustomPlaylist = onAddTrackToCustomPlaylist,
                                     onCreateCustomPlaylistWithTrack = onCreateCustomPlaylistWithTrack,
@@ -506,6 +513,8 @@ fun HomeScreen(
                                 HomeTrackRow(
                                     track = track,
                                     liked = isTrackLiked(track),
+                                    isCached = { isTrackCached(track) },
+                                    onRemoveFromCache = { onRemoveTrackFromCache(track) },
                                     customPlaylists = customPlaylists,
                                     onToggleLike = { onToggleTrackLike(track) },
                                     onPlay = { onPlayTrack(track) },
@@ -594,6 +603,8 @@ private fun HomeSectionView(
     onPlayNextTrack: (MusicSearchResult) -> Unit = {},
     isTrackLiked: (MusicSearchResult) -> Boolean = { false },
     onToggleTrackLike: (MusicSearchResult) -> Unit = {},
+    isTrackCached: (MusicSearchResult) -> Boolean = { false },
+    onRemoveTrackFromCache: (MusicSearchResult) -> Unit = {},
     onOpenAlbum: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     largeAlbumCards: Boolean = false,
@@ -622,6 +633,8 @@ private fun HomeSectionView(
                     onPlayNextTrack = onPlayNextTrack,
                     isTrackLiked = isTrackLiked,
                     onToggleTrackLike = onToggleTrackLike,
+                    isTrackCached = isTrackCached,
+                    onRemoveTrackFromCache = onRemoveTrackFromCache,
                     customPlaylists = customPlaylists,
                     onAddTrackToCustomPlaylist = onAddTrackToCustomPlaylist,
                     onCreateCustomPlaylistWithTrack = onCreateCustomPlaylistWithTrack,
@@ -672,6 +685,8 @@ private fun HomeSectionView(
                                 onToggleTrackLike = asTrack?.let { t -> ({ onToggleTrackLike(t) }) },
                                 onQueue = asTrack?.let { t -> ({ onQueueTrack(t) }) },
                                 onPlayNext = asTrack?.let { t -> ({ onPlayNextTrack(t) }) },
+                                isCached = asTrack?.let { t -> ({ isTrackCached(t) }) },
+                                onRemoveFromCache = asTrack?.let { t -> ({ onRemoveTrackFromCache(t) }) },
                                 customPlaylists = customPlaylists,
                                 onAddToCustomPlaylist =
                                     asTrack?.let { t ->
@@ -704,6 +719,8 @@ private fun SongListCarouselSection(
     onPlayNextTrack: (MusicSearchResult) -> Unit,
     isTrackLiked: (MusicSearchResult) -> Boolean,
     onToggleTrackLike: (MusicSearchResult) -> Unit,
+    isTrackCached: (MusicSearchResult) -> Boolean,
+    onRemoveTrackFromCache: (MusicSearchResult) -> Unit,
     customPlaylists: List<CustomPlaylist>,
     onAddTrackToCustomPlaylist: (CustomPlaylist, MusicSearchResult) -> Unit,
     onCreateCustomPlaylistWithTrack: (String, Uri?, Int, MusicSearchResult) -> Unit,
@@ -735,6 +752,8 @@ private fun SongListCarouselSection(
                         CompactFeedSongRow(
                             item = item,
                             liked = isTrackLiked(asTrack),
+                            isCached = { isTrackCached(asTrack) },
+                            onRemoveFromCache = { onRemoveTrackFromCache(asTrack) },
                             customPlaylists = customPlaylists,
                             onToggleLike = { onToggleTrackLike(asTrack) },
                             onPlay = { onPlayTrack(asTrack) },
@@ -983,6 +1002,8 @@ private fun SquareFeedCard(
     onToggleTrackLike: (() -> Unit)? = null,
     onQueue: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
+    isCached: (() -> Boolean)? = null,
+    onRemoveFromCache: (() -> Unit)? = null,
     customPlaylists: List<CustomPlaylist> = emptyList(),
     onAddToCustomPlaylist: ((CustomPlaylist) -> Unit)? = null,
     onCreateCustomPlaylist: ((String, Uri?, Int) -> Unit)? = null,
@@ -1061,6 +1082,11 @@ private fun SquareFeedCard(
                             modifier = Modifier.size(15.dp),
                         )
                     }
+                    val removeFromCacheEnabled =
+                        rememberRemoveFromCacheEnabled(
+                            menuOpen = menuOpen,
+                            isCached = isCached ?: { false },
+                        )
                     SongOptionsMenu(
                         expanded = menuOpen,
                         liked = isTrackLiked,
@@ -1073,6 +1099,8 @@ private fun SquareFeedCard(
                             } else {
                                 null
                             },
+                        onRemoveFromCache = onRemoveFromCache,
+                        removeFromCacheEnabled = removeFromCacheEnabled,
                         onAbout = { showSongAbout = true },
                         onDismissRequest = { menuOpen = false },
                     )
@@ -1109,6 +1137,8 @@ private fun CompactFeedSongRow(
     onPlay: () -> Unit,
     onQueue: () -> Unit,
     onPlayNext: () -> Unit,
+    isCached: () -> Boolean = { false },
+    onRemoveFromCache: () -> Unit = {},
     onAddToCustomPlaylist: (CustomPlaylist) -> Unit = {},
     onCreateCustomPlaylist: (String, Uri?, Int) -> Unit = { _, _, _ -> },
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
@@ -1188,6 +1218,11 @@ private fun CompactFeedSongRow(
                     modifier = Modifier.size(18.dp),
                 )
             }
+            val removeFromCacheEnabled =
+                rememberRemoveFromCacheEnabled(
+                    menuOpen = menuOpen,
+                    isCached = isCached,
+                )
             SongOptionsMenu(
                 expanded = menuOpen,
                 liked = liked,
@@ -1195,6 +1230,8 @@ private fun CompactFeedSongRow(
                 onAddToQueue = onQueue,
                 onPlayNext = onPlayNext,
                 onAddToPlaylist = { showAddToPlaylist = true },
+                onRemoveFromCache = onRemoveFromCache,
+                removeFromCacheEnabled = removeFromCacheEnabled,
                 onAbout = { showAbout = true },
                 onDismissRequest = { menuOpen = false },
             )
@@ -1211,6 +1248,8 @@ private fun HomeTrackRow(
     onPlay: () -> Unit,
     onQueue: () -> Unit,
     onPlayNext: () -> Unit,
+    isCached: () -> Boolean = { false },
+    onRemoveFromCache: () -> Unit = {},
     onAddToCustomPlaylist: (CustomPlaylist) -> Unit = {},
     onCreateCustomPlaylist: (String, Uri?, Int) -> Unit = { _, _, _ -> },
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
@@ -1295,6 +1334,11 @@ private fun HomeTrackRow(
                     modifier = Modifier.size(18.dp),
                 )
             }
+            val removeFromCacheEnabled =
+                rememberRemoveFromCacheEnabled(
+                    menuOpen = menuOpen,
+                    isCached = isCached,
+                )
             SongOptionsMenu(
                 expanded = menuOpen,
                 liked = liked,
@@ -1302,6 +1346,8 @@ private fun HomeTrackRow(
                 onAddToQueue = onQueue,
                 onPlayNext = onPlayNext,
                 onAddToPlaylist = { showAddToPlaylist = true },
+                onRemoveFromCache = onRemoveFromCache,
+                removeFromCacheEnabled = removeFromCacheEnabled,
                 onAbout = { showAbout = true },
                 onDismissRequest = { menuOpen = false },
             )

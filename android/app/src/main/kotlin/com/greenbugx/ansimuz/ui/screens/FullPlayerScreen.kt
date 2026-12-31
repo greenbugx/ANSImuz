@@ -143,6 +143,7 @@ import com.greenbugx.ansimuz.ui.components.displayEntries
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
 import com.greenbugx.ansimuz.ui.components.rememberCollapsedLyricsHeaderStatus
 import com.greenbugx.ansimuz.ui.components.rememberMatchedLyricsUiState
+import com.greenbugx.ansimuz.ui.components.rememberRemoveFromCacheEnabled
 import com.greenbugx.ansimuz.ui.components.selectArtworkUrlForTier
 import com.greenbugx.ansimuz.ui.components.toCurrentLyricsTrack
 import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
@@ -200,6 +201,8 @@ fun FullPlayerScreen(
     isPlayerVisible: Boolean = true,
     isCurrentLiked: Boolean = false,
     onToggleLike: () -> Unit = {},
+    isCurrentCached: () -> Boolean = { false },
+    onRemoveCurrentFromCache: () -> Unit = {},
     onArtistClick: (() -> Unit)? = null,
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
     lyricsRepository: LyricsRepository? = null,
@@ -1046,8 +1049,15 @@ fun FullPlayerScreen(
                                 contentDescription = "Song options",
                                 icon = AnsimuzIcons.MoreHoriz,
                             )
+                            val removeFromCacheEnabledExpanded =
+                                rememberRemoveFromCacheEnabled(
+                                    menuOpen = expandedMenuOpen,
+                                    isCached = isCurrentCached,
+                                )
                             CatalogOptionsMenu(
                                 expanded = expandedMenuOpen,
+                                onRemoveFromCache = onRemoveCurrentFromCache,
+                                removeFromCacheEnabled = removeFromCacheEnabledExpanded,
                                 onAbout = { showSongAbout = true },
                                 onDismissRequest = { expandedMenuOpen = false },
                             )
@@ -1095,8 +1105,15 @@ fun FullPlayerScreen(
                                 modifier = Modifier.size(20.dp),
                             )
                         }
+                        val removeFromCacheEnabledCompact =
+                            rememberRemoveFromCacheEnabled(
+                                menuOpen = compactMenuOpen,
+                                isCached = isCurrentCached,
+                            )
                         CatalogOptionsMenu(
                             expanded = compactMenuOpen,
+                            onRemoveFromCache = onRemoveCurrentFromCache,
+                            removeFromCacheEnabled = removeFromCacheEnabledCompact,
                             onAbout = { showSongAbout = true },
                             onDismissRequest = { compactMenuOpen = false },
                         )

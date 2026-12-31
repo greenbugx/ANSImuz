@@ -62,6 +62,7 @@ import com.greenbugx.ansimuz.ui.components.LoadingStateView
 import com.greenbugx.ansimuz.ui.components.SongOptionsMenu
 import com.greenbugx.ansimuz.ui.components.StatusPill
 import com.greenbugx.ansimuz.ui.components.formatDurationMs
+import com.greenbugx.ansimuz.ui.components.rememberRemoveFromCacheEnabled
 import com.greenbugx.ansimuz.ui.state.ArtistUiState
 import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
 import com.greenbugx.ansimuz.ui.theme.LocalAnsimuzTypography
@@ -79,6 +80,8 @@ fun ArtistScreen(
     onPlayNextTrack: (MusicCatalogTrack) -> Unit = {},
     isTrackLiked: (MusicCatalogTrack) -> Boolean = { false },
     onToggleTrackLike: (MusicCatalogTrack) -> Unit = {},
+    isTrackCached: (MusicCatalogTrack) -> Boolean = { false },
+    onRemoveTrackFromCache: (MusicCatalogTrack) -> Unit = {},
     customPlaylists: List<CustomPlaylist> = emptyList(),
     onAddTrackToCustomPlaylist: (CustomPlaylist, MusicCatalogTrack) -> Unit = { _, _ -> },
     onCreateCustomPlaylistWithTrack: (String, Uri?, Int, MusicCatalogTrack) -> Unit = { _, _, _, _ -> },
@@ -266,6 +269,8 @@ fun ArtistScreen(
                                         track = track,
                                         showTrackNumber = false,
                                         liked = isTrackLiked(track),
+                                        isCached = { isTrackCached(track) },
+                                        onRemoveFromCache = { onRemoveTrackFromCache(track) },
                                         customPlaylists = customPlaylists,
                                         onToggleLike = { onToggleTrackLike(track) },
                                         onPlay = { onPlayTrack(track) },
@@ -457,6 +462,8 @@ internal fun CatalogTrackRow(
     onCreateCustomPlaylist: (String, Uri?, Int) -> Unit = { _, _, _ -> },
     onViewArtist: (() -> Unit)? = null,
     viewArtistLabel: String = "View artist",
+    isCached: () -> Boolean = { false },
+    onRemoveFromCache: () -> Unit = {},
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
 ) {
     val playable = track.isPlayable
@@ -549,6 +556,11 @@ internal fun CatalogTrackRow(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+                val removeFromCacheEnabled =
+                    rememberRemoveFromCacheEnabled(
+                        menuOpen = menuOpen,
+                        isCached = isCached,
+                    )
                 SongOptionsMenu(
                     expanded = menuOpen,
                     liked = liked,
@@ -558,6 +570,8 @@ internal fun CatalogTrackRow(
                     onAddToPlaylist = { showAddToPlaylist = true },
                     onViewArtist = onViewArtist,
                     viewArtistLabel = viewArtistLabel,
+                    onRemoveFromCache = onRemoveFromCache,
+                    removeFromCacheEnabled = removeFromCacheEnabled,
                     onAbout = { showAbout = true },
                     onDismissRequest = { menuOpen = false },
                 )

@@ -40,10 +40,12 @@ import com.greenbugx.ansimuz.music.MusicProvider
 import com.greenbugx.ansimuz.music.MusicSearchClient
 import com.greenbugx.ansimuz.music.MusicSearchErrorType
 import com.greenbugx.ansimuz.music.MusicSearchException
+import com.greenbugx.ansimuz.music.MusicSearchFeedItem
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.SongAboutDetails
 import com.greenbugx.ansimuz.music.catalog.SongAboutParser
 import com.greenbugx.ansimuz.music.recommendation.NegativeSignalReason
+import com.greenbugx.ansimuz.music.stream.InnerTubeXStreamResolver
 import com.greenbugx.ansimuz.playback.AnsimuzPlaybackController
 import com.greenbugx.ansimuz.playback.PlaybackConnectionListener
 import com.greenbugx.ansimuz.playback.PlaybackConnectionState
@@ -60,12 +62,14 @@ import com.greenbugx.ansimuz.playback.QueueSnapshot
 import com.greenbugx.ansimuz.playback.RepeatMode
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.selectArtworkUrlForTier
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /**
@@ -145,6 +149,9 @@ class AnsimuzAppViewModel(
     var snackbarMessage by mutableStateOf<String?>(null)
         private set
 
+    var songCacheVersion by mutableLongStateOf(0L)
+        private set
+
     private var searchDebounceJob: Job? = null
     private var positionTickerJob: Job? = null
     private var isAppInForeground = true
@@ -209,6 +216,7 @@ class AnsimuzAppViewModel(
         playbackController.addConnectionListener(connectionListener)
         playbackController.connect()
         observeAudioQualityPreference()
+        observeSongCacheVersion()
         observeHistorySections()
         observeSearchHistory()
         observeLibrary()
@@ -253,11 +261,24 @@ class AnsimuzAppViewModel(
         searchHistoryJob?.cancel()
         searchHistoryJob =
             viewModelScope.launch {
-                app.searchHistoryRepository.observeRecentTracks().collect { entries ->
+                app.searchHistoryRepository.observeRecentEntries().collect { entries ->
                     searchState = searchState.copy(history = entries)
                     prewarmArtwork(entries.map { it.artworkUrl }, ArtworkSizeTier.SMALL)
                 }
             }
+    }
+
+    private fun observeSongCacheVersion() {
+        viewModelScope.launch {
+            combine(
+                app.musicBackend.streamCacheVersion,
+                playbackController.audioHeadCacheVersion,
+            ) { streamVer, headVer ->
+                streamVer + headVer
+            }.collect { version ->
+                songCacheVersion = version
+            }
+        }
     }
 
     fun onAppForegroundChanged(inForeground: Boolean) {
@@ -927,6 +948,9 @@ class AnsimuzAppViewModel(
                     isLoading = false,
                     hasSearched = false,
                     results = emptyList(),
+                    artistResults = emptyList(),
+                    albumResults = emptyList(),
+                    mixedResults = emptyList(),
                     errorMessage = null,
                 )
             return
@@ -957,6 +981,9 @@ class AnsimuzAppViewModel(
                     isLoading = false,
                     hasSearched = false,
                     results = emptyList(),
+                    artistResults = emptyList(),
+                    albumResults = emptyList(),
+                    mixedResults = emptyList(),
                     errorMessage = null,
                 )
             return
@@ -989,6 +1016,9 @@ class AnsimuzAppViewModel(
                             searchState.copy(
                                 isLoading = false,
                                 results = emptyList(),
+                                artistResults = emptyList(),
+                                albumResults = emptyList(),
+                                mixedResults = emptyList(),
                                 errorMessage = resp.error?.message ?: "Search failed.",
                             )
                     } else {
@@ -1004,11 +1034,18 @@ class AnsimuzAppViewModel(
                             searchState.copy(
                                 isLoading = false,
                                 results = resp.results,
+                                artistResults = resp.artistResults,
+                                albumResults = resp.albumResults,
+                                mixedResults = resp.mixedResults,
                                 errorMessage = null,
                             )
                         prewarmArtwork(
-                            resp.results.map { it.artworkUrl },
+                            resp.results.map { it.artworkUrl } + resp.albumResults.map { it.artworkUrl },
                             ArtworkSizeTier.SMALL,
+                        )
+                        prewarmArtwork(
+                            resp.artistResults.map { it.artworkUrl },
+                            ArtworkSizeTier.LARGE,
                         )
                     }
                 }
@@ -1066,6 +1103,47 @@ class AnsimuzAppViewModel(
     fun removeSearchHistoryEntry(entry: SearchHistoryEntry) {
         viewModelScope.launch {
             app.searchHistoryRepository.removeEntry(entry.historyKey)
+        }
+    }
+
+    /** Records a verified Artist tapped from active Search results into Search History. */
+    fun recordSearchArtistSelection(artistId: String) {
+        val cleanId = artistId.trim()
+        if (cleanId.isEmpty()) return
+        val artist =
+            searchState.artistResults.firstOrNull { it.artistId == cleanId }
+                ?: searchState.mixedResults
+                    .asSequence()
+                    .filterIsInstance<MusicSearchFeedItem.Artist>()
+                    .map { it.artist }
+                    .firstOrNull { it.artistId == cleanId }
+                ?: return
+        viewModelScope.launch {
+            app.searchHistoryRepository.recordArtistSelection(artist)
+        }
+    }
+
+    /** Records an Album or EP tapped from active Search results into Search History. */
+    fun recordSearchAlbumSelection(albumId: String) {
+        val cleanId = albumId.trim()
+        if (cleanId.isEmpty()) return
+        val album =
+            searchState.albumResults.firstOrNull { it.albumId == cleanId }
+                ?: searchState.mixedResults
+                    .asSequence()
+                    .filterIsInstance<MusicSearchFeedItem.Album>()
+                    .map { it.album }
+                    .firstOrNull { it.albumId == cleanId }
+                ?: return
+        viewModelScope.launch {
+            app.searchHistoryRepository.recordAlbumSelection(album)
+        }
+    }
+
+    /** Updates recency for an existing Search History item when reopened from History. */
+    fun bumpSearchHistoryEntry(entry: SearchHistoryEntry) {
+        viewModelScope.launch {
+            app.searchHistoryRepository.bumpEntry(entry)
         }
     }
 
@@ -1551,6 +1629,62 @@ class AnsimuzAppViewModel(
 
     fun isCatalogTrackLiked(track: MusicCatalogTrack): Boolean =
         isLiked(likeKey(track.providerId, track.sourceUrl, track.title))
+
+    fun isSongCached(
+        videoId: String?,
+        sourceUrl: String? = null,
+    ): Boolean {
+        @Suppress("UNUSED_VARIABLE")
+        val version = songCacheVersion
+        val cleanId =
+            videoId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: sourceUrl?.let(InnerTubeXStreamResolver::videoIdFromUrl)
+                ?: return false
+        if (app.musicBackend.isSongCached(cleanId, sourceUrl)) return true
+        val urls = app.musicBackend.cachedStreamUrls(cleanId, sourceUrl)
+        return playbackController.isAudioHeadCached(cleanId, urls)
+    }
+
+    fun isSearchResultCached(result: MusicSearchResult): Boolean =
+        result.isPlayable && isSongCached(result.providerId, result.sourceUrl)
+
+    fun isCatalogTrackCached(track: MusicCatalogTrack): Boolean =
+        track.isPlayable && isSongCached(track.providerId, track.sourceUrl)
+
+    fun isQueueEntryCached(entry: QueueEntry?): Boolean = entry != null && isSongCached(entry.mediaId, entry.sourceUrl)
+
+    fun isLibraryTrackCached(track: LibraryTrackItem): Boolean = isSongCached(track.videoId, track.sourceUrl)
+
+    fun removeSongFromCache(
+        videoId: String?,
+        sourceUrl: String? = null,
+    ) {
+        val cleanId =
+            videoId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: sourceUrl?.let(InnerTubeXStreamResolver::videoIdFromUrl)
+                ?: return
+        viewModelScope.launch {
+            val removed =
+                withContext(Dispatchers.IO) {
+                    val wasStreamCached = app.musicBackend.isSongCached(cleanId, sourceUrl)
+                    val evictedUrls = app.musicBackend.removeSongFromCache(cleanId, sourceUrl)
+                    val removedHead = playbackController.evictAudioHeadCache(cleanId, evictedUrls)
+                    wasStreamCached || removedHead > 0
+                }
+            if (removed) {
+                showMessage("Removed from cache.")
+                if (settingsState.debugMetrics != null) {
+                    app.musicBackend.getDebugMetrics().whenComplete { metrics, err ->
+                        if (err == null && metrics != null) {
+                            mainHandler.post {
+                                settingsState = settingsState.copy(debugMetrics = metrics)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fun toggleSearchResultLike(result: MusicSearchResult) {
         val key = likeKey(result.providerId, result.sourceUrl, result.title)

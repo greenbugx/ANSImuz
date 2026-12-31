@@ -2,6 +2,8 @@ package com.greenbugx.ansimuz.history
 
 import android.content.Context
 import com.greenbugx.ansimuz.music.MusicProvider
+import com.greenbugx.ansimuz.music.MusicSearchAlbum
+import com.greenbugx.ansimuz.music.MusicSearchArtist
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.TrackPlayability
 import kotlinx.coroutines.CoroutineDispatcher
@@ -19,9 +21,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Discriminator for Search History entries so future releases can store artist
- * profiles, albums, and EPs alongside tracks without changing table structure.
- * Only [SONG] selections are recorded and rendered today.
+ * Discriminator for Search History entries storing tracks, artist profiles,
+ * albums, and EPs in a unified chronological history table.
  */
 enum class SearchMediaType(
     val id: String,
@@ -99,6 +100,40 @@ data class SearchHistoryEntry(
             playability = playability,
         )
     }
+
+    /**
+     * Converts an artist history item back into a [MusicSearchArtist], or `null`
+     * when this entry is not an [SearchMediaType.ARTIST] with valid identity metadata.
+     */
+    fun toMusicSearchArtist(): MusicSearchArtist? {
+        if (mediaType != SearchMediaType.ARTIST) return null
+        val cleanId = providerId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val cleanName = title.trim().takeIf { it.isNotEmpty() } ?: return null
+        return MusicSearchArtist(
+            artistId = cleanId,
+            name = cleanName,
+            description = album?.trim()?.takeIf { it.isNotEmpty() },
+            artworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    /**
+     * Converts an album or EP history item back into a [MusicSearchAlbum], or `null`
+     * when this entry is not an [SearchMediaType.ALBUM] / [SearchMediaType.EP].
+     */
+    fun toMusicSearchAlbum(): MusicSearchAlbum? {
+        if (mediaType != SearchMediaType.ALBUM && mediaType != SearchMediaType.EP) return null
+        val cleanId = providerId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val cleanTitle = title.trim().takeIf { it.isNotEmpty() } ?: return null
+        return MusicSearchAlbum(
+            albumId = cleanId,
+            title = cleanTitle,
+            releaseType = if (mediaType == SearchMediaType.EP) "EP" else "Album",
+            artists = artists,
+            year = album?.trim()?.takeIf { it.isNotEmpty() },
+            artworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
 }
 
 /**
@@ -106,11 +141,11 @@ data class SearchHistoryEntry(
  * unit tests can exercise repository logic deterministically on the JVM.
  */
 interface SearchHistoryStore {
-    fun observeTracks(limit: Int): Flow<List<SearchHistoryEntity>>
+    fun observeEntries(limit: Int): Flow<List<SearchHistoryEntity>>
 
-    suspend fun trackSnapshot(limit: Int): List<SearchHistoryEntity>
+    suspend fun entriesSnapshot(limit: Int): List<SearchHistoryEntity>
 
-    suspend fun recordTrack(
+    suspend fun recordEntry(
         entry: SearchHistoryEntity,
         maxEntries: Int,
     )
@@ -124,13 +159,11 @@ interface SearchHistoryStore {
 class RoomSearchHistoryStore(
     private val dao: ListeningHistoryDao,
 ) : SearchHistoryStore {
-    override fun observeTracks(limit: Int): Flow<List<SearchHistoryEntity>> =
-        dao.observeSearchHistory(SearchMediaType.SONG.id, limit)
+    override fun observeEntries(limit: Int): Flow<List<SearchHistoryEntity>> = dao.observeAllSearchHistory(limit)
 
-    override suspend fun trackSnapshot(limit: Int): List<SearchHistoryEntity> =
-        dao.searchHistorySnapshot(SearchMediaType.SONG.id, limit)
+    override suspend fun entriesSnapshot(limit: Int): List<SearchHistoryEntity> = dao.allSearchHistorySnapshot(limit)
 
-    override suspend fun recordTrack(
+    override suspend fun recordEntry(
         entry: SearchHistoryEntity,
         maxEntries: Int,
     ) = dao.recordSearchHistoryEntry(entry, maxEntries)
@@ -141,10 +174,10 @@ class RoomSearchHistoryStore(
 }
 
 /**
- * Owns persistent Search History business rules: only playable selected tracks,
- * stable identity deduplication that bubbles recent selections to the top,
- * metadata preservation on duplicates, and strict chronological trimming to
- * [MAX_HISTORY_ENTRIES] entries.
+ * Owns persistent Search History business rules: playable selected tracks and
+ * selected Artists/Albums/EPs, stable identity deduplication that bubbles recent
+ * selections to the top, metadata preservation on duplicates, and chronological
+ * trimming to [MAX_HISTORY_ENTRIES] entries.
  */
 class SearchHistoryRepository internal constructor(
     private val store: SearchHistoryStore,
@@ -162,35 +195,86 @@ class SearchHistoryRepository internal constructor(
     private val writeMutex = Mutex()
     private val effectiveMaxEntries: Int = maxEntries.coerceAtLeast(1)
 
-    /** Observes recent selected tracks ordered newest-first, capped at [maxEntries]. */
-    fun observeRecentTracks(): Flow<List<SearchHistoryEntry>> =
+    /** Observes all recent search selections ordered newest-first, capped at [maxEntries]. */
+    fun observeRecentEntries(): Flow<List<SearchHistoryEntry>> =
         store
-            .observeTracks(effectiveMaxEntries)
+            .observeEntries(effectiveMaxEntries)
             .map { rows ->
                 rows
                     .mapNotNull { it.toDomainEntryOrNull() }
                     .take(effectiveMaxEntries)
             }.flowOn(ioDispatcher)
 
-    /** Returns a consistent one-shot snapshot of persisted Search History tracks. */
-    suspend fun recentTracksSnapshot(): List<SearchHistoryEntry> =
+    /** Returns a consistent one-shot snapshot of persisted Search History entries. */
+    suspend fun recentEntriesSnapshot(): List<SearchHistoryEntry> =
         withContext(ioDispatcher) {
             store
-                .trackSnapshot(effectiveMaxEntries)
+                .entriesSnapshot(effectiveMaxEntries)
                 .mapNotNull { it.toDomainEntryOrNull() }
                 .take(effectiveMaxEntries)
         }
+
+    /** Backwards-compatible alias for observing Search History entries. */
+    fun observeRecentTracks(): Flow<List<SearchHistoryEntry>> = observeRecentEntries()
+
+    /** Backwards-compatible alias for snapshotting Search History entries. */
+    suspend fun recentTracksSnapshot(): List<SearchHistoryEntry> = recentEntriesSnapshot()
 
     /**
      * Records a playable [MusicSearchResult] intentionally selected for playback.
      * Rejects non-playable items, blank titles, and results lacking a stable
      * identifier without writing to storage.
      */
-    suspend fun recordTrackSelection(result: MusicSearchResult): Boolean {
-        val entity = toSearchHistoryEntityOrNull(result, clock()) ?: return false
+    suspend fun recordTrackSelection(result: MusicSearchResult): Boolean =
+        persistEntity(toSearchHistoryEntityOrNull(result, clock()))
+
+    /**
+     * Records an Artist profile intentionally selected from Search results.
+     */
+    suspend fun recordArtistSelection(
+        artist: MusicSearchArtist,
+        provider: MusicProvider = MusicProvider.YOUTUBE_MUSIC,
+    ): Boolean = persistEntity(toArtistHistoryEntityOrNull(artist, provider, clock()))
+
+    /**
+     * Records an Album or EP intentionally selected from Search results.
+     */
+    suspend fun recordAlbumSelection(
+        album: MusicSearchAlbum,
+        provider: MusicProvider = MusicProvider.YOUTUBE_MUSIC,
+    ): Boolean = persistEntity(toAlbumHistoryEntityOrNull(album, provider, clock()))
+
+    /**
+     * Updates recency for an existing Search History item (e.g., reopening an
+     * Artist or Album/EP directly from Search History).
+     */
+    suspend fun bumpEntry(entry: SearchHistoryEntry): Boolean {
+        val cleanKey = entry.historyKey.trim()
+        val cleanTitle = entry.title.trim()
+        if (cleanKey.isEmpty() || cleanTitle.isEmpty()) return false
+        val entity =
+            SearchHistoryEntity(
+                historyKey = cleanKey,
+                mediaType = entry.mediaType.id,
+                provider = entry.provider.id,
+                entityId = entry.providerId?.trim()?.takeIf { it.isNotEmpty() },
+                title = cleanTitle,
+                artistsJson = encodeArtistsJson(entry.artists),
+                album = entry.album?.trim()?.takeIf { it.isNotEmpty() },
+                durationMs = entry.durationMs?.takeIf { it > 0L },
+                artworkUrl = entry.artworkUrl?.trim()?.takeIf { it.isNotEmpty() },
+                sourceUrl = entry.sourceUrl?.trim()?.takeIf { it.isNotEmpty() },
+                selectedAtEpochMs = clock(),
+                selectionSeq = 0L,
+            )
+        return persistEntity(entity)
+    }
+
+    private suspend fun persistEntity(entity: SearchHistoryEntity?): Boolean {
+        val safeEntity = entity ?: return false
         return withContext(ioDispatcher) {
             writeMutex.withLock {
-                store.recordTrack(entity, effectiveMaxEntries)
+                store.recordEntry(safeEntity, effectiveMaxEntries)
                 true
             }
         }
@@ -244,6 +328,77 @@ class SearchHistoryRepository internal constructor(
             durationMs = result.durationMs?.takeIf { it > 0L },
             artworkUrl = result.artworkUrl?.trim()?.takeIf { it.isNotEmpty() },
             sourceUrl = cleanSourceUrl,
+            selectedAtEpochMs = selectedAtEpochMs,
+            selectionSeq = 0L,
+        )
+    }
+
+    private fun toArtistHistoryEntityOrNull(
+        artist: MusicSearchArtist,
+        provider: MusicProvider,
+        selectedAtEpochMs: Long,
+    ): SearchHistoryEntity? {
+        val cleanId = artist.artistId.trim()
+        val cleanName = artist.name.trim()
+        if (cleanId.isEmpty() || cleanName.isEmpty()) return null
+        val historyKey =
+            buildSearchHistoryKey(
+                mediaType = SearchMediaType.ARTIST,
+                provider = provider,
+                providerId = cleanId,
+                sourceUrl = null,
+            ) ?: return null
+        val artwork = artist.artworkUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        return SearchHistoryEntity(
+            historyKey = historyKey,
+            mediaType = SearchMediaType.ARTIST.id,
+            provider = provider.id,
+            entityId = cleanId,
+            title = cleanName,
+            artistsJson = "[]",
+            album = artist.description?.trim()?.takeIf { it.isNotEmpty() },
+            durationMs = null,
+            artworkUrl = artwork,
+            sourceUrl = "https://music.youtube.com/channel/$cleanId",
+            selectedAtEpochMs = selectedAtEpochMs,
+            selectionSeq = 0L,
+        )
+    }
+
+    private fun toAlbumHistoryEntityOrNull(
+        album: MusicSearchAlbum,
+        provider: MusicProvider,
+        selectedAtEpochMs: Long,
+    ): SearchHistoryEntity? {
+        val cleanId = album.albumId.trim()
+        val cleanTitle = album.title.trim()
+        if (cleanId.isEmpty() || cleanTitle.isEmpty()) return null
+        val mediaType =
+            if (album.releaseType.equals("EP", ignoreCase = true)) {
+                SearchMediaType.EP
+            } else {
+                SearchMediaType.ALBUM
+            }
+        val historyKey =
+            buildSearchHistoryKey(
+                mediaType = mediaType,
+                provider = provider,
+                providerId = cleanId,
+                sourceUrl = null,
+            ) ?: return null
+        val cleanArtists = album.artists.map { it.trim() }.filter { it.isNotEmpty() }
+        val artwork = album.artworkUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        return SearchHistoryEntity(
+            historyKey = historyKey,
+            mediaType = mediaType.id,
+            provider = provider.id,
+            entityId = cleanId,
+            title = cleanTitle,
+            artistsJson = encodeArtistsJson(cleanArtists),
+            album = album.year?.trim()?.takeIf { it.isNotEmpty() },
+            durationMs = null,
+            artworkUrl = artwork,
+            sourceUrl = "https://music.youtube.com/browse/$cleanId",
             selectedAtEpochMs = selectedAtEpochMs,
             selectionSeq = 0L,
         )
