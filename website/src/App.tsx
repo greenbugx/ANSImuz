@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import AnnouncementBar from './components/AnnouncementBar';
 import Docs from './components/Docs';
 import Download from './components/Download';
 import Faq from './components/Faq';
@@ -20,6 +21,7 @@ export default function App() {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
+      <AnnouncementBar />
       <Nav />
       <main id="main" tabIndex={-1}>
         <Hero />

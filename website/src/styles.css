@@ -16,7 +16,8 @@
   --container: 1280px;
   --gutter: clamp(20px, 4vw, 48px);
   --section-pad: clamp(72px, 10vw, 136px);
-  --header-h: 64px;
+  --marquee-h: clamp(52px, 6.5vw, 72px);
+  --header-h: calc(64px + var(--marquee-h));
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --dur: 180ms;
 }
@@ -232,7 +233,7 @@ main:focus {
 
 .site-header {
   position: fixed;
-  top: 18px;
+  top: calc(var(--marquee-h) + 18px);
   left: 0;
   right: 0;
   z-index: 100;
@@ -430,7 +431,7 @@ main:focus {
 }
 
 .hero {
-  padding: clamp(84px, 10vw, 116px) 0 clamp(64px, 8vw, 104px);
+  padding: calc(clamp(84px, 10vw, 116px) + var(--marquee-h)) 0 clamp(64px, 8vw, 104px);
 }
 
 .hero-title {
@@ -457,6 +458,77 @@ main:focus {
 @keyframes blink {
   50% {
     opacity: 0;
+  }
+}
+
+.promo-marquee {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 120;
+  height: var(--marquee-h);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  background: var(--accent);
+  color: #000;
+  border-bottom: 2px solid #000;
+  font-family: var(--font-mono);
+  font-size: clamp(1rem, 2.2vw, 1.75rem);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1;
+}
+
+.promo-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: promo-marquee 26s linear infinite;
+  will-change: transform;
+}
+
+.promo-marquee:hover .promo-marquee-track {
+  animation-play-state: paused;
+}
+
+.promo-marquee-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: clamp(32px, 4vw, 72px);
+  padding-right: clamp(32px, 4vw, 72px);
+}
+
+.promo-marquee-item {
+  flex: none;
+  white-space: nowrap;
+}
+
+.promo-marquee-item em {
+  font-style: italic;
+}
+
+.promo-marquee-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.promo-marquee-icon {
+  display: block;
+  width: 1.3em;
+  height: 1.3em;
+  color: #000;
+  fill: currentColor;
+}
+
+@keyframes promo-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
   }
 }
 
@@ -1783,6 +1855,10 @@ html.lenis body {
   }
 
   .cursor {
+    animation: none;
+  }
+
+  .promo-marquee-track {
     animation: none;
   }
 }
