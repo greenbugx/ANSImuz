@@ -278,6 +278,52 @@ data class SearchHistoryEntity(
     val selectionSeq: Long,
 )
 
+/**
+ * Explicit onboarding/settings genre selection. Stored separately from moods
+ * and artists so each choice keeps its stable id, category browse parameters,
+ * and source provenance.
+ */
+@Entity(tableName = "taste_genre")
+data class TasteGenreEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val addedAtEpochMs: Long,
+    val source: String,
+    val categoryId: String,
+    val browseParams: String?,
+)
+
+/** Explicit onboarding/settings mood selection. */
+@Entity(tableName = "taste_mood")
+data class TasteMoodEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val addedAtEpochMs: Long,
+    val source: String,
+    val categoryId: String,
+    val browseParams: String?,
+)
+
+/** Explicit onboarding/settings artist selection with catalog identity + artwork. */
+@Entity(tableName = "taste_artist")
+data class TasteArtistEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val addedAtEpochMs: Long,
+    val source: String,
+    val channelId: String?,
+    val artworkUrl: String?,
+)
+
+/** Cached picker category/suggestion payload (genres, moods, artists). */
+@Entity(tableName = "taste_picker_cache")
+data class TastePickerCacheEntity(
+    @PrimaryKey val key: String,
+    val payloadJson: String,
+    val fetchedAtEpochMs: Long,
+    val expiresAtEpochMs: Long,
+)
+
 @Dao
 interface ListeningHistoryDao {
     @Upsert
@@ -635,6 +681,67 @@ interface ListeningHistoryDao {
 
     @Query("DELETE FROM search_history")
     suspend fun clearSearchHistory()
+
+    // Taste setup: explicit genres, moods, artists and picker cache
+
+    @Insert
+    suspend fun insertTasteGenres(genres: List<TasteGenreEntity>)
+
+    @Insert
+    suspend fun insertTasteMoods(moods: List<TasteMoodEntity>)
+
+    @Insert
+    suspend fun insertTasteArtists(artists: List<TasteArtistEntity>)
+
+    @Query("DELETE FROM taste_genre")
+    suspend fun clearTasteGenres()
+
+    @Query("DELETE FROM taste_mood")
+    suspend fun clearTasteMoods()
+
+    @Query("DELETE FROM taste_artist")
+    suspend fun clearTasteArtists()
+
+    @Transaction
+    suspend fun replaceTasteSelection(
+        genres: List<TasteGenreEntity>,
+        moods: List<TasteMoodEntity>,
+        artists: List<TasteArtistEntity>,
+    ) {
+        clearTasteGenres()
+        clearTasteMoods()
+        clearTasteArtists()
+        if (genres.isNotEmpty()) insertTasteGenres(genres)
+        if (moods.isNotEmpty()) insertTasteMoods(moods)
+        if (artists.isNotEmpty()) insertTasteArtists(artists)
+    }
+
+    @Query("SELECT * FROM taste_genre ORDER BY addedAtEpochMs ASC, id ASC")
+    fun observeTasteGenres(): Flow<List<TasteGenreEntity>>
+
+    @Query("SELECT * FROM taste_mood ORDER BY addedAtEpochMs ASC, id ASC")
+    fun observeTasteMoods(): Flow<List<TasteMoodEntity>>
+
+    @Query("SELECT * FROM taste_artist ORDER BY addedAtEpochMs ASC, id ASC")
+    fun observeTasteArtists(): Flow<List<TasteArtistEntity>>
+
+    @Query("SELECT * FROM taste_genre ORDER BY addedAtEpochMs ASC, id ASC")
+    suspend fun tasteGenresSnapshot(): List<TasteGenreEntity>
+
+    @Query("SELECT * FROM taste_mood ORDER BY addedAtEpochMs ASC, id ASC")
+    suspend fun tasteMoodsSnapshot(): List<TasteMoodEntity>
+
+    @Query("SELECT * FROM taste_artist ORDER BY addedAtEpochMs ASC, id ASC")
+    suspend fun tasteArtistsSnapshot(): List<TasteArtistEntity>
+
+    @Query("SELECT * FROM taste_picker_cache WHERE key = :key LIMIT 1")
+    suspend fun tastePickerCache(key: String): TastePickerCacheEntity?
+
+    @Upsert
+    suspend fun upsertTastePickerCache(cache: TastePickerCacheEntity)
+
+    @Query("DELETE FROM taste_picker_cache WHERE key = :key")
+    suspend fun deleteTastePickerCache(key: String)
 }
 
 /**
@@ -657,8 +764,12 @@ interface ListeningHistoryDao {
         LikedAlbumEntity::class,
         LikedPlaylistEntity::class,
         SearchHistoryEntity::class,
+        TasteGenreEntity::class,
+        TasteMoodEntity::class,
+        TasteArtistEntity::class,
+        TastePickerCacheEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class ListeningHistoryDatabase : RoomDatabase() {
@@ -867,6 +978,54 @@ abstract class ListeningHistoryDatabase : RoomDatabase() {
                 }
             }
 
+        /**
+         * Adds explicit taste onboarding/settings tables and picker cache.
+         * All version 5 data (including listening history) is preserved.
+         */
+        val MIGRATION_5_6 =
+            object : Migration(5, 6) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `taste_genre` (" +
+                            "`id` TEXT NOT NULL, " +
+                            "`displayName` TEXT NOT NULL, " +
+                            "`addedAtEpochMs` INTEGER NOT NULL, " +
+                            "`source` TEXT NOT NULL, " +
+                            "`categoryId` TEXT NOT NULL, " +
+                            "`browseParams` TEXT, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `taste_mood` (" +
+                            "`id` TEXT NOT NULL, " +
+                            "`displayName` TEXT NOT NULL, " +
+                            "`addedAtEpochMs` INTEGER NOT NULL, " +
+                            "`source` TEXT NOT NULL, " +
+                            "`categoryId` TEXT NOT NULL, " +
+                            "`browseParams` TEXT, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `taste_artist` (" +
+                            "`id` TEXT NOT NULL, " +
+                            "`displayName` TEXT NOT NULL, " +
+                            "`addedAtEpochMs` INTEGER NOT NULL, " +
+                            "`source` TEXT NOT NULL, " +
+                            "`channelId` TEXT, " +
+                            "`artworkUrl` TEXT, " +
+                            "PRIMARY KEY(`id`))",
+                    )
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `taste_picker_cache` (" +
+                            "`key` TEXT NOT NULL, " +
+                            "`payloadJson` TEXT NOT NULL, " +
+                            "`fetchedAtEpochMs` INTEGER NOT NULL, " +
+                            "`expiresAtEpochMs` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`key`))",
+                    )
+                }
+            }
+
         @Volatile
         private var instance: ListeningHistoryDatabase? = null
 
@@ -877,7 +1036,7 @@ abstract class ListeningHistoryDatabase : RoomDatabase() {
                         context.applicationContext,
                         ListeningHistoryDatabase::class.java,
                         DB_NAME,
-                    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { instance = it }
             }

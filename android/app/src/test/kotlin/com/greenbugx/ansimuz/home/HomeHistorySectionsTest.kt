@@ -171,4 +171,99 @@ class HomeHistorySectionsTest {
         assertEquals((1..8).map { "q$it" }, heroIds)
         assertEquals((1..10).map { "m$it" }, remainingMixes)
     }
+
+    @Test
+    fun partitionHeroAndSectionsMixesArtistsAndRadioInsteadOfSingleMoreFromShelf() {
+        fun song(
+            id: String,
+            artist: String,
+        ) = HomeFeedItem(
+            kind = HomeItemKind.SONG,
+            id = id,
+            title = "Title $id",
+            subtitle = artist,
+            artistDisplay = artist,
+        )
+
+        val moreFromDrake =
+            HomeFeedSection(
+                title = "More from Drake",
+                layout = HomeSectionLayout.SONG_LIST,
+                items = (1..8).map { song("drake$it", "Drake") },
+            )
+        val moreFromKendrick =
+            HomeFeedSection(
+                title = "More from Kendrick Lamar",
+                layout = HomeSectionLayout.SONG_LIST,
+                items = (1..8).map { song("kdot$it", "Kendrick Lamar") },
+            )
+        val songsMixes =
+            HomeFeedSection(
+                title = "Songs Mixes",
+                layout = HomeSectionLayout.SONG_LIST,
+                items =
+                    listOf(
+                        song("mix1", "SZA"),
+                        song("mix2", "The Weeknd"),
+                        song("mix3", "Frank Ocean"),
+                        song("mix4", "J. Cole"),
+                        song("mix5", "Travis Scott"),
+                        song("mix6", "21 Savage"),
+                    ),
+            )
+        val allTitles = setOf("more from drake", "more from kendrick lamar", "songs mixes")
+
+        val partitioned =
+            partitionHeroAndSections(
+                orderedSections = listOf(moreFromDrake, moreFromKendrick, songsMixes),
+                personalTitleKeys = allTitles,
+            )
+
+        val heroArtists = partitioned.heroTracks.map { it.artists.firstOrNull().orEmpty() }
+        val heroIds = partitioned.heroTracks.mapNotNull { it.providerId }.toSet()
+        assertEquals(8, heroIds.size)
+        assertTrue("Top Picks must not be dominated by Drake", heroArtists.count { it == "Drake" } <= 2)
+        assertTrue("Top Picks must include Kendrick Lamar", heroArtists.any { it == "Kendrick Lamar" })
+        assertTrue("Top Picks must include Songs Mixes artists", heroArtists.any { it == "SZA" })
+
+        val remainingDrake =
+            partitioned.sections
+                .first { it.title == "More from Drake" }
+                .items
+                .map { it.id }
+        assertTrue(heroIds.intersect(remainingDrake.toSet()).isEmpty())
+        assertTrue(remainingDrake.size >= 4)
+    }
+
+    @Test
+    fun orderHomeDisplaySectionsPlacesOnRepeatAfterSpeedDialRadioAfterNewReleasesAndPopBangersAfterAlbums() {
+        val input =
+            listOf(
+                HomeFeedSection("Pop Bangers", HomeSectionLayout.PLAYLIST_ROW, emptyList()),
+                HomeFeedSection("Songs Mixes", HomeSectionLayout.SONG_LIST, emptyList()),
+                HomeFeedSection("Albums", HomeSectionLayout.ALBUM_ROW, emptyList()),
+                HomeFeedSection("Because you played Passionfruit", HomeSectionLayout.SONG_LIST, emptyList()),
+                HomeFeedSection("New releases from Drake", HomeSectionLayout.ALBUM_ROW, emptyList()),
+                HomeFeedSection("More from Drake", HomeSectionLayout.SONG_LIST, emptyList()),
+                HomeFeedSection("On repeat", HomeSectionLayout.SONG_LIST, emptyList()),
+                HomeFeedSection("Speed dial", HomeSectionLayout.GRID, emptyList()),
+                HomeFeedSection("Recently played", HomeSectionLayout.SONG_LIST, emptyList()),
+            )
+
+        val ordered = orderHomeDisplaySections(input).map { it.title }
+        assertEquals(
+            listOf(
+                "Recently played",
+                "Speed dial",
+                "On repeat",
+                "More from Drake",
+                "New releases from Drake",
+                "Because you played Passionfruit",
+                "Albums",
+                "Pop Bangers",
+                "Songs Mixes",
+            ),
+            ordered,
+        )
+    }
 }

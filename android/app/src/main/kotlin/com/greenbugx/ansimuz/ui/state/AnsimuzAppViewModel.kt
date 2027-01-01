@@ -21,6 +21,7 @@ import com.greenbugx.ansimuz.history.attachSearchHistoryRecording
 import com.greenbugx.ansimuz.home.HomeFeedRepository
 import com.greenbugx.ansimuz.home.buildLocalHistorySections
 import com.greenbugx.ansimuz.home.mergeAllHomeSections
+import com.greenbugx.ansimuz.home.orderHomeDisplaySections
 import com.greenbugx.ansimuz.home.partitionHeroAndSections
 import com.greenbugx.ansimuz.library.CustomPlaylist
 import com.greenbugx.ansimuz.library.LibraryRepository
@@ -60,6 +61,8 @@ import com.greenbugx.ansimuz.playback.QueueListener
 import com.greenbugx.ansimuz.playback.QueuePlaybackContext
 import com.greenbugx.ansimuz.playback.QueueSnapshot
 import com.greenbugx.ansimuz.playback.RepeatMode
+import com.greenbugx.ansimuz.taste.TasteArtistSearchController
+import com.greenbugx.ansimuz.taste.TasteSelection
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
 import com.greenbugx.ansimuz.ui.components.selectArtworkUrlForTier
 import kotlinx.coroutines.Dispatchers
@@ -126,6 +129,12 @@ class AnsimuzAppViewModel(
     var libraryState by mutableStateOf(LibraryUiState())
         private set
 
+    var tasteState by mutableStateOf(TasteUiState())
+        private set
+
+    var tastePickerState by mutableStateOf(TastePickerUiState())
+        private set
+
     private val libraryRepository =
         LibraryRepository(
             dao = ListeningHistoryDatabase.getInstance(app).listeningHistoryDao(),
@@ -134,6 +143,18 @@ class AnsimuzAppViewModel(
 
     private val uiPrefs = app.getSharedPreferences("ansimuz_ui_prefs", Context.MODE_PRIVATE)
     private val audioQualityPreferences = app.audioQualityPreferences
+    private val tasteRepository = app.tasteRepository
+    private val tastePickerRepository = app.tastePickerRepository
+    private var tastePickerCatalogRequested = false
+    private var tastePickerArtistsRequested = false
+    private val tasteArtistSearchController =
+        TasteArtistSearchController(
+            source = tastePickerRepository,
+            scope = viewModelScope,
+            onState = { searchState ->
+                tastePickerState = tastePickerState.copy(artistSearchState = searchState)
+            },
+        )
 
     var likedTrackKeys by mutableStateOf(loadLikedTrackKeys())
         private set
@@ -217,10 +238,163 @@ class AnsimuzAppViewModel(
         playbackController.connect()
         observeAudioQualityPreference()
         observeSongCacheVersion()
+        observeTasteProfile()
         observeHistorySections()
         observeSearchHistory()
         observeLibrary()
-        loadHomeDiscovery(force = false)
+        val initialTastePrefs = tasteRepository.currentPreferences()
+        if (initialTastePrefs.setupCompleted || initialTastePrefs.setupSkipped) {
+            loadHomeDiscovery(force = false)
+        }
+    }
+
+    private fun observeTasteProfile() {
+        viewModelScope.launch {
+            tasteRepository.preferences.collect { prefs ->
+                tasteState =
+                    tasteState.copy(
+                        preferencesLoaded = true,
+                        preferences = prefs,
+                        selection = tasteState.selection.copy(userName = prefs.userName),
+                    )
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                tasteRepository.genres,
+                tasteRepository.moods,
+                tasteRepository.artists,
+            ) { genres, moods, artists ->
+                Triple(
+                    genres.map { it.toOption() },
+                    moods.map { it.toOption() },
+                    artists.map { it.toOption() },
+                )
+            }.collect { (genres, moods, artists) ->
+                tasteState =
+                    tasteState.copy(
+                        selectionLoaded = true,
+                        selection =
+                            tasteState.selection.copy(
+                                genres = genres,
+                                moods = moods,
+                                artists = artists,
+                            ),
+                    )
+            }
+        }
+    }
+
+    // First-run taste setup and profile editing
+
+    fun ensureTastePickerLoaded() {
+        if (!tastePickerCatalogRequested) {
+            tastePickerCatalogRequested = true
+            tastePickerState = tastePickerState.copy(isLoadingCatalog = true)
+            viewModelScope.launch {
+                val catalog = tastePickerRepository.catalog()
+                tastePickerState =
+                    tastePickerState.copy(
+                        isLoadingCatalog = false,
+                        catalogLoaded = true,
+                        catalog = catalog,
+                    )
+            }
+        }
+        if (!tastePickerArtistsRequested) {
+            tastePickerArtistsRequested = true
+            tastePickerState = tastePickerState.copy(isLoadingArtists = true)
+            viewModelScope.launch {
+                val artists = tastePickerRepository.artistSuggestions()
+                tastePickerState =
+                    tastePickerState.copy(
+                        isLoadingArtists = false,
+                        artistSuggestions = artists,
+                    )
+            }
+        }
+    }
+
+    fun onTasteArtistQueryChanged(query: String) {
+        tastePickerState = tastePickerState.copy(searchQuery = query)
+        tasteArtistSearchController.onQueryChanged(query)
+    }
+
+    fun retryTasteArtistSearch() {
+        tasteArtistSearchController.retry()
+    }
+
+    fun clearTasteSaveError() {
+        if (tasteState.saveError != null) {
+            tasteState = tasteState.copy(saveError = null)
+        }
+    }
+
+    fun saveTasteSelection(
+        selection: TasteSelection,
+        fromSettings: Boolean,
+        onSaved: () -> Unit = {},
+    ) {
+        if (tasteState.isSaving) return
+        tasteState = tasteState.copy(isSaving = true, saveError = null)
+        viewModelScope.launch {
+            val result =
+                if (fromSettings) {
+                    tasteRepository.saveFromSettings(selection)
+                } else {
+                    tasteRepository.saveOnboarding(selection)
+                }
+            if (result.saved) {
+                tasteState = tasteState.copy(isSaving = false, saveError = null)
+                moodCache.clear()
+                moodFeedCache.clear()
+                if (!fromSettings) {
+                    cachedHomeSections = emptyList()
+                    cachedHomeOnlySections = emptyList()
+                    cachedExploreSections = emptyList()
+                    cachedPersonalSections = emptyList()
+                    homeState =
+                        homeState.copy(
+                            selectedMood = HomeMood.ALL,
+                            isLoading = true,
+                            tracks = emptyList(),
+                            sections = emptyList(),
+                            errorMessage = null,
+                        )
+                }
+                loadHomeDiscovery(force = true, mood = HomeMood.ALL, moodChanged = !fromSettings)
+                onSaved()
+            } else {
+                tasteState =
+                    tasteState.copy(
+                        isSaving = false,
+                        saveError =
+                            result.errors.username
+                                ?: result.errors.genres
+                                ?: result.errors.moods
+                                ?: result.errors.artists
+                                ?: "Could not save your taste profile.",
+                    )
+            }
+        }
+    }
+
+    fun skipTasteSetup(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            val prefs = tasteRepository.skipSetup()
+            tasteState = tasteState.copy(preferencesLoaded = true, preferences = prefs)
+            if (!homeLoadedOnce) {
+                loadHomeDiscovery(force = true)
+            }
+            onDone()
+        }
+    }
+
+    fun dismissTasteInvite() {
+        viewModelScope.launch {
+            val prefs = tasteRepository.dismissInvite()
+            tasteState = tasteState.copy(preferencesLoaded = true, preferences = prefs)
+        }
     }
 
     private fun observeLibrary() {
@@ -725,7 +899,7 @@ class AnsimuzAppViewModel(
                     personalTitleKeys = personalTitleKeys,
                 )
             val heroTracks = partitioned.heroTracks
-            val finalSections = partitioned.sections
+            val finalSections = orderHomeDisplaySections(partitioned.sections)
             cachedHomeSections = finalSections
             moodCache[HomeMood.ALL] = heroTracks
             if (homeState.selectedMood == HomeMood.ALL) {
@@ -765,6 +939,14 @@ class AnsimuzAppViewModel(
             viewModelScope.launch {
                 app.listeningHistoryReader.observeHomeRows().collect { rows ->
                     latestRoomRows = rows
+                    tasteState =
+                        tasteState.copy(
+                            historyLoaded = true,
+                            hasListeningHistory = !rows.isEmpty,
+                        )
+                    if (!homeLoadedOnce && tasteState.preferencesLoaded && !tasteState.shouldForceSetup) {
+                        loadHomeDiscovery(force = false)
+                    }
                     // Cached history rows must show their artwork at once on cold start.
                     prewarmArtwork(
                         (rows.speedDial + rows.recentlyPlayed + rows.onRepeat).map { it.artworkUrl },
@@ -782,6 +964,11 @@ class AnsimuzAppViewModel(
                 runCatching { app.listeningHistoryReader.loadHomeRows() }.getOrNull()
                     ?: return@launch
             latestRoomRows = rows
+            tasteState =
+                tasteState.copy(
+                    historyLoaded = true,
+                    hasListeningHistory = !rows.isEmpty,
+                )
             // Cached history rows must show their artwork at once on cold start.
             prewarmArtwork(
                 (rows.speedDial + rows.recentlyPlayed + rows.onRepeat).map { it.artworkUrl },

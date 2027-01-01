@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -91,6 +92,7 @@ import com.greenbugx.ansimuz.ui.screens.SettingsAppearanceScreen
 import com.greenbugx.ansimuz.ui.screens.SettingsPlaybackServiceScreen
 import com.greenbugx.ansimuz.ui.screens.SettingsResolverBackendScreen
 import com.greenbugx.ansimuz.ui.screens.SettingsScreen
+import com.greenbugx.ansimuz.ui.screens.TasteSetupScreen
 import com.greenbugx.ansimuz.ui.state.AnsimuzAppViewModel
 import com.greenbugx.ansimuz.ui.theme.AnsimuzMotion
 import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
@@ -114,6 +116,10 @@ fun AnsimuzAppShell(
     viewModel: AnsimuzAppViewModel,
     navigator: AnsimuzNavigator = rememberAnsimuzNavigator(),
 ) {
+    if (viewModel.tasteState.shouldForceSetup) {
+        TasteSetupGate(viewModel)
+        return
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -244,6 +250,9 @@ fun AnsimuzAppShell(
     }
 
     val dockBottomReserve = PaddingValues(bottom = 12.dp)
+    val hideBottomDock =
+        destination == AnsimuzDestination.TasteSetup ||
+            destination == AnsimuzDestination.SettingsTaste
 
     Box(
         modifier =
@@ -364,6 +373,12 @@ fun AnsimuzAppShell(
                                         )
                                     },
                                     onLoadSongAbout = viewModel::loadSongAbout,
+                                    showTasteInvite = viewModel.tasteState.showHomeInvite,
+                                    onOpenTasteSetup = {
+                                        navigator.navigate(AnsimuzDestination.TasteSetup)
+                                    },
+                                    onDismissTasteInvite = viewModel::dismissTasteInvite,
+                                    userName = viewModel.tasteState.preferences.userName,
                                 )
 
                             AnsimuzDestination.Library ->
@@ -609,6 +624,9 @@ fun AnsimuzAppShell(
                                             AnsimuzDestination.SettingsResolverBackend,
                                         )
                                     },
+                                    onOpenTasteProfile = {
+                                        navigator.navigate(AnsimuzDestination.SettingsTaste)
+                                    },
                                     bottomPadding = dockBottomReserve,
                                 )
 
@@ -635,6 +653,54 @@ fun AnsimuzAppShell(
                                     onBack = { navigator.popBackStack() },
                                     onRefreshStatus = viewModel::refreshResolverStatus,
                                     bottomPadding = dockBottomReserve,
+                                )
+
+                            AnsimuzDestination.TasteSetup ->
+                                TasteSetupScreen(
+                                    state = viewModel.tasteState,
+                                    pickerState = viewModel.tastePickerState,
+                                    editing = false,
+                                    onExit = { navigator.popBackStack() },
+                                    onSkip = {
+                                        viewModel.skipTasteSetup {
+                                            if (navigator.currentDestination == AnsimuzDestination.TasteSetup) {
+                                                navigator.popBackStack()
+                                            }
+                                        }
+                                    },
+                                    onLoadPicker = viewModel::ensureTastePickerLoaded,
+                                    onArtistQueryChanged = viewModel::onTasteArtistQueryChanged,
+                                    onRetryArtistSearch = viewModel::retryTasteArtistSearch,
+                                    onClearError = viewModel::clearTasteSaveError,
+                                    onSave = { selection ->
+                                        viewModel.saveTasteSelection(selection, fromSettings = false) {
+                                            if (navigator.currentDestination == AnsimuzDestination.TasteSetup) {
+                                                navigator.popBackStack()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.navigationBarsPadding(),
+                                )
+
+                            AnsimuzDestination.SettingsTaste ->
+                                TasteSetupScreen(
+                                    state = viewModel.tasteState,
+                                    pickerState = viewModel.tastePickerState,
+                                    editing = true,
+                                    onExit = { navigator.popBackStack() },
+                                    onSkip = { navigator.popBackStack() },
+                                    onLoadPicker = viewModel::ensureTastePickerLoaded,
+                                    onArtistQueryChanged = viewModel::onTasteArtistQueryChanged,
+                                    onRetryArtistSearch = viewModel::retryTasteArtistSearch,
+                                    onClearError = viewModel::clearTasteSaveError,
+                                    onSave = { selection ->
+                                        viewModel.saveTasteSelection(selection, fromSettings = true) {
+                                            if (navigator.currentDestination == AnsimuzDestination.SettingsTaste) {
+                                                navigator.popBackStack()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.navigationBarsPadding(),
                                 )
 
                             AnsimuzDestination.Queue ->
@@ -806,26 +872,31 @@ fun AnsimuzAppShell(
             }
 
             // Isolated bottom dock host so playback/queue/scroll-reveal snapshots only recompose the dock.
-            BottomDockHost(
-                viewModel = viewModel,
-                destination = destination,
-                scrollRevealSignal = { scrollRevealSignal.longValue },
-                playerProgress = playerProgress,
-                reducedMotion = reducedMotion,
-                miniBoundsRef = miniBoundsRef,
-                positionProvider = positionProvider,
-                onSelectTab = { tab ->
-                    if (tab == AnsimuzDestination.Search && navigator.currentDestination == AnsimuzDestination.Search) {
-                        searchFocusRequestId++
-                    } else {
-                        searchFocusRequestId = 0
-                        navigator.selectTopTab(tab)
-                    }
-                },
-                onOpenFullPlayer = { animatePlayerTo(true) },
-                onPlayerDragDelta = ::onPlayerDragDelta,
-                onPlayerDragEnd = ::onPlayerDragEnd,
-            )
+            if (!hideBottomDock) {
+                BottomDockHost(
+                    viewModel = viewModel,
+                    destination = destination,
+                    scrollRevealSignal = { scrollRevealSignal.longValue },
+                    playerProgress = playerProgress,
+                    reducedMotion = reducedMotion,
+                    miniBoundsRef = miniBoundsRef,
+                    positionProvider = positionProvider,
+                    onSelectTab = { tab ->
+                        if (
+                            tab == AnsimuzDestination.Search &&
+                            navigator.currentDestination == AnsimuzDestination.Search
+                        ) {
+                            searchFocusRequestId++
+                        } else {
+                            searchFocusRequestId = 0
+                            navigator.selectTopTab(tab)
+                        }
+                    },
+                    onOpenFullPlayer = { animatePlayerTo(true) },
+                    onPlayerDragDelta = ::onPlayerDragDelta,
+                    onPlayerDragEnd = ::onPlayerDragEnd,
+                )
+            }
         }
 
         // Isolated player overlay & shared-artwork morph host so playback ticks and sheet
@@ -896,6 +967,34 @@ private fun StatusBarAppearanceEffect(
             controller.isAppearanceLightStatusBars = lightStatusBars
             controller.isAppearanceLightNavigationBars = false
         }
+    }
+}
+
+@Composable
+private fun TasteSetupGate(viewModel: AnsimuzAppViewModel) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+    ) {
+        TasteSetupScreen(
+            state = viewModel.tasteState,
+            pickerState = viewModel.tastePickerState,
+            editing = false,
+            allowExitFromFirstStep = false,
+            onExit = {},
+            onSkip = {},
+            onLoadPicker = viewModel::ensureTastePickerLoaded,
+            onArtistQueryChanged = viewModel::onTasteArtistQueryChanged,
+            onRetryArtistSearch = viewModel::retryTasteArtistSearch,
+            onClearError = viewModel::clearTasteSaveError,
+            onSave = { selection ->
+                viewModel.saveTasteSelection(selection, fromSettings = false)
+            },
+        )
     }
 }
 

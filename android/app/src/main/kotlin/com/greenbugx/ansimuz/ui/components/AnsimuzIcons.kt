@@ -428,6 +428,54 @@ object AnsimuzIcons {
         }
     }
 
+    val PersonAdd: ImageVector by lazy {
+        stroked("PersonAdd") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9.5f, 5.3f)
+                arcTo(3.2f, 3.2f, 0f, true, false, 9.5f, 11.7f)
+                arcTo(3.2f, 3.2f, 0f, true, false, 9.5f, 5.3f)
+                moveTo(3.5f, 19f)
+                curveTo(3.5f, 15.8f, 6.2f, 14f, 9.5f, 14f)
+                curveTo(12.8f, 14f, 15.5f, 15.8f, 15.5f, 19f)
+                moveTo(18.5f, 8f)
+                verticalLineTo(14f)
+                moveTo(15.5f, 11f)
+                horizontalLineTo(21.5f)
+            }
+        }
+    }
+
+    val DesktopMonitor: ImageVector by lazy {
+        stroked("DesktopMonitor") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(5.5f, 4.5f)
+                horizontalLineTo(18.5f)
+                curveTo(19.6f, 4.5f, 20.5f, 5.4f, 20.5f, 6.5f)
+                verticalLineTo(14f)
+                curveTo(20.5f, 15.1f, 19.6f, 16f, 18.5f, 16f)
+                horizontalLineTo(5.5f)
+                curveTo(4.4f, 16f, 3.5f, 15.1f, 3.5f, 14f)
+                verticalLineTo(6.5f)
+                curveTo(3.5f, 5.4f, 4.4f, 4.5f, 5.5f, 4.5f)
+                close()
+                moveTo(12f, 16f)
+                verticalLineTo(19.5f)
+                moveTo(8.5f, 19.5f)
+                horizontalLineTo(15.5f)
+            }
+        }
+    }
+
     val Disc: ImageVector by lazy {
         stroked("Disc") {
             path(

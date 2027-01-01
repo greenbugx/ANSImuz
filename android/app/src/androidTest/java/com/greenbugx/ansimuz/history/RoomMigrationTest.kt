@@ -81,6 +81,9 @@ class RoomMigrationTest {
                 .addMigrations(
                     ListeningHistoryDatabase.MIGRATION_1_2,
                     ListeningHistoryDatabase.MIGRATION_2_3,
+                    ListeningHistoryDatabase.MIGRATION_3_4,
+                    ListeningHistoryDatabase.MIGRATION_4_5,
+                    ListeningHistoryDatabase.MIGRATION_5_6,
                 ).build()
         try {
             val dao = room.listeningHistoryDao()
@@ -167,6 +170,9 @@ class RoomMigrationTest {
                 .addMigrations(
                     ListeningHistoryDatabase.MIGRATION_1_2,
                     ListeningHistoryDatabase.MIGRATION_2_3,
+                    ListeningHistoryDatabase.MIGRATION_3_4,
+                    ListeningHistoryDatabase.MIGRATION_4_5,
+                    ListeningHistoryDatabase.MIGRATION_5_6,
                 ).build()
         try {
             val dao = room.listeningHistoryDao()
@@ -308,6 +314,7 @@ class RoomMigrationTest {
                     ListeningHistoryDatabase.MIGRATION_2_3,
                     ListeningHistoryDatabase.MIGRATION_3_4,
                     ListeningHistoryDatabase.MIGRATION_4_5,
+                    ListeningHistoryDatabase.MIGRATION_5_6,
                 ).build()
         try {
             val dao = room.listeningHistoryDao()
@@ -391,6 +398,7 @@ class RoomMigrationTest {
                     ListeningHistoryDatabase.MIGRATION_2_3,
                     ListeningHistoryDatabase.MIGRATION_3_4,
                     ListeningHistoryDatabase.MIGRATION_4_5,
+                    ListeningHistoryDatabase.MIGRATION_5_6,
                 ).build()
         try {
             val dao = room.listeningHistoryDao()
@@ -421,6 +429,120 @@ class RoomMigrationTest {
     }
 
     @Test
+    fun migration5To6PreservesListeningHistoryAndAddsTasteTables() {
+        val dbName = "room-migration-5-6-${System.nanoTime()}.db"
+        helper.createDatabase(dbName, 5).apply {
+            execSQL(
+                "INSERT INTO track (videoId, title, artist, artworkUrl) " +
+                    "VALUES ('vid5', 'Song Five', 'Artist Five', 'https://cdn.example/5.jpg')",
+            )
+            execSQL("INSERT INTO play (videoId, playedAtEpochMs) VALUES ('vid5', 5000)")
+            execSQL(
+                "INSERT INTO search_history " +
+                    "(historyKey, mediaType, provider, entityId, title, artistsJson, album, " +
+                    "durationMs, artworkUrl, sourceUrl, selectedAtEpochMs, selectionSeq) " +
+                    "VALUES ('song:ytmusic:vid5', 'SONG', 'ytmusic', 'vid5', 'Song Five', " +
+                    "'[\"Artist Five\"]', NULL, NULL, NULL, NULL, 5000, 1)",
+            )
+            close()
+        }
+
+        val migrated =
+            helper.runMigrationsAndValidate(
+                dbName,
+                6,
+                true,
+                ListeningHistoryDatabase.MIGRATION_5_6,
+            )
+        migrated.query("SELECT title FROM track WHERE videoId = 'vid5'").use { cursor ->
+            assertTrue("Existing v5 track must survive migration", cursor.moveToFirst())
+            assertEquals("Song Five", cursor.getString(0))
+        }
+        migrated.query("SELECT COUNT(*) FROM play WHERE videoId = 'vid5'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
+        }
+        migrated.query("SELECT COUNT(*) FROM search_history").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(1, cursor.getInt(0))
+        }
+        for (table in listOf(
+            "taste_genre",
+            "taste_mood",
+            "taste_artist",
+            "taste_picker_cache",
+        )) {
+            migrated.query("SELECT COUNT(*) FROM $table").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
+            }
+        }
+        migrated.close()
+
+        val room =
+            Room
+                .databaseBuilder(context, ListeningHistoryDatabase::class.java, dbName)
+                .addMigrations(
+                    ListeningHistoryDatabase.MIGRATION_1_2,
+                    ListeningHistoryDatabase.MIGRATION_2_3,
+                    ListeningHistoryDatabase.MIGRATION_3_4,
+                    ListeningHistoryDatabase.MIGRATION_4_5,
+                    ListeningHistoryDatabase.MIGRATION_5_6,
+                ).build()
+        try {
+            val dao = room.listeningHistoryDao()
+            runBlocking {
+                assertEquals(1, dao.playCountFor("vid5"))
+                assertTrue(dao.tasteGenresSnapshot().isEmpty())
+                assertTrue(dao.tasteMoodsSnapshot().isEmpty())
+                assertTrue(dao.tasteArtistsSnapshot().isEmpty())
+                assertNull(dao.tastePickerCache("categories"))
+                dao.replaceTasteSelection(
+                    genres =
+                        listOf(
+                            TasteGenreEntity(
+                                id = "genre:pop",
+                                displayName = "Pop",
+                                addedAtEpochMs = 6_000L,
+                                source = "onboarding",
+                                categoryId = "FEmusic_moods_and_genres_category",
+                                browseParams = "ggMPOg1u_pop",
+                            ),
+                        ),
+                    moods =
+                        listOf(
+                            TasteMoodEntity(
+                                id = "mood:chill",
+                                displayName = "Chill",
+                                addedAtEpochMs = 6_001L,
+                                source = "onboarding",
+                                categoryId = "FEmusic_moods_and_genres_category",
+                                browseParams = "ggMPOg1u_chill",
+                            ),
+                        ),
+                    artists =
+                        listOf(
+                            TasteArtistEntity(
+                                id = "artist:UC123",
+                                displayName = "Artist Five",
+                                addedAtEpochMs = 6_002L,
+                                source = "onboarding",
+                                channelId = "UC123",
+                                artworkUrl = "https://cdn.example/5.jpg",
+                            ),
+                        ),
+                )
+                assertEquals("Pop", dao.tasteGenresSnapshot().single().displayName)
+                assertEquals("Chill", dao.tasteMoodsSnapshot().single().displayName)
+                assertEquals("UC123", dao.tasteArtistsSnapshot().single().channelId)
+            }
+        } finally {
+            room.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
     fun roomSearchHistoryStoreDeduplicatesCapsAt25DeletesAndSurvivesReopen() {
         val dbName = "room-search-history-${System.nanoTime()}.db"
         var ts = 10_000L
@@ -433,6 +555,7 @@ class RoomMigrationTest {
                     ListeningHistoryDatabase.MIGRATION_2_3,
                     ListeningHistoryDatabase.MIGRATION_3_4,
                     ListeningHistoryDatabase.MIGRATION_4_5,
+                    ListeningHistoryDatabase.MIGRATION_5_6,
                 ).build()
 
         val firstDb = openDb()

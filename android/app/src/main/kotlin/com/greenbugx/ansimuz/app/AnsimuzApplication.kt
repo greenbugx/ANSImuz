@@ -9,6 +9,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.greenbugx.ansimuz.artwork.ArtworkBackend
 import com.greenbugx.ansimuz.artwork.ArtworkFetcher
+import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
 import com.greenbugx.ansimuz.history.ListeningHistoryRecorder
 import com.greenbugx.ansimuz.history.ListeningHistoryRepository
 import com.greenbugx.ansimuz.history.SearchHistoryRepository
@@ -18,6 +19,13 @@ import com.greenbugx.ansimuz.lyrics.LyricsRepository
 import com.greenbugx.ansimuz.music.AudioQualityPreferenceStore
 import com.greenbugx.ansimuz.music.MusicBackendClient
 import com.greenbugx.ansimuz.music.SharedPrefsAudioQualityPreferenceStore
+import com.greenbugx.ansimuz.taste.DefaultTasteRepository
+import com.greenbugx.ansimuz.taste.RoomTasteStore
+import com.greenbugx.ansimuz.taste.SharedPrefsTastePreferencesStore
+import com.greenbugx.ansimuz.taste.TastePickerRepository
+import com.greenbugx.ansimuz.taste.TastePreferencesStore
+import com.greenbugx.ansimuz.taste.TasteRepository
+import com.greenbugx.ansimuz.taste.TasteStore
 import com.greenbugx.ansimuz.ui.components.StaticBrandLogoCache
 import com.greenbugx.ansimuz.ui.theme.AnsimuzFonts
 import java.io.File
@@ -62,6 +70,33 @@ class AnsimuzApplication :
     /** Room-backed Home feed cache and history-seeded recommendation feed. */
     val homeFeedRepository: HomeFeedRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         musicBackend.homeFeed
+    }
+
+    /** Local first-run taste setup flags/name stored in the existing UI preferences file. */
+    val tastePreferencesStore: TastePreferencesStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SharedPrefsTastePreferencesStore(this)
+    }
+
+    /** Room-backed explicit genre/mood/artist selections. */
+    val tasteStore: TasteStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        RoomTasteStore(ListeningHistoryDatabase.getInstance(this).listeningHistoryDao())
+    }
+
+    /** Coordinates taste writes and invalidates the cached Home feed on profile changes. */
+    val tasteRepository: TasteRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DefaultTasteRepository(
+            store = tasteStore,
+            preferencesStore = tastePreferencesStore,
+            onProfileChanged = { homeFeedRepository.invalidateSnapshot() },
+        )
+    }
+
+    /** Cached picker catalog/artist suggestions and debounced artist search source. */
+    val tastePickerRepository: TastePickerRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        TastePickerRepository(
+            dataSource = musicBackend.tastePickerDataSource,
+            store = tasteStore,
+        )
     }
 
     /**

@@ -52,6 +52,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -92,8 +94,6 @@ import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.animateLottieCompositionAsState
 import com.airbnb.lottie.compose.rememberLottieComposition
-import com.greenbugx.ansimuz.home.RECOMMENDED_ALBUMS_TITLE
-import com.greenbugx.ansimuz.home.isRecommendedEpsTitle
 import com.greenbugx.ansimuz.library.CustomPlaylist
 import com.greenbugx.ansimuz.music.MusicSearchResult
 import com.greenbugx.ansimuz.music.SongAboutDetails
@@ -102,7 +102,6 @@ import com.greenbugx.ansimuz.ui.components.AddToPlaylistDialog
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
 import com.greenbugx.ansimuz.ui.components.AnsimuzIcons
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
-import com.greenbugx.ansimuz.ui.components.BrandedLottieLoader
 import com.greenbugx.ansimuz.ui.components.EmptyStateView
 import com.greenbugx.ansimuz.ui.components.ErrorStateView
 import com.greenbugx.ansimuz.ui.components.SongOptionsMenu
@@ -151,6 +150,10 @@ fun HomeScreen(
     onAddTrackToCustomPlaylist: (CustomPlaylist, MusicSearchResult) -> Unit = { _, _ -> },
     onCreateCustomPlaylistWithTrack: (String, Uri?, Int, MusicSearchResult) -> Unit = { _, _, _, _ -> },
     onLoadSongAbout: suspend (String) -> SongAboutDetails? = { null },
+    showTasteInvite: Boolean = false,
+    onOpenTasteSetup: () -> Unit = {},
+    onDismissTasteInvite: () -> Unit = {},
+    userName: String = "Guest",
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val logoAsset = if (isDark) "images/logo_dark.json" else "images/logo_light.json"
@@ -234,6 +237,7 @@ fun HomeScreen(
                 ProfileAvatarButton(onClick = { showProfileCard = true })
                 ProfileMenuPopup(
                     expanded = showProfileCard,
+                    userName = userName,
                     onDismiss = { showProfileCard = false },
                     onOpenSettings = {
                         showProfileCard = false
@@ -349,6 +353,15 @@ fun HomeScreen(
                     }
                 }
 
+                if (showTasteInvite) {
+                    item(key = "taste_invite_card", contentType = "taste_invite_card") {
+                        HomeTasteInviteCard(
+                            onGetStarted = onOpenTasteSetup,
+                            onDismiss = onDismissTasteInvite,
+                        )
+                    }
+                }
+
                 when {
                     isPullRefreshing -> {
                         item(key = "shimmer_refresh", contentType = "shimmer_loading") {
@@ -357,19 +370,8 @@ fun HomeScreen(
                     }
 
                     state.isLoading && state.tracks.isEmpty() && state.sections.isEmpty() -> {
-                        if (state.selectedMood == HomeMood.ALL) {
-                            item(key = "center_loading", contentType = "center_loading") {
-                                BrandedLottieLoader(
-                                    modifier =
-                                        Modifier
-                                            .fillParentMaxHeight(0.72f)
-                                            .fillMaxWidth(),
-                                )
-                            }
-                        } else {
-                            item(key = "shimmer_loading", contentType = "shimmer_loading") {
-                                HomeShimmerPlaceholder()
-                            }
+                        item(key = "shimmer_loading", contentType = "shimmer_loading") {
+                            HomeShimmerPlaceholder()
                         }
                     }
 
@@ -487,12 +489,7 @@ fun HomeScreen(
                                     onCreateCustomPlaylistWithTrack = onCreateCustomPlaylistWithTrack,
                                     onOpenAlbum = onOpenAlbum,
                                     onOpenPlaylist = onOpenPlaylist,
-                                    largeAlbumCards =
-                                        state.selectedMood != HomeMood.ALL ||
-                                            section.title
-                                                .trim()
-                                                .equals(RECOMMENDED_ALBUMS_TITLE, ignoreCase = true) ||
-                                            isRecommendedEpsTitle(section.title),
+                                    largeAlbumCards = true,
                                     onLoadSongAbout = onLoadSongAbout,
                                 )
                             }
@@ -678,8 +675,15 @@ private fun HomeSectionView(
                             )
                         } else {
                             val asTrack = if (item.kind == HomeItemKind.SONG) item.toSearchResult() else null
+                            val cardSize =
+                                if (section.layout == HomeSectionLayout.PLAYLIST_ROW) {
+                                    180.dp
+                                } else {
+                                    150.dp
+                                }
                             SquareFeedCard(
                                 item = item,
+                                cardSize = cardSize,
                                 onClick = onClick,
                                 isTrackLiked = asTrack != null && isTrackLiked(asTrack),
                                 onToggleTrackLike = asTrack?.let { t -> ({ onToggleTrackLike(t) }) },
@@ -998,6 +1002,7 @@ private fun LargeAlbumCard(
 private fun SquareFeedCard(
     item: HomeFeedItem,
     onClick: () -> Unit,
+    cardSize: Dp = 150.dp,
     isTrackLiked: Boolean = false,
     onToggleTrackLike: (() -> Unit)? = null,
     onQueue: (() -> Unit)? = null,
@@ -1042,14 +1047,14 @@ private fun SquareFeedCard(
     Column(
         modifier =
             Modifier
-                .width(150.dp)
+                .width(cardSize)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onClick,
                 ),
     ) {
-        Box(modifier = Modifier.size(150.dp)) {
+        Box(modifier = Modifier.size(cardSize)) {
             AnsimuzArtwork(
                 url = item.artworkUrl,
                 contentDescription = item.title,
@@ -1356,6 +1361,56 @@ private fun HomeTrackRow(
 }
 
 @Composable
+private fun HomeTasteInviteCard(
+    onGetStarted: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Make Home yours",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Pick a few genres, moods, and artists to personalize your feed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = AnsimuzIcons.Close,
+                        contentDescription = "Dismiss",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onGetStarted) {
+                    Text("Get started")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeShimmerPlaceholder() {
     val reducedMotion = rememberReducedMotion()
     val progressState =
@@ -1557,6 +1612,7 @@ private fun ProfileAvatarButton(onClick: () -> Unit) {
 @Composable
 private fun ProfileMenuPopup(
     expanded: Boolean,
+    userName: String,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -1624,6 +1680,8 @@ private fun ProfileMenuPopup(
                             .fillMaxWidth(0.92f)
                             .widthIn(max = 380.dp),
                 ) {
+                    val displayName = userName.trim().ifBlank { "Guest" }
+                    val handleText = "@$displayName"
                     Column(
                         modifier =
                             Modifier
@@ -1638,9 +1696,11 @@ private fun ProfileMenuPopup(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "@ansimuz.local",
+                                text = handleText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
@@ -1669,14 +1729,14 @@ private fun ProfileMenuPopup(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = "Guest",
+                                    text = displayName,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "@ansimuz.local",
+                                    text = handleText,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

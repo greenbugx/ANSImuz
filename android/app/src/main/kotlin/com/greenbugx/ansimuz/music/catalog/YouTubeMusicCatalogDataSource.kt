@@ -95,4 +95,23 @@ interface YouTubeMusicCatalogDataSource {
 
     /** Enriches artist references with resolved channel IDs and artist profile artwork URLs. */
     suspend fun enrichArtistProfiles(artists: List<CatalogArtistRef>): List<CatalogArtistRef> = artists
+
+    /** Genre/mood picker options sourced from YouTube Music browse chips/sections. */
+    suspend fun pickerCatalogJson(): String = """{"ok":false}"""
+
+    /** Initial artist suggestions sourced from one anonymous charts/Home browse page. */
+    suspend fun artistSuggestionsJson(limit: Int): String = """{"ok":false}"""
+
+    /** Verified artist search for the taste picker's debounced query field. */
+    suspend fun searchArtistsJson(
+        query: String,
+        limit: Int,
+    ): String = """{"ok":false}"""
+
+    /** Anonymous category/mood browse page sections (songs, albums, playlists). */
+    suspend fun categoryBrowseJson(
+        categoryId: String,
+        browseParams: String?,
+        limit: Int,
+    ): String = """{"ok":false}"""
 }

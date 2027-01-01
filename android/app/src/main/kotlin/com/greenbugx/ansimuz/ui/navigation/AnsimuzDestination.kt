@@ -55,6 +55,14 @@ sealed interface AnsimuzDestination {
         override val route: String = "settings:resolver_backend"
     }
 
+    data object SettingsTaste : AnsimuzDestination {
+        override val route: String = "settings:taste"
+    }
+
+    data object TasteSetup : AnsimuzDestination {
+        override val route: String = "taste:setup"
+    }
+
     data object Queue : AnsimuzDestination {
         override val route: String = "queue"
     }
@@ -92,6 +100,8 @@ sealed interface AnsimuzDestination {
                 route == SettingsAppearance.route -> SettingsAppearance
                 route == SettingsPlaybackService.route -> SettingsPlaybackService
                 route == SettingsResolverBackend.route -> SettingsResolverBackend
+                route == SettingsTaste.route -> SettingsTaste
+                route == TasteSetup.route -> TasteSetup
                 route == Queue.route -> Queue
                 route.startsWith("artist:") -> route.removePrefix("artist:").takeIf { it.isNotBlank() }?.let(::Artist)
                 route.startsWith("album:") -> route.removePrefix("album:").takeIf { it.isNotBlank() }?.let(::Album)

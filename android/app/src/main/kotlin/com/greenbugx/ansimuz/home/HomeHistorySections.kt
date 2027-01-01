@@ -145,28 +145,24 @@ internal fun partitionHeroAndSections(
         }
 
     if (onlineSongSections.isEmpty()) {
-        // Offline / personal-only fallback: keep personal sections intact.
-        val nonRecentSongs =
-            orderedSections
-                .filter { !it.title.trim().equals("recently played", ignoreCase = true) }
-                .flatMap { it.items }
-                .filter { it.kind == HomeItemKind.SONG }
-        val fallbackSource =
-            nonRecentSongs.ifEmpty {
-                orderedSections.flatMap { it.items }.filter { it.kind == HomeItemKind.SONG }
-            }
-        val heroTracks =
-            fallbackSource
-                .distinctBy { it.id }
-                .mapNotNull { it.toSearchResult() }
-                .take(maxHeroTracks)
-        return HeroAndSectionsPartition(heroTracks = heroTracks, sections = orderedSections)
+        return partitionDiversePersonalizedHero(
+            orderedSections = orderedSections,
+            recentSongIds = recentSongIds,
+            maxHeroTracks = maxHeroTracks,
+        )
     }
 
     // Prefer non-"Song mixes" online song shelves (e.g. "Quick picks") first.
     val prioritizedSections =
         onlineSongSections.sortedBy { section ->
-            if (section.title.trim().equals("song mixes", ignoreCase = true)) 1 else 0
+            val clean = section.title.trim()
+            if (clean.equals("song mixes", ignoreCase = true) ||
+                clean.equals("songs mixes", ignoreCase = true)
+            ) {
+                1
+            } else {
+                0
+            }
         }
     val allOnlineSongs =
         prioritizedSections
@@ -216,6 +212,217 @@ internal fun partitionHeroAndSections(
 
     return HeroAndSectionsPartition(heroTracks = heroTracks, sections = updatedSections)
 }
+
+private const val MAX_HERO_TRACKS_PER_ARTIST = 2
+private const val MIN_REMAINING_SHELF_ITEMS = 4
+private const val PRIORITY_MIX_OR_RADIO = 0
+private const val PRIORITY_TASTE_ARTIST = 1
+private const val PRIORITY_LOCAL_HISTORY = 2
+private const val ORDER_RECENTLY_PLAYED = 0
+private const val ORDER_SPEED_DIAL = 1
+private const val ORDER_ON_REPEAT = 2
+private const val ORDER_FORGOTTEN_FAVOURITES = 3
+private const val ORDER_ARTIST_MORE = 4
+private const val ORDER_ARTIST_RELEASES = 5
+private const val ORDER_BECAUSE_YOU_PLAYED_AND_RADIO = 6
+private const val ORDER_ALBUMS = 7
+private const val ORDER_CATEGORY_AND_PLAYLISTS = 8
+private val LOCAL_HISTORY_TITLES =
+    setOf("recently played", "speed dial", "on repeat", "forgotten favourites")
+
+/**
+ * Orders Home shelves deterministically while preserving relative order inside
+ * each group:
+ * 1. Local history (`Recently played` -> `Speed dial` -> `On repeat` -> `Forgotten favourites`)
+ * 2. Artist rows (`More from <X>` -> `New releases from <X>`)
+ * 3. `Because you played <X>` and `<X> radio` rows
+ * 4. Album rows (`Recommended EP's`, `Recommended albums`, category albums)
+ * 5. Category mixes and playlists (`Pop bangers`, `Featured playlists`, `Songs Mixes`, ...)
+ */
+internal fun orderHomeDisplaySections(sections: List<HomeFeedSection>): List<HomeFeedSection> =
+    sections
+        .withIndex()
+        .sortedWith(
+            compareBy<IndexedValue<HomeFeedSection>> { homeDisplayOrderBucket(it.value) }
+                .thenBy { it.index },
+        ).map { it.value }
+
+private fun homeDisplayOrderBucket(section: HomeFeedSection): Int {
+    val clean = section.title.trim().lowercase()
+    return when {
+        clean == "recently played" -> ORDER_RECENTLY_PLAYED
+        clean == "speed dial" -> ORDER_SPEED_DIAL
+        clean == "on repeat" -> ORDER_ON_REPEAT
+        clean == "forgotten favourites" -> ORDER_FORGOTTEN_FAVOURITES
+        clean.startsWith("more from ") -> ORDER_ARTIST_MORE
+        clean.startsWith("new releases from ") -> ORDER_ARTIST_RELEASES
+        clean.startsWith("because you played ") || clean.endsWith(" radio") -> ORDER_BECAUSE_YOU_PLAYED_AND_RADIO
+        section.layout == HomeSectionLayout.ALBUM_ROW -> ORDER_ALBUMS
+        else -> ORDER_CATEGORY_AND_PLAYLISTS
+    }
+}
+
+private fun partitionDiversePersonalizedHero(
+    orderedSections: List<HomeFeedSection>,
+    recentSongIds: Set<String>,
+    maxHeroTracks: Int,
+): HeroAndSectionsPartition {
+    val nonRecentSections =
+        orderedSections.filter { section ->
+            !section.title.trim().equals("recently played", ignoreCase = true) &&
+                section.items.any { it.kind == HomeItemKind.SONG }
+        }
+    val sourceSections =
+        nonRecentSections
+            .ifEmpty {
+                orderedSections.filter { section -> section.items.any { it.kind == HomeItemKind.SONG } }
+            }.sortedBy { sectionHeroPriority(it.title) }
+
+    val queues =
+        sourceSections.map { section ->
+            section.items
+                .filter { it.kind == HomeItemKind.SONG }
+                .mapNotNull { item -> item.toSearchResult()?.let { item to it } }
+        }
+    val selected = ArrayList<Pair<HomeFeedItem, MusicSearchResult>>(maxHeroTracks)
+    val seenIds = HashSet<String>()
+    val artistCounts = HashMap<String, Int>()
+
+    // Pass 1: round-robin across sections, skipping recent songs and capping per artist.
+    collectRoundRobin(
+        queues = queues,
+        maxTotal = maxHeroTracks,
+        maxPerArtist = MAX_HERO_TRACKS_PER_ARTIST,
+        excludedIds = recentSongIds,
+        selected = selected,
+        seenIds = seenIds,
+        artistCounts = artistCounts,
+    )
+    // Pass 2: if still under maxHeroTracks, relax per-artist cap while still skipping recents.
+    if (selected.size < maxHeroTracks) {
+        collectRoundRobin(
+            queues = queues,
+            maxTotal = maxHeroTracks,
+            maxPerArtist = Int.MAX_VALUE,
+            excludedIds = recentSongIds,
+            selected = selected,
+            seenIds = seenIds,
+            artistCounts = artistCounts,
+        )
+    }
+    // Pass 3: last-resort fallback if only Recently played had songs.
+    if (selected.isEmpty()) {
+        collectRoundRobin(
+            queues = queues,
+            maxTotal = maxHeroTracks,
+            maxPerArtist = Int.MAX_VALUE,
+            excludedIds = emptySet(),
+            selected = selected,
+            seenIds = seenIds,
+            artistCounts = artistCounts,
+        )
+    }
+
+    val heroTracks = selected.map { it.second }
+    val heroIds = heroTracks.mapNotNull { it.providerId }.toSet()
+    val updatedSections =
+        orderedSections.map { section ->
+            val titleKey = section.title.trim().lowercase()
+            if (titleKey in LOCAL_HISTORY_TITLES || section.items.none { it.kind == HomeItemKind.SONG }) {
+                section
+            } else {
+                val remaining = section.items.filter { it.kind != HomeItemKind.SONG || it.id !in heroIds }
+                if (remaining.size >= MIN_REMAINING_SHELF_ITEMS) {
+                    section.copy(items = remaining)
+                } else {
+                    section
+                }
+            }
+        }
+    return HeroAndSectionsPartition(heroTracks = heroTracks, sections = updatedSections)
+}
+
+private fun sectionHeroPriority(title: String): Int {
+    val clean = title.trim().lowercase()
+    return when {
+        clean in LOCAL_HISTORY_TITLES -> PRIORITY_LOCAL_HISTORY
+        clean.startsWith("more from ") -> PRIORITY_TASTE_ARTIST
+        else -> PRIORITY_MIX_OR_RADIO
+    }
+}
+
+private fun collectRoundRobin(
+    queues: List<List<Pair<HomeFeedItem, MusicSearchResult>>>,
+    maxTotal: Int,
+    maxPerArtist: Int,
+    excludedIds: Set<String>,
+    selected: MutableList<Pair<HomeFeedItem, MusicSearchResult>>,
+    seenIds: MutableSet<String>,
+    artistCounts: MutableMap<String, Int>,
+) {
+    val indices = IntArray(queues.size)
+    var addedInPass = true
+    while (selected.size < maxTotal && addedInPass) {
+        addedInPass = false
+        for (q in queues.indices) {
+            if (selected.size < maxTotal) {
+                val picked =
+                    nextEligibleEntry(
+                        list = queues[q],
+                        startIndex = indices[q],
+                        maxPerArtist = maxPerArtist,
+                        excludedIds = excludedIds,
+                        seenIds = seenIds,
+                        artistCounts = artistCounts,
+                    )
+                indices[q] = picked.nextIndex
+                val entry = picked.entry
+                if (entry != null) {
+                    val artistKey = primaryArtistKey(entry.first)
+                    seenIds.add(entry.first.id)
+                    if (artistKey.isNotEmpty()) {
+                        artistCounts[artistKey] = (artistCounts[artistKey] ?: 0) + 1
+                    }
+                    selected.add(entry)
+                    addedInPass = true
+                }
+            }
+        }
+    }
+}
+
+private data class NextEligibleResult(
+    val entry: Pair<HomeFeedItem, MusicSearchResult>?,
+    val nextIndex: Int,
+)
+
+private fun nextEligibleEntry(
+    list: List<Pair<HomeFeedItem, MusicSearchResult>>,
+    startIndex: Int,
+    maxPerArtist: Int,
+    excludedIds: Set<String>,
+    seenIds: Set<String>,
+    artistCounts: Map<String, Int>,
+): NextEligibleResult {
+    var index = startIndex
+    while (index < list.size) {
+        val candidate = list[index++]
+        val id = candidate.first.id
+        val artistKey = primaryArtistKey(candidate.first)
+        val count = if (artistKey.isEmpty()) 0 else artistCounts[artistKey] ?: 0
+        if (id !in excludedIds && id !in seenIds && count < maxPerArtist) {
+            return NextEligibleResult(candidate, index)
+        }
+    }
+    return NextEligibleResult(null, index)
+}
+
+private fun primaryArtistKey(item: HomeFeedItem): String =
+    item.artistDisplay
+        .ifBlank { item.subtitle }
+        .substringBefore(',')
+        .trim()
+        .lowercase()
 
 private fun TrackPlayRow.toHomeFeedItem(): HomeFeedItem =
     HomeFeedItem(

@@ -18,6 +18,8 @@ import com.greenbugx.ansimuz.music.recommendation.QueueRecommendationRepository
 import com.greenbugx.ansimuz.music.recommendation.SharedPrefsNegativeSignalStore
 import com.greenbugx.ansimuz.music.stream.AudioStreamResolver
 import com.greenbugx.ansimuz.music.stream.InnerTubeXStreamResolver
+import com.greenbugx.ansimuz.taste.CatalogTastePickerDataSource
+import com.greenbugx.ansimuz.taste.TastePickerDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
@@ -100,6 +102,10 @@ class MusicBackendClient internal constructor(
 
     private val catalog = InnerTubeCatalog(http)
 
+    /** Picker catalog/artist-search boundary backed by the project-owned InnerTube catalog. */
+    internal val tastePickerDataSource: TastePickerDataSource
+        get() = CatalogTastePickerDataSource(catalog)
+
     /** Room-backed Home feed cache and recommendation coordinator. */
     val homeFeed: HomeFeedRepository =
         HomeFeedRepository(
@@ -110,6 +116,8 @@ class MusicBackendClient internal constructor(
             monochrome = MonochromeDiscovery(http),
             catalog = catalog,
             metrics = http.metrics,
+            useMonochromeDiscovery = USE_MONOCHROME_DISCOVERY,
+            negativeSignalStore = SharedPrefsNegativeSignalStore(appContext),
         )
 
     private val queueRecommendationsRepo =
@@ -469,6 +477,22 @@ class MusicBackendClient internal constructor(
         forceRefresh: Boolean = false,
     ): CompletableFuture<String> = feedJson(forceRefresh, limit) { it.homeJson }
 
+    internal fun getTastePickerCatalogJson(): CompletableFuture<String> = submitJson { catalog.pickerCatalogJson() }
+
+    internal fun getTasteArtistSuggestionsJson(limit: Int = 12): CompletableFuture<String> =
+        submitJson { catalog.artistSuggestionsJson(limit) }
+
+    internal fun searchTasteArtistsJson(
+        query: String,
+        limit: Int = 8,
+    ): CompletableFuture<String> = submitJson { catalog.searchArtistsJson(query, limit) }
+
+    internal fun getTasteCategoryBrowseJson(
+        categoryId: String,
+        browseParams: String?,
+        limit: Int = 20,
+    ): CompletableFuture<String> = submitJson { catalog.categoryBrowseJson(categoryId, browseParams, limit) }
+
     internal fun getExploreJson(forceRefresh: Boolean = false): CompletableFuture<String> =
         feedJson(forceRefresh, null) { it.exploreJson }
 
@@ -636,6 +660,8 @@ class MusicBackendClient internal constructor(
             }.toString()
 
     companion object {
+        /** Android Home feed is personalized locally; Monochrome discovery stays off for now */
+        private const val USE_MONOCHROME_DISCOVERY = false
         private const val TAG = "MusicBackendClient"
         private const val EXECUTOR_THREAD_NAME = "ansimuz-music-backend"
         private const val BACKEND_POOL_SIZE = 3

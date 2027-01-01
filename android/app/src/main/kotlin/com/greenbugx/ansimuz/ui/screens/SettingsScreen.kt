@@ -27,6 +27,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -73,6 +74,9 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     audioQualityPreference: AudioQualityPreference = AudioQualityPreference.AUTO,
     onSelectAudioQuality: (AudioQualityPreference) -> Unit = {},
+    onOpenTasteProfile: () -> Unit = {},
+    onAddAnotherAccount: () -> Unit = {},
+    onConnectToPc: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val appVersion =
@@ -111,6 +115,17 @@ fun SettingsScreen(
             )
         }
 
+        item(key = "account_section", contentType = "settings_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsCategoryTitle("Account")
+                AccountSettingsCard(
+                    onOpenTasteProfile = onOpenTasteProfile,
+                    onAddAnotherAccount = onAddAnotherAccount,
+                    onConnectToPc = onConnectToPc,
+                )
+            }
+        }
+
         item(key = "audio_quality_section", contentType = "settings_section") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsCategoryTitle("Audio Quality")
@@ -136,50 +151,193 @@ fun SettingsScreen(
         item(key = "developer_section", contentType = "settings_section") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsCategoryTitle("Developer")
-                SettingsOptionCard(
-                    icon = AnsimuzIcons.Disc,
-                    title = "Playback Service",
-                    subtitle = "Services status",
-                    onClick = onOpenPlaybackService,
-                )
-                SettingsOptionCard(
-                    icon = AnsimuzIcons.Terminal,
-                    title = "Resolver Backend",
-                    subtitle = "Realtime Backend Information",
-                    onClick = onOpenResolverBackend,
+                DeveloperSettingsCard(
+                    onOpenPlaybackService = onOpenPlaybackService,
+                    onOpenResolverBackend = onOpenResolverBackend,
                 )
             }
         }
 
         item(key = "settings_footer", contentType = "settings_footer") {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "ANSImuzic Android",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = "Composed with \uD83D\uDC97 by 0xNA",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = "Version $appVersion",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    textAlign = TextAlign.Center,
+            SettingsFooter(appVersion = appVersion)
+        }
+    }
+}
+
+@Composable
+private fun SettingsFooter(appVersion: String) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "ANSImuzic Android",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = "Composed with \uD83D\uDC97 by 0xNA",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = "Version $appVersion",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun SettingsOptionGroupCard(content: @Composable () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp)),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsOptionDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        modifier = Modifier.padding(horizontal = 16.dp),
+    )
+}
+
+@Composable
+private fun SettingsOptionChevron() {
+    Icon(
+        imageVector = AnsimuzIcons.ChevronRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+    )
+}
+
+@Composable
+private fun AccountSettingsCard(
+    onOpenTasteProfile: () -> Unit,
+    onAddAnotherAccount: () -> Unit,
+    onConnectToPc: () -> Unit,
+) {
+    SettingsOptionGroupCard {
+        SettingsOptionRow(
+            icon = AnsimuzIcons.Person,
+            title = "Your Taste",
+            subtitle = "Edit your name, genres, moods, and artists",
+            onClick = onOpenTasteProfile,
+            trailingContent = { SettingsOptionChevron() },
+        )
+        SettingsOptionDivider()
+        SettingsOptionRow(
+            icon = AnsimuzIcons.PersonAdd,
+            title = "Add another account",
+            subtitle = "Switch or manage multiple profiles",
+            onClick = onAddAnotherAccount,
+            trailingContent = { StatusPill(text = "Soon") },
+        )
+        SettingsOptionDivider()
+        SettingsOptionRow(
+            icon = AnsimuzIcons.DesktopMonitor,
+            title = "Connect to PC",
+            subtitle = "Link with ANSImuzic on desktop",
+            onClick = onConnectToPc,
+            trailingContent = { StatusPill(text = "Soon") },
+        )
+    }
+}
+
+@Composable
+private fun DeveloperSettingsCard(
+    onOpenPlaybackService: () -> Unit,
+    onOpenResolverBackend: () -> Unit,
+) {
+    SettingsOptionGroupCard {
+        SettingsOptionRow(
+            icon = AnsimuzIcons.Disc,
+            title = "Playback Service",
+            subtitle = "Services status",
+            onClick = onOpenPlaybackService,
+            trailingContent = { SettingsOptionChevron() },
+        )
+        SettingsOptionDivider()
+        SettingsOptionRow(
+            icon = AnsimuzIcons.Terminal,
+            title = "Resolver Backend",
+            subtitle = "Realtime Backend Information",
+            onClick = onOpenResolverBackend,
+            trailingContent = { SettingsOptionChevron() },
+        )
+    }
+}
+
+@Composable
+private fun SettingsOptionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailingContent: @Composable () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        trailingContent()
     }
 }
 
@@ -886,64 +1044,14 @@ private fun SettingsOptionCard(
     subtitle: String,
     onClick: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                imageVector = AnsimuzIcons.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
+    SettingsOptionGroupCard {
+        SettingsOptionRow(
+            icon = icon,
+            title = title,
+            subtitle = subtitle,
+            onClick = onClick,
+            trailingContent = { SettingsOptionChevron() },
+        )
     }
 }
 

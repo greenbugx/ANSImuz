@@ -353,6 +353,7 @@ class HomeFeedRepositoryTest {
         catalog: FakeCatalog = FakeCatalog(),
         metrics: BackendHttpMetrics = BackendHttpMetrics(),
         clock: () -> Long = { 100_000L },
+        useMonochromeDiscovery: Boolean = true,
     ): HomeFeedRepository =
         HomeFeedRepository(
             store = store,
@@ -361,6 +362,7 @@ class HomeFeedRepositoryTest {
             metrics = metrics,
             clock = clock,
             random = Random(7),
+            useMonochromeDiscovery = useMonochromeDiscovery,
         )
 
     private fun seed(

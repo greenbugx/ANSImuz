@@ -38,6 +38,15 @@ interface HomeFeedStore {
     suspend fun albumCache(albumId: String): AlbumCacheEntity?
 
     suspend fun upsertAlbumCache(cache: AlbumCacheEntity)
+
+    /** Clears the persisted Home feed snapshot and returns true when a row was removed. */
+    suspend fun clearSnapshot(): Boolean = false
+
+    suspend fun tasteGenres(): List<TasteGenreEntity> = emptyList()
+
+    suspend fun tasteMoods(): List<TasteMoodEntity> = emptyList()
+
+    suspend fun tasteArtists(): List<TasteArtistEntity> = emptyList()
 }
 
 /** Room-backed implementation of [HomeFeedStore]. */
@@ -79,4 +88,16 @@ class RoomHomeFeedStore(
     override suspend fun albumCache(albumId: String): AlbumCacheEntity? = dao.albumCache(albumId)
 
     override suspend fun upsertAlbumCache(cache: AlbumCacheEntity) = dao.upsertAlbumCache(cache)
+
+    override suspend fun clearSnapshot(): Boolean {
+        if (dao.snapshot() == null) return false
+        dao.clearSnapshots()
+        return true
+    }
+
+    override suspend fun tasteGenres(): List<TasteGenreEntity> = dao.tasteGenresSnapshot()
+
+    override suspend fun tasteMoods(): List<TasteMoodEntity> = dao.tasteMoodsSnapshot()
+
+    override suspend fun tasteArtists(): List<TasteArtistEntity> = dao.tasteArtistsSnapshot()
 }

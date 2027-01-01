@@ -11,6 +11,9 @@ import com.greenbugx.ansimuz.history.ListeningHistoryDatabase
 import com.greenbugx.ansimuz.history.MonochromeAlbumEntity
 import com.greenbugx.ansimuz.history.RoomHomeFeedStore
 import com.greenbugx.ansimuz.history.SeedRow
+import com.greenbugx.ansimuz.history.TasteArtistEntity
+import com.greenbugx.ansimuz.history.TasteGenreEntity
+import com.greenbugx.ansimuz.history.TasteMoodEntity
 import com.greenbugx.ansimuz.history.TrackMappingEntity
 import com.greenbugx.ansimuz.history.TrackPlayRow
 import com.greenbugx.ansimuz.music.catalog.CatalogUnavailableException
@@ -24,6 +27,22 @@ import com.greenbugx.ansimuz.music.monochrome.MonochromeDiscovery
 import com.greenbugx.ansimuz.music.monochrome.MonochromeDiscoveryDataSource
 import com.greenbugx.ansimuz.music.monochrome.MonochromeRelease
 import com.greenbugx.ansimuz.music.monochrome.MonochromeTrack
+import com.greenbugx.ansimuz.music.recommendation.InMemoryNegativeSignalStore
+import com.greenbugx.ansimuz.music.recommendation.NegativeRecommendationSignalStore
+import com.greenbugx.ansimuz.music.recommendation.QueueRecommendationRequest
+import com.greenbugx.ansimuz.music.recommendation.QueueRecommendationUserSignals
+import com.greenbugx.ansimuz.music.recommendation.RecommendationRanker
+import com.greenbugx.ansimuz.music.recommendation.RecommendedTrackCandidate
+import com.greenbugx.ansimuz.playback.PlaybackContextType
+import com.greenbugx.ansimuz.taste.TasteArtist
+import com.greenbugx.ansimuz.taste.TasteArtistSeed
+import com.greenbugx.ansimuz.taste.TasteCategorySeed
+import com.greenbugx.ansimuz.taste.TasteGenre
+import com.greenbugx.ansimuz.taste.TasteMood
+import com.greenbugx.ansimuz.taste.TasteProfile
+import com.greenbugx.ansimuz.taste.TasteProfileBuilder
+import com.greenbugx.ansimuz.taste.TasteSongSeed
+import com.greenbugx.ansimuz.taste.TasteSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -41,6 +60,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
@@ -86,6 +106,8 @@ class HomeFeedRepository internal constructor(
     private val metrics: BackendHttpMetrics = BackendHttpMetrics(),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val random: Random = Random.Default,
+    private val useMonochromeDiscovery: Boolean = false,
+    private val negativeSignalStore: NegativeRecommendationSignalStore = InMemoryNegativeSignalStore(),
 ) {
     private data class Dependencies(
         val store: HomeFeedStore,
@@ -164,7 +186,24 @@ class HomeFeedRepository internal constructor(
     /** The last rendered generation, if any. Used for instant re-renders. */
     fun lastFeed(): HomeOnlineFeed? = current
 
+    /**
+     * Clears the persisted feed snapshot and last generation so the next load
+     * rebuilds from updated taste preferences. Listening history is untouched.
+     */
+    suspend fun invalidateSnapshot(): Boolean =
+        withContext(Dispatchers.IO) {
+            current = null
+            attempt { store.clearSnapshot() }.getOrDefault(false)
+        }
+
     private suspend fun loadInternal(forceRefresh: Boolean): HomeOnlineFeed =
+        if (useMonochromeDiscovery) {
+            loadMonochromeFeed(forceRefresh)
+        } else {
+            loadTasteFeed(forceRefresh)
+        }
+
+    private suspend fun loadMonochromeFeed(forceRefresh: Boolean): HomeOnlineFeed =
         withContext(Dispatchers.IO) {
             val now = clock()
             val snapshot = attempt { store.snapshot() }.getOrNull()
@@ -515,6 +554,934 @@ class HomeFeedRepository internal constructor(
                 put("items", items)
             }
     }
+
+    // Personalized taste-driven feed (Monochrome discovery disabled)
+
+    private suspend fun loadTasteFeed(forceRefresh: Boolean): HomeOnlineFeed =
+        withContext(Dispatchers.IO) {
+            val now = clock()
+            val snapshot = attempt { store.snapshot() }.getOrNull()
+            val recentRows =
+                attempt { store.recentlyPlayed(HISTORY_LIMIT) }.getOrDefault(emptyList())
+            val topArtistRows =
+                attempt {
+                    store.topArtists(now - TASTE_HISTORY_WINDOW_MS, TASTE_TOP_ARTISTS_LIMIT)
+                }.getOrDefault(emptyList())
+            val genres =
+                attempt { store.tasteGenres() }.getOrDefault(emptyList()).map { it.toDomain() }
+            val moods =
+                attempt { store.tasteMoods() }.getOrDefault(emptyList()).map { it.toDomain() }
+            val artists =
+                attempt { store.tasteArtists() }.getOrDefault(emptyList()).map { it.toDomain() }
+            val dislikedIds = negativeSignalStore.dislikedVideoIds()
+            val dislikedSignatures = negativeSignalStore.dislikedSignatures()
+            val fastSkippedIds = negativeSignalStore.fastSkippedVideoIds()
+            val profile =
+                TasteProfileBuilder.build(
+                    genres = genres,
+                    moods = moods,
+                    artists = artists,
+                    plays = recentRows,
+                    topArtists = topArtistRows,
+                    dislikedVideoIds = dislikedIds,
+                    dislikedSignatures = dislikedSignatures,
+                    fastSkippedVideoIds = fastSkippedIds,
+                    nowEpochMs = now,
+                )
+            val fingerprint = tasteFingerprint(profile)
+
+            if (!forceRefresh &&
+                snapshot != null &&
+                snapshot.expiresAtEpochMs > now &&
+                snapshot.seedFingerprint == fingerprint
+            ) {
+                decode(snapshot.payloadJson, fromCache = true)?.let { cached ->
+                    metrics.cacheHits.incrementAndGet()
+                    return@withContext relabel(cached, CACHE_FRESH, fromCache = true)
+                }
+            }
+            metrics.cacheMisses.incrementAndGet()
+
+            if (!forceRefresh && isCoolingDown(fingerprint, now)) {
+                val cachedStale =
+                    snapshot?.let { stale ->
+                        decode(stale.payloadJson, fromCache = true, allowLegacy = true)?.let {
+                            staleCache(it, CACHE_COOLDOWN_STALE)
+                        }
+                    }
+                if (cachedStale != null) return@withContext cachedStale
+                return@withContext failureFeed()
+            }
+
+            coalesce("feed:$fingerprint") {
+                if (!forceRefresh) {
+                    val latestNow = clock()
+                    val latest = attempt { store.snapshot() }.getOrNull()
+                    if (latest != null &&
+                        latest.expiresAtEpochMs > latestNow &&
+                        latest.seedFingerprint == fingerprint
+                    ) {
+                        decode(latest.payloadJson, fromCache = true)?.let {
+                            metrics.cacheHits.incrementAndGet()
+                            return@coalesce relabel(it, CACHE_FRESH, fromCache = true)
+                        }
+                    }
+                }
+                buildAndPersistTaste(
+                    now = clock(),
+                    fingerprint = fingerprint,
+                    profile = profile,
+                    recentRows = recentRows,
+                    dislikedVideoIds = dislikedIds,
+                    dislikedSignatures = dislikedSignatures,
+                    fastSkippedVideoIds = fastSkippedIds,
+                    fallbackSnapshot = snapshot,
+                    forceRefresh = forceRefresh,
+                )
+            }
+        }
+
+    private data class WeightedSection(
+        val weight: Double,
+        val tiePriority: Int,
+        val section: BuiltSection,
+    )
+
+    private data class ArtistFetchOutcome(
+        val seed: TasteArtistSeed,
+        val sections: List<BuiltSection>,
+        val fallbackRadioSong: TasteSongSeed?,
+    )
+
+    private suspend fun buildAndPersistTaste(
+        now: Long,
+        fingerprint: String,
+        profile: TasteProfile,
+        recentRows: List<TrackPlayRow>,
+        dislikedVideoIds: Set<String>,
+        dislikedSignatures: Set<String>,
+        fastSkippedVideoIds: Set<String>,
+        fallbackSnapshot: FeedSnapshotEntity?,
+        forceRefresh: Boolean,
+    ): HomeOnlineFeed {
+        val signals =
+            buildTasteSignals(
+                profile = profile,
+                recentRows = recentRows,
+                dislikedVideoIds = dislikedVideoIds,
+                dislikedSignatures = dislikedSignatures,
+                fastSkippedVideoIds = fastSkippedVideoIds,
+            )
+        val budget = AtomicInteger(0)
+        val attempted = AtomicInteger(0)
+        val failed = AtomicInteger(0)
+
+        val artistSeeds =
+            profile.topArtists
+                .filter { artistChannelId(it) != null }
+                .take(MAX_TASTE_ARTIST_CALLS)
+        val historyRadioSeeds =
+            profile.seedSongs.filter { isVideoId(it.videoId) }.take(MAX_TASTE_RADIO_SEEDS)
+        val categorySeeds = selectTasteCategorySeeds(profile)
+
+        val artistOutcomes: List<ArtistFetchOutcome>
+        val historyRadioResults: List<WeightedSection?>
+        val categoryResults: List<WeightedSection>
+        coroutineScope {
+            val gate = Semaphore(TASTE_REQUEST_CONCURRENCY)
+            val artistDeferred =
+                artistSeeds.map { seed ->
+                    async {
+                        gate.withPermit {
+                            fetchTasteArtistOutcome(
+                                seed = seed,
+                                signals = signals,
+                                budget = budget,
+                                attempted = attempted,
+                                failed = failed,
+                                forceRefresh = forceRefresh,
+                            )
+                        }
+                    }
+                }
+            val radioDeferred =
+                historyRadioSeeds.map { seed ->
+                    async {
+                        gate.withPermit {
+                            fetchTasteRadioSection(
+                                seed = seed,
+                                title = "Because you played ${seed.title}",
+                                signals = signals,
+                                budget = budget,
+                                attempted = attempted,
+                                failed = failed,
+                                forceRefresh = forceRefresh,
+                            )?.let { WeightedSection(seed.weight, TIE_RADIO, it) }
+                        }
+                    }
+                }
+            val categoryDeferred =
+                categorySeeds.map { category ->
+                    async {
+                        gate.withPermit {
+                            fetchCategoryWeightedSections(
+                                category = category,
+                                signals = signals,
+                                budget = budget,
+                                attempted = attempted,
+                                failed = failed,
+                                forceRefresh = forceRefresh,
+                            )
+                        }
+                    }
+                }
+            artistOutcomes = artistDeferred.awaitAll()
+            historyRadioResults = radioDeferred.awaitAll()
+            categoryResults = categoryDeferred.awaitAll().flatten()
+        }
+
+        val artistRadioResults =
+            fetchArtistFallbackRadios(
+                artistOutcomes = artistOutcomes,
+                existingRadioSeeds = historyRadioSeeds,
+                signals = signals,
+                budget = budget,
+                attempted = attempted,
+                failed = failed,
+                forceRefresh = forceRefresh,
+            )
+
+        val weightedPersonal =
+            buildList {
+                artistOutcomes.forEach { outcome ->
+                    outcome.sections.forEach { add(WeightedSection(outcome.seed.weight, TIE_ARTIST, it)) }
+                }
+                historyRadioResults.filterNotNull().forEach(::add)
+                addAll(artistRadioResults)
+                addAll(categoryResults)
+            }.sortedWith(
+                compareBy<WeightedSection> { it.tiePriority }
+                    .thenByDescending { it.weight },
+            ).map { it.section }
+        val personalDeduped = dedupeSections(weightedPersonal)
+
+        val songSectionCount =
+            personalDeduped.count {
+                it.layout == LAYOUT_SONG_LIST || it.layout == LAYOUT_SONG_ROW
+            }
+        val backfillSections =
+            if (songSectionCount < MIN_TASTE_SECTIONS_BEFORE_BACKFILL &&
+                budget.get() < MAX_TASTE_REQUESTS
+            ) {
+                fetchTasteBackfillSections(signals, budget, attempted, failed)
+            } else {
+                emptyList()
+            }
+
+        return finalizeTasteFeed(
+            fingerprint = fingerprint,
+            now = now,
+            attemptedCount = attempted.get(),
+            failedCount = failed.get(),
+            personalDeduped = personalDeduped,
+            backfillSections = backfillSections,
+            fallbackSnapshot = fallbackSnapshot,
+        )
+    }
+
+    private suspend fun fetchCategoryWeightedSections(
+        category: TasteCategorySeed,
+        signals: QueueRecommendationUserSignals,
+        budget: AtomicInteger,
+        attempted: AtomicInteger,
+        failed: AtomicInteger,
+        forceRefresh: Boolean,
+    ): List<WeightedSection> =
+        fetchTasteCategorySections(
+            category = category,
+            signals = signals,
+            budget = budget,
+            attempted = attempted,
+            failed = failed,
+            forceRefresh = forceRefresh,
+        ).map { section ->
+            val tier = if (section.layout == LAYOUT_ALBUM_ROW) TIE_ALBUM else TIE_CATEGORY
+            WeightedSection(category.weight, tier, section)
+        }
+
+    private fun selectTasteCategorySeeds(profile: TasteProfile): List<TasteCategorySeed> {
+        val out = ArrayList<TasteCategorySeed>()
+        profile.moods.firstOrNull()?.let(out::add)
+        profile.genres.firstOrNull()?.let { genre ->
+            if (out.none { sameTasteCategory(it, genre) }) out.add(genre)
+        }
+        return out
+    }
+
+    private suspend fun fetchArtistFallbackRadios(
+        artistOutcomes: List<ArtistFetchOutcome>,
+        existingRadioSeeds: List<TasteSongSeed>,
+        signals: QueueRecommendationUserSignals,
+        budget: AtomicInteger,
+        attempted: AtomicInteger,
+        failed: AtomicInteger,
+        forceRefresh: Boolean,
+    ): List<WeightedSection> {
+        val remainingRadioSlots = (MAX_TASTE_RADIO_SEEDS - existingRadioSeeds.size).coerceAtLeast(0)
+        if (remainingRadioSlots <= 0 || budget.get() >= MAX_TASTE_REQUESTS) return emptyList()
+        val seenVideoIds = existingRadioSeeds.mapTo(HashSet()) { it.videoId }
+        val candidates =
+            artistOutcomes
+                .mapNotNull { outcome ->
+                    val song = outcome.fallbackRadioSong ?: return@mapNotNull null
+                    if (!seenVideoIds.add(song.videoId)) null else outcome.seed to song
+                }.take(remainingRadioSlots)
+        if (candidates.isEmpty()) return emptyList()
+        return coroutineScope {
+            val gate = Semaphore(TASTE_REQUEST_CONCURRENCY)
+            candidates
+                .map { (artistSeed, songSeed) ->
+                    async {
+                        gate.withPermit {
+                            fetchTasteRadioSection(
+                                seed = songSeed,
+                                title = "${artistSeed.displayName} radio",
+                                signals = signals,
+                                budget = budget,
+                                attempted = attempted,
+                                failed = failed,
+                                forceRefresh = forceRefresh,
+                            )?.let { WeightedSection(songSeed.weight, TIE_RADIO, it) }
+                        }
+                    }
+                }.awaitAll()
+                .filterNotNull()
+        }
+    }
+
+    private suspend fun fetchTasteBackfillSections(
+        signals: QueueRecommendationUserSignals,
+        budget: AtomicInteger,
+        attempted: AtomicInteger,
+        failed: AtomicInteger,
+    ): List<BuiltSection> {
+        budget.incrementAndGet()
+        attempted.incrementAndGet()
+        val raw =
+            try {
+                catalog.homeJson(YOUTUBE_HOME_LIMIT)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                failed.incrementAndGet()
+                null
+            } ?: return emptyList()
+        return rankTasteSections(
+            sections = parseHomeSections(raw),
+            signals = signals,
+            contextId = "home:backfill",
+            contextType = PlaybackContextType.MANUAL_QUEUE,
+        )
+    }
+
+    private suspend fun finalizeTasteFeed(
+        fingerprint: String,
+        now: Long,
+        attemptedCount: Int,
+        failedCount: Int,
+        personalDeduped: List<BuiltSection>,
+        backfillSections: List<BuiltSection>,
+        fallbackSnapshot: FeedSnapshotEntity?,
+    ): HomeOnlineFeed {
+        if (attemptedCount > 0 && failedCount >= attemptedCount) {
+            fallbackSnapshot?.let { stale ->
+                decode(stale.payloadJson, fromCache = true, allowLegacy = true)?.let {
+                    recordFailure(fingerprint, now)
+                    return staleCache(it, CACHE_STALE)
+                }
+            }
+        }
+
+        val deduped = dedupeSections(personalDeduped + backfillSections)
+        if (deduped.isEmpty()) {
+            recordFailure(fingerprint, now)
+            fallbackSnapshot?.let { stale ->
+                decode(stale.payloadJson, fromCache = true, allowLegacy = true)?.let {
+                    return staleCache(it, CACHE_STALE)
+                }
+            }
+            return failureFeed()
+        }
+        if (attemptedCount > 0 && failedCount < attemptedCount) {
+            clearFailure(fingerprint)
+        }
+
+        val personalJson = envelopeSections(personalDeduped)
+        val exploreSections =
+            deduped.filter {
+                it.layout == LAYOUT_ALBUM_ROW || it.layout == LAYOUT_PLAYLIST_ROW
+            }
+        val exploreJson = envelopeSections(exploreSections)
+        val homeJson = envelopeSections(deduped)
+        val payload =
+            JSONObject()
+                .apply {
+                    put("version", PAYLOAD_VERSION)
+                    put("home", homeJson)
+                    put("explore", exploreJson)
+                    put("personal", personalJson)
+                }.toString()
+        val persistNow = clock()
+        attempt {
+            store.upsertSnapshot(
+                FeedSnapshotEntity(
+                    seedFingerprint = fingerprint,
+                    fetchedAtEpochMs = persistNow,
+                    expiresAtEpochMs = persistNow + FEED_TTL_MS,
+                    payloadJson = payload,
+                ),
+            )
+        }
+        return HomeOnlineFeed(
+            homeJson = homeJson,
+            exploreJson = exploreJson,
+            personalSectionsJson = personalJson,
+            fromCache = false,
+        )
+    }
+
+    private suspend fun fetchTasteArtistOutcome(
+        seed: TasteArtistSeed,
+        signals: QueueRecommendationUserSignals,
+        budget: AtomicInteger,
+        attempted: AtomicInteger,
+        failed: AtomicInteger,
+        forceRefresh: Boolean,
+    ): ArtistFetchOutcome {
+        val channelId = artistChannelId(seed) ?: return ArtistFetchOutcome(seed, emptyList(), null)
+        val raw =
+            tasteRemoteJson(
+                cacheKey = "taste:artist:$channelId",
+                ttlMs = TASTE_ARTIST_CACHE_TTL_MS,
+                forceRefresh = forceRefresh,
+                budget = budget,
+                attempted = attempted,
+                failed = failed,
+            ) {
+                catalog.artistJson(channelId)
+            } ?: return ArtistFetchOutcome(seed, emptyList(), null)
+        val sections = parseTasteArtistSections(seed, raw, signals)
+        val fallbackSong = extractTopSongSeed(seed, raw)
+        return ArtistFetchOutcome(seed, sections, fallbackSong)
+    }
+
+    private fun extractTopSongSeed(
+        seed: TasteArtistSeed,
+        raw: String,
+    ): TasteSongSeed? {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val artist = root.optJSONObject("artist") ?: return null
+        val topTracks = artist.optJSONArray("topTracks") ?: return null
+        for (i in 0 until topTracks.length()) {
+            val item = topTracks.optJSONObject(i) ?: continue
+            val videoId = item.optString("providerId").trim().ifEmpty { item.optString("id").trim() }
+            val title = item.optString("title").trim()
+            if (isVideoId(videoId) && title.isNotEmpty()) {
+                return TasteSongSeed(
+                    videoId = videoId,
+                    title = title,
+                    artist = seed.displayName,
+                    weight = seed.weight * ARTIST_FALLBACK_RADIO_WEIGHT_FACTOR,
+                )
+            }
+        }
+        return null
+    }
+
+    private suspend fun fetchTasteRadioSection(
+        seed: TasteSongSeed,
+        title: String,
+        signals: QueueRecommendationUserSignals,
+        budget: AtomicInteger,
+        attempted: AtomicInteger,
+        failed: AtomicInteger,
+        forceRefresh: Boolean,
+    ): BuiltSection? {
+        val raw =
+            tasteRemoteJson(
+                cacheKey = "taste:radio:${seed.videoId}",
+                ttlMs = TASTE_RADIO_CACHE_TTL_MS,
+                forceRefresh = forceRefresh,
+                budget = budget,
+                attempted = attempted,
+                failed = failed,
+            ) {
+                catalog.radioItemsJson(seed.videoId, TASTE_SECTION_MAX_ITEMS)
+            } ?: return null
+        return parseTasteRadioSection(seed, title, raw, signals)
+    }
+
+    private suspend fun fetchTasteCategorySections(
+        category: TasteCategorySeed,
+        signals: QueueRecommendationUserSignals,
+        budget: AtomicInteger,
+        attempted: AtomicInteger,
+        failed: AtomicInteger,
+        forceRefresh: Boolean,
+    ): List<BuiltSection> {
+        val raw =
+            tasteRemoteJson(
+                cacheKey = "taste:cat:${category.id}:${category.categoryId}",
+                ttlMs = TASTE_CATEGORY_CACHE_TTL_MS,
+                forceRefresh = forceRefresh,
+                budget = budget,
+                attempted = attempted,
+                failed = failed,
+            ) {
+                catalog.categoryBrowseJson(
+                    categoryId = category.categoryId,
+                    browseParams = category.browseParams,
+                    limit = CATEGORY_BROWSE_LIMIT,
+                )
+            } ?: return emptyList()
+        return rankTasteSections(
+            sections = parseHomeSections(raw),
+            signals = signals,
+            contextId = "home:category:${category.id}",
+            contextType = PlaybackContextType.MANUAL_QUEUE,
+        )
+    }
+
+    /**
+     * Reads a cached component payload from Room or fetches it once through the
+     * shared single-flight map. The global taste request budget is checked
+     * before any remote call and stale cached data is returned on failure.
+     */
+    private suspend fun tasteRemoteJson(
+        cacheKey: String,
+        ttlMs: Long,
+        forceRefresh: Boolean,
+        budget: AtomicInteger,
+        attempted: AtomicInteger,
+        failed: AtomicInteger,
+        fetch: suspend () -> String,
+    ): String? {
+        val cached = attempt { store.albumCache(cacheKey) }.getOrNull()
+        if (!forceRefresh && cached != null && cached.expiresAtEpochMs > clock()) {
+            metrics.cacheHits.incrementAndGet()
+            return cached.payloadJson
+        }
+        return coalesce("taste-cache:$cacheKey") {
+            val latest = attempt { store.albumCache(cacheKey) }.getOrNull()
+            if (!forceRefresh && latest != null && latest.expiresAtEpochMs > clock()) {
+                metrics.cacheHits.incrementAndGet()
+                return@coalesce latest.payloadJson
+            }
+            if (budget.get() >= MAX_TASTE_REQUESTS) {
+                return@coalesce latest?.payloadJson
+            }
+            budget.incrementAndGet()
+            attempted.incrementAndGet()
+            try {
+                val fetched = fetch()
+                if (fetched.isBlank()) {
+                    failed.incrementAndGet()
+                    latest?.payloadJson
+                } else {
+                    val now = clock()
+                    attempt {
+                        store.upsertAlbumCache(
+                            AlbumCacheEntity(
+                                albumId = cacheKey,
+                                payloadJson = fetched,
+                                fetchedAtEpochMs = now,
+                                expiresAtEpochMs = now + ttlMs,
+                            ),
+                        )
+                    }
+                    fetched
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                failed.incrementAndGet()
+                latest?.payloadJson
+            }
+        }
+    }
+
+    private fun parseTasteArtistSections(
+        seed: TasteArtistSeed,
+        raw: String,
+        signals: QueueRecommendationUserSignals,
+    ): List<BuiltSection> {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        if (!root.optBoolean("ok", false)) return emptyList()
+        val artist = root.optJSONObject("artist") ?: return emptyList()
+        val out = ArrayList<BuiltSection>()
+
+        val topTracks = artist.optJSONArray("topTracks")
+        if (topTracks != null) {
+            val songs = ArrayList<JSONObject>()
+            for (i in 0 until topTracks.length()) {
+                val item = topTracks.optJSONObject(i) ?: continue
+                artistTrackToSongCard(item)?.let(songs::add)
+            }
+            val ranked =
+                rankTasteSongCards(
+                    items = songs,
+                    signals = signals,
+                    contextId = "home:artist:${seed.artistId}",
+                    contextType = PlaybackContextType.STANDALONE_SONG,
+                    seedVideoId = "",
+                    seedTitle = null,
+                    seedArtist = seed.displayName,
+                )
+            if (ranked.isNotEmpty()) {
+                out.add(
+                    BuiltSection(
+                        title = "More from ${seed.displayName}",
+                        layout = LAYOUT_SONG_LIST,
+                        items = JSONArray(ranked),
+                    ),
+                )
+            }
+        }
+
+        val releases = ArrayList<JSONObject>()
+        val seenReleaseIds = HashSet<String>()
+        for (key in ARTIST_RELEASE_KEYS) {
+            val array = artist.optJSONArray(key) ?: continue
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val card = artistAlbumToCard(item) ?: continue
+                val id = card.optString("id")
+                if (seenReleaseIds.add(id)) releases.add(card)
+            }
+        }
+        if (releases.isNotEmpty()) {
+            out.add(
+                BuiltSection(
+                    title = "New releases from ${seed.displayName}",
+                    layout = LAYOUT_ALBUM_ROW,
+                    items = JSONArray(releases.take(TASTE_SECTION_MAX_ITEMS)),
+                ),
+            )
+        }
+        return out
+    }
+
+    private fun parseTasteRadioSection(
+        seed: TasteSongSeed,
+        title: String,
+        raw: String,
+        signals: QueueRecommendationUserSignals,
+    ): BuiltSection? {
+        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return null
+        val cards = ArrayList<JSONObject>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            if (isVideoId(item.optString("id").trim()) && item.optString("title").isNotBlank()) {
+                cards.add(item)
+            }
+        }
+        val ranked =
+            rankTasteSongCards(
+                items = cards,
+                signals = signals,
+                contextId = "home:radio:${seed.videoId}",
+                contextType = PlaybackContextType.STANDALONE_SONG,
+                seedVideoId = seed.videoId,
+                seedTitle = seed.title,
+                seedArtist = seed.artist,
+            )
+        if (ranked.isEmpty()) return null
+        return BuiltSection(
+            title = title,
+            layout = LAYOUT_SONG_LIST,
+            items = JSONArray(ranked),
+        )
+    }
+
+    private fun rankTasteSections(
+        sections: List<BuiltSection>,
+        signals: QueueRecommendationUserSignals,
+        contextId: String,
+        contextType: PlaybackContextType,
+    ): List<BuiltSection> =
+        sections.mapNotNull { section ->
+            when (section.layout) {
+                LAYOUT_SONG_LIST,
+                LAYOUT_SONG_ROW,
+                -> {
+                    val items = section.items.toJsonObjectList()
+                    val ranked =
+                        rankTasteSongCards(
+                            items = items,
+                            signals = signals,
+                            contextId = "$contextId:${section.title.lowercase()}",
+                            contextType = contextType,
+                            seedVideoId = "",
+                            seedTitle = null,
+                            seedArtist = null,
+                        )
+                    if (ranked.isEmpty()) null else section.copy(items = JSONArray(ranked))
+                }
+
+                else -> if (section.items.length() > 0) section else null
+            }
+        }
+
+    private fun rankTasteSongCards(
+        items: List<JSONObject>,
+        signals: QueueRecommendationUserSignals,
+        contextId: String,
+        contextType: PlaybackContextType,
+        seedVideoId: String,
+        seedTitle: String?,
+        seedArtist: String?,
+    ): List<JSONObject> {
+        if (items.isEmpty()) return emptyList()
+        val byId = LinkedHashMap<String, JSONObject>()
+        val candidates = ArrayList<RecommendedTrackCandidate>(items.size)
+        items.forEachIndexed { index, obj ->
+            val id = obj.optString("id").trim()
+            val title = obj.optString("title").trim()
+            if (!isVideoId(id) || title.isEmpty() || id in byId) return@forEachIndexed
+            byId[id] = obj
+            val artistNames = parseArtistNames(obj)
+            val artist =
+                artistNames.joinToString(", ").ifBlank {
+                    obj.optString("subtitle").trim()
+                }
+            val sourceUrl =
+                obj
+                    .optString("sourceUrl")
+                    .trim()
+                    .takeIf { it.startsWith("https://", ignoreCase = true) }
+                    ?: "https://www.youtube.com/watch?v=$id"
+            val durationMs = obj.optLong("durationMs", 0L).takeIf { it > 0L }
+            val artworkUrl =
+                obj
+                    .optString("artworkUrl")
+                    .trim()
+                    .takeIf { it.startsWith("https://", ignoreCase = true) }
+            val album = obj.optString("album").trim().takeIf { it.isNotEmpty() }
+            candidates.add(
+                RecommendedTrackCandidate(
+                    videoId = id,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    durationMs = durationMs,
+                    artworkUrl = artworkUrl,
+                    sourceUrl = sourceUrl,
+                    baseRankIndex = index.coerceAtMost(MAX_BASE_RANK_INDEX),
+                    sourceKind = "home_taste",
+                ),
+            )
+        }
+        if (candidates.isEmpty()) return emptyList()
+        val request =
+            QueueRecommendationRequest(
+                seedVideoId = seedVideoId,
+                seedTitle = seedTitle,
+                seedArtist = seedArtist,
+                contextType = contextType,
+                contextId = contextId,
+                batchSize = TASTE_SECTION_MAX_ITEMS,
+            )
+        return RecommendationRanker.selectBatch(candidates, request, signals).mapNotNull { byId[it.videoId] }
+    }
+
+    private fun artistTrackToSongCard(obj: JSONObject): JSONObject? {
+        val videoId = obj.optString("providerId").trim().ifEmpty { obj.optString("id").trim() }
+        if (!isVideoId(videoId)) return null
+        val title = obj.optString("title").trim()
+        if (title.isEmpty()) return null
+        val artistNames = parseArtistNames(obj)
+        val subtitle =
+            artistNames
+                .joinToString(", ")
+                .ifEmpty { obj.optString("subtitle").trim() }
+        val artworkUrl =
+            obj
+                .optString("artworkUrl")
+                .trim()
+                .takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: ""
+        val sourceUrl =
+            obj
+                .optString("sourceUrl")
+                .trim()
+                .takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: "https://www.youtube.com/watch?v=$videoId"
+        return JSONObject().apply {
+            put("id", videoId)
+            put("kind", "song")
+            put("title", title)
+            if (subtitle.isNotEmpty()) put("subtitle", subtitle)
+            put(
+                "artists",
+                JSONArray().apply {
+                    artistNames.forEach { name -> put(JSONObject().put("name", name)) }
+                },
+            )
+            obj
+                .optString("album")
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { put("album", it) }
+            val durationMs = obj.optLong("durationMs", 0L)
+            if (durationMs > 0L) put("durationMs", durationMs)
+            put("artworkUrl", artworkUrl)
+            put("sourceUrl", sourceUrl)
+        }
+    }
+
+    private fun artistAlbumToCard(obj: JSONObject): JSONObject? {
+        val albumId = obj.optString("albumId").trim().ifEmpty { obj.optString("id").trim() }
+        val title = obj.optString("title").trim()
+        if (!isCatalogId(albumId) || title.isEmpty()) return null
+        val releaseType =
+            obj
+                .optString("releaseType")
+                .trim()
+                .ifEmpty { obj.optString("type").trim() }
+                .takeIf { it.isNotEmpty() }
+        if (ReleaseClassifier.isDefiniteSingle(releaseType, null)) return null
+        val artistNames = parseArtistNames(obj)
+        val subtitle =
+            artistNames
+                .joinToString(", ")
+                .ifEmpty { obj.optString("subtitle").trim() }
+        val artworkUrl =
+            obj
+                .optString("artworkUrl")
+                .trim()
+                .takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: ""
+        val sourceUrl =
+            obj
+                .optString("sourceUrl")
+                .trim()
+                .takeIf { it.startsWith("https://", ignoreCase = true) }
+        return JSONObject().apply {
+            put("id", albumId)
+            put("kind", "album")
+            put("title", title)
+            if (subtitle.isNotEmpty()) put("subtitle", subtitle)
+            put(
+                "artists",
+                JSONArray().apply {
+                    artistNames.forEach { name -> put(JSONObject().put("name", name)) }
+                },
+            )
+            put("artworkUrl", artworkUrl)
+            sourceUrl?.let { put("sourceUrl", it) }
+            releaseType?.let { put("releaseType", it) }
+        }
+    }
+
+    private fun buildTasteSignals(
+        profile: TasteProfile,
+        recentRows: List<TrackPlayRow>,
+        dislikedVideoIds: Set<String>,
+        dislikedSignatures: Set<String>,
+        fastSkippedVideoIds: Set<String>,
+    ): QueueRecommendationUserSignals {
+        val recentIds = HashSet<String>()
+        val recentSignatures = HashSet<String>()
+        val topArtistWeights = HashMap<String, Int>()
+        for (row in recentRows) {
+            val cleanId = row.videoId.trim()
+            if (isVideoId(cleanId)) recentIds.add(cleanId)
+            RecommendationRanker.signatureKey(row.title, row.artist)?.let(recentSignatures::add)
+            val playWeight = row.playCount.coerceAtLeast(1)
+            for (artist in RecommendationRanker.normalizeArtistList(row.artist)) {
+                topArtistWeights[artist] = (topArtistWeights[artist] ?: 0) + playWeight
+            }
+        }
+        profile.topArtists.forEachIndexed { index, seed ->
+            val weight =
+                ((seed.weight * 2.0).toInt().coerceAtLeast(1)) + (profile.topArtists.size - index)
+            for (artist in RecommendationRanker.normalizeArtistList(seed.displayName)) {
+                topArtistWeights[artist] = maxOf(topArtistWeights[artist] ?: 0, weight)
+            }
+        }
+        return QueueRecommendationUserSignals(
+            recentVideoIds = recentIds,
+            recentSignatures = recentSignatures,
+            topArtistWeights = topArtistWeights,
+            dislikedVideoIds = dislikedVideoIds,
+            dislikedSignatures = dislikedSignatures,
+            fastSkippedVideoIds = fastSkippedVideoIds,
+        )
+    }
+
+    private fun tasteFingerprint(profile: TasteProfile): String {
+        val artists =
+            profile.topArtists
+                .map { artistChannelId(it) ?: it.artistId }
+                .sorted()
+                .joinToString(",")
+        val songs =
+            profile.seedSongs
+                .map { it.videoId }
+                .sorted()
+                .joinToString(",")
+        return "taste:${profile.preferenceKey}|s:$songs|a:$artists"
+    }
+
+    private fun sameTasteCategory(
+        first: TasteCategorySeed,
+        second: TasteCategorySeed,
+    ): Boolean =
+        first.categoryId == second.categoryId &&
+            first.browseParams.orEmpty() == second.browseParams.orEmpty()
+
+    private fun artistChannelId(seed: TasteArtistSeed): String? =
+        seed.channelId?.trim()?.takeIf { isChannelId(it) }
+            ?: seed.artistId.trim().takeIf { isChannelId(it) }
+
+    private fun isChannelId(value: String): Boolean = CHANNEL_ID.matches(value)
+
+    private fun JSONArray.toJsonObjectList(): List<JSONObject> =
+        buildList {
+            for (i in 0 until length()) {
+                optJSONObject(i)?.let(::add)
+            }
+        }
+
+    private fun TasteGenreEntity.toDomain(): TasteGenre =
+        TasteGenre(
+            id = id,
+            displayName = displayName,
+            categoryId = categoryId,
+            browseParams = browseParams,
+            addedAtEpochMs = addedAtEpochMs,
+            source = TasteSource.fromStorage(source),
+        )
+
+    private fun TasteMoodEntity.toDomain(): TasteMood =
+        TasteMood(
+            id = id,
+            displayName = displayName,
+            categoryId = categoryId,
+            browseParams = browseParams,
+            addedAtEpochMs = addedAtEpochMs,
+            source = TasteSource.fromStorage(source),
+        )
+
+    private fun TasteArtistEntity.toDomain(): TasteArtist =
+        TasteArtist(
+            id = id,
+            displayName = displayName,
+            channelId = channelId,
+            artworkUrl = artworkUrl,
+            addedAtEpochMs = addedAtEpochMs,
+            source = TasteSource.fromStorage(source),
+        )
 
     /**
      * Maps a recently played YouTube video to a validated Monochrome track
@@ -1324,6 +2291,120 @@ class HomeFeedRepository internal constructor(
         limit: Int = MonochromeDiscovery.DEFAULT_CATALOG_SEARCH_LIMIT,
         forceRefresh: Boolean = false,
     ): String =
+        if (useMonochromeDiscovery) {
+            searchMonochromeMoodFeedJson(query, limit, forceRefresh)
+        } else {
+            searchYouTubeMoodFeedJson(query, limit, forceRefresh)
+        }
+
+    private suspend fun searchYouTubeMoodFeedJson(
+        query: String,
+        limit: Int,
+        forceRefresh: Boolean,
+    ): String =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.isEmpty() || clean.length > MonochromeDiscovery.MAX_QUERY_LENGTH) {
+                return@withContext envelopeSections(emptyList())
+            }
+            val boundedLimit = limit.coerceIn(1, MonochromeDiscovery.MAX_LIMIT)
+            val cacheKey = youtubeMoodCacheKey(clean)
+            if (!forceRefresh) {
+                val cached = attempt { store.albumCache(cacheKey) }.getOrNull()
+                if (cached != null && cached.expiresAtEpochMs > clock()) {
+                    metrics.cacheHits.incrementAndGet()
+                    return@withContext cached.payloadJson
+                }
+            }
+            coalesce("ytmmood:$clean:$boundedLimit") {
+                if (!forceRefresh) {
+                    val latest = attempt { store.albumCache(cacheKey) }.getOrNull()
+                    if (latest != null && latest.expiresAtEpochMs > clock()) {
+                        metrics.cacheHits.incrementAndGet()
+                        return@coalesce latest.payloadJson
+                    }
+                }
+                val raw = attempt { catalog.searchJson(clean, boundedLimit) }.getOrNull()
+                val sections = raw?.let(::parseYouTubeMoodSections).orEmpty()
+                if (sections.isEmpty()) {
+                    val previous = attempt { store.albumCache(cacheKey) }.getOrNull()
+                    return@coalesce previous?.payloadJson ?: envelopeSections(emptyList())
+                }
+                val now = clock()
+                val expiresAtEpochMs = now + MOOD_FEED_TTL_MS
+                val envelope = envelopeSections(sections = sections, expiresAtEpochMs = expiresAtEpochMs)
+                attempt {
+                    store.upsertAlbumCache(
+                        AlbumCacheEntity(
+                            albumId = cacheKey,
+                            payloadJson = envelope,
+                            fetchedAtEpochMs = now,
+                            expiresAtEpochMs = expiresAtEpochMs,
+                        ),
+                    )
+                }
+                envelope
+            }
+        }
+
+    private fun parseYouTubeMoodSections(raw: String): List<BuiltSection> {
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        if (!root.optBoolean("ok", false)) return emptyList()
+        val songs = collectMoodSongs(root.optJSONArray("results"))
+        val (eps, albums) = collectMoodReleases(root.optJSONArray("albums"))
+        return buildList {
+            if (songs.length() > 0) {
+                add(BuiltSection(MOOD_SONGS_SECTION_TITLE, LAYOUT_SONG_LIST, songs))
+            }
+            if (eps.length() > 0) {
+                add(BuiltSection(MOOD_EPS_SECTION_TITLE, LAYOUT_ALBUM_ROW, eps))
+            }
+            if (albums.length() > 0) {
+                add(BuiltSection(MOOD_ALBUMS_SECTION_TITLE, LAYOUT_ALBUM_ROW, albums))
+            }
+        }
+    }
+
+    private fun collectMoodSongs(results: JSONArray?): JSONArray {
+        val songs = JSONArray()
+        if (results == null) return songs
+        val seenSongs = HashSet<String>()
+        for (i in 0 until results.length()) {
+            if (songs.length() >= MAX_MOOD_SONG_ITEMS) break
+            val card = results.optJSONObject(i)?.let(::artistTrackToSongCard) ?: continue
+            val id = card.optString("id")
+            if (seenSongs.add(id)) songs.put(card)
+        }
+        return songs
+    }
+
+    private fun collectMoodReleases(rawAlbums: JSONArray?): Pair<JSONArray, JSONArray> {
+        val eps = JSONArray()
+        val albums = JSONArray()
+        if (rawAlbums == null) return eps to albums
+        val seenAlbums = HashSet<String>()
+        for (i in 0 until rawAlbums.length()) {
+            val obj = rawAlbums.optJSONObject(i) ?: continue
+            val card = artistAlbumToCard(obj) ?: continue
+            val id = card.optString("id")
+            if (!seenAlbums.add(id)) continue
+            val isEp = card.optString("releaseType").equals("EP", ignoreCase = true)
+            if (isEp && eps.length() < MAX_EP_SECTION_ITEMS) {
+                eps.put(card)
+            } else if (albums.length() < MAX_MOOD_ALBUM_ITEMS) {
+                albums.put(card)
+            }
+        }
+        return eps to albums
+    }
+
+    private fun youtubeMoodCacheKey(query: String): String = "mood:ytm:v2:" + query.trim().lowercase()
+
+    private suspend fun searchMonochromeMoodFeedJson(
+        query: String,
+        limit: Int = MonochromeDiscovery.DEFAULT_CATALOG_SEARCH_LIMIT,
+        forceRefresh: Boolean = false,
+    ): String =
         withContext(Dispatchers.IO) {
             val clean = query.trim()
             if (clean.isEmpty() || clean.length > MonochromeDiscovery.MAX_QUERY_LENGTH) {
@@ -1898,7 +2979,7 @@ class HomeFeedRepository internal constructor(
         val parsed = ArrayList<BuiltSection>()
         for (i in 0 until array.length()) {
             val section = array.optJSONObject(i) ?: continue
-            val title = section.optString("title").trim()
+            val rawTitle = section.optString("title").trim()
             val layout =
                 when (section.optString("layout")) {
                     LAYOUT_SONG_LIST -> LAYOUT_SONG_LIST
@@ -1907,7 +2988,9 @@ class HomeFeedRepository internal constructor(
                     LAYOUT_PLAYLIST_ROW -> LAYOUT_PLAYLIST_ROW
                     else -> continue
                 }
-            if (title.isEmpty()) continue
+            if (rawTitle.isEmpty()) continue
+            if (!INCLUDE_MUSIC_VIDEOS && isMusicVideoSectionTitle(rawTitle)) continue
+            val title = normalizeHomeSectionTitle(rawTitle)
             val source = section.optJSONArray("items") ?: continue
             val items = JSONArray()
             for (j in 0 until source.length()) {
@@ -1915,6 +2998,7 @@ class HomeFeedRepository internal constructor(
                 val id = item.optString("id").trim()
                 val itemTitle = item.optString("title").trim()
                 if (id.isEmpty() || itemTitle.isEmpty()) continue
+                if (!INCLUDE_MUSIC_VIDEOS && isMusicVideoItem(item)) continue
                 val kind = item.optString("kind")
                 val valid =
                     when (kind) {
@@ -1925,6 +3009,7 @@ class HomeFeedRepository internal constructor(
                                     item.optString("releaseType").trim().takeIf { it.isNotEmpty() },
                                     item.optInt("trackCount").takeIf { it > 0 },
                                 )
+
                         "playlist" -> isCatalogId(id)
                         else -> false
                     }
@@ -1946,6 +3031,21 @@ class HomeFeedRepository internal constructor(
         }
         return parsed
     }
+
+    private fun normalizeHomeSectionTitle(title: String): String =
+        if (title.equals("Songs", ignoreCase = true)) MOOD_SONGS_SECTION_TITLE else title
+
+    private fun isMusicVideoSectionTitle(title: String): Boolean {
+        val lower = title.trim().lowercase()
+        return "music video" in lower ||
+            lower == "videos" ||
+            lower == "top videos" ||
+            lower == "recommended videos" ||
+            lower == "trending videos"
+    }
+
+    private fun isMusicVideoItem(item: JSONObject): Boolean =
+        item.optString("musicVideoType").trim() in MUSIC_VIDEO_TYPES
 
     private fun dedupeSections(sections: List<BuiltSection>): List<BuiltSection> {
         val seenTitles = HashSet<String>()
@@ -1992,16 +3092,41 @@ class HomeFeedRepository internal constructor(
             if (!allowLegacy && version < PAYLOAD_VERSION) {
                 null
             } else {
+                val rawHome = root.optString("home").takeIf { it.isNotBlank() }
+                val rawExplore = root.optString("explore").takeIf { it.isNotBlank() }
+                val rawPersonal = root.optString("personal").takeIf { it.isNotBlank() }
                 HomeOnlineFeed(
-                    homeJson = root.optString("home").takeIf { it.isNotBlank() },
-                    exploreJson = root.optString("explore").takeIf { it.isNotBlank() },
-                    personalSectionsJson = root.optString("personal").takeIf { it.isNotBlank() },
+                    homeJson = normalizeCachedEnvelope(rawHome),
+                    exploreJson = normalizeCachedEnvelope(rawExplore),
+                    personalSectionsJson = normalizeCachedEnvelope(rawPersonal),
                     fromCache = fromCache,
                 )
             }
         } catch (_: Exception) {
             null
         }
+
+    private fun normalizeCachedEnvelope(raw: String?): String? {
+        if (raw.isNullOrBlank() || useMonochromeDiscovery) return raw
+        return try {
+            val root = JSONObject(raw)
+            val sections = root.optJSONArray("sections") ?: return raw
+            val filtered = JSONArray()
+            for (i in 0 until sections.length()) {
+                val section = sections.optJSONObject(i) ?: continue
+                val title = section.optString("title").trim()
+                if (title.isEmpty()) continue
+                if (!INCLUDE_MUSIC_VIDEOS && isMusicVideoSectionTitle(title)) continue
+                val updated = JSONObject(section.toString())
+                updated.put("title", normalizeHomeSectionTitle(title))
+                filtered.put(updated)
+            }
+            root.put("sections", filtered)
+            root.toString()
+        } catch (_: Exception) {
+            raw
+        }
+    }
 
     private fun relabel(
         feed: HomeOnlineFeed,
@@ -2176,9 +3301,11 @@ class HomeFeedRepository internal constructor(
         private const val LAYOUT_SONG_ROW = "song_row"
         private const val LAYOUT_ALBUM_ROW = "album_row"
         private const val LAYOUT_PLAYLIST_ROW = "playlist_row"
-        internal const val MOOD_SONGS_SECTION_TITLE = "Songs"
+        internal const val MOOD_SONGS_SECTION_TITLE = "Songs Mixes"
         internal const val MOOD_EPS_SECTION_TITLE = "EP's"
         internal const val MOOD_ALBUMS_SECTION_TITLE = "Albums"
+        private const val INCLUDE_MUSIC_VIDEOS = false
+        private val MUSIC_VIDEO_TYPES = setOf("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC")
 
         /** How long one built Home mood tab feed is served from Room. */
         const val MOOD_FEED_TTL_MS = 24L * 60L * 60L * 1000L
@@ -2189,6 +3316,28 @@ class HomeFeedRepository internal constructor(
         private const val MOOD_MATCH_CONCURRENCY = 4
         internal const val MAX_MOOD_SONG_ITEMS = 30
         private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{6,32}$")
+
+        // Personalized taste-driven feed budget and caches.
+        internal const val MAX_TASTE_REQUESTS = 6
+        internal const val MAX_TASTE_RADIO_SEEDS = 2
+        internal const val MAX_TASTE_ARTIST_CALLS = 2
+        private const val TASTE_REQUEST_CONCURRENCY = 3
+        private const val TASTE_SECTION_MAX_ITEMS = 10
+        private const val CATEGORY_BROWSE_LIMIT = 20
+        private const val MIN_TASTE_SECTIONS_BEFORE_BACKFILL = 2
+        private const val TASTE_TOP_ARTISTS_LIMIT = 8
+        private const val MAX_BASE_RANK_INDEX = 9
+        private const val TIE_ARTIST = 0
+        private const val TIE_RADIO = 1
+        private const val TIE_ALBUM = 2
+        private const val TIE_CATEGORY = 3
+        private const val ARTIST_FALLBACK_RADIO_WEIGHT_FACTOR = 0.85
+        private const val TASTE_HISTORY_WINDOW_MS = 30L * 24L * 60L * 60L * 1000L
+        internal const val TASTE_RADIO_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+        internal const val TASTE_ARTIST_CACHE_TTL_MS = 3L * 60L * 60L * 1000L
+        internal const val TASTE_CATEGORY_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+        private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{10,}$")
+        private val ARTIST_RELEASE_KEYS = listOf("albums", "eps")
 
         private fun defaultDependencies(context: Context): Dependencies {
             val http = BackendHttp()
