@@ -4,11 +4,12 @@ import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -80,6 +81,7 @@ class ArtworkPipelineTest {
         assertNull(selectArtworkUrlForTier("https://bad url/a.jpg", ArtworkSizeTier.MEDIUM))
     }
 
+    @OptIn(ExperimentalCoilApi::class)
     @Test
     fun modelsPreserveHighResArtworkAndImageLoaderHasBoundedCaches() {
         val highRes = "https://yt3.googleusercontent.com/cover=w1200-h1200-l90-rj"

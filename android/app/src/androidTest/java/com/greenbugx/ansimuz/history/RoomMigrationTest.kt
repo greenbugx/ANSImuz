@@ -32,7 +32,7 @@ class RoomMigrationTest {
     val helper =
         MigrationTestHelper(
             instrumentation,
-            "com.greenbugx.ansimuz.history.ListeningHistoryDatabase",
+            ListeningHistoryDatabase::class.java,
         )
 
     private val context: Context get() = instrumentation.targetContext

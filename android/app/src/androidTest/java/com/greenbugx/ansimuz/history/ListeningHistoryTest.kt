@@ -216,7 +216,7 @@ class ListeningHistoryTest {
         try {
             var current: PlaybackSnapshot? = null
             InstrumentationRegistry.getInstrumentation().runOnMainSync { current = controller.snapshot() }
-            if (current != null && predicate(current!!)) return
+            if (current != null && predicate(current)) return
             if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
                 throw AssertionError("Timed out after ${timeoutMs}ms waiting for: $description")
             }

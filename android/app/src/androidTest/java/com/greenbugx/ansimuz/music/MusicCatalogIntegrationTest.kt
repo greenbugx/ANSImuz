@@ -188,17 +188,19 @@ class MusicCatalogIntegrationTest {
         // Album decoding + unavailable track preserved.
         val album = client.getAlbum("MPREb_1").get(5L, TimeUnit.SECONDS)
         assertTrue(album.isSuccess)
-        assertEquals(2, album.data?.tracks?.size)
-        assertTrue(album.data!!.tracks[0].isPlayable)
-        assertFalse(album.data!!.tracks[1].isPlayable)
+        val albumData = requireNotNull(album.data)
+        assertEquals(2, albumData.tracks.size)
+        assertTrue(albumData.tracks[0].isPlayable)
+        assertFalse(albumData.tracks[1].isPlayable)
 
         // Playlist paging + duplicate media entries with distinct queueIds.
         val pl = client.getPlaylist("PL1", limit = 2, offset = 0).get(5L, TimeUnit.SECONDS)
         assertTrue(pl.isSuccess)
-        assertTrue(pl.data!!.hasMore)
-        assertEquals(2, pl.data!!.nextOffset)
-        val q0 = pl.data!!.tracks[0].toQueueEntry()!!
-        val q1 = pl.data!!.tracks[1].toQueueEntry()!!
+        val plData = requireNotNull(pl.data)
+        assertTrue(plData.hasMore)
+        assertEquals(2, plData.nextOffset)
+        val q0 = requireNotNull(plData.tracks[0].toQueueEntry())
+        val q1 = requireNotNull(plData.tracks[1].toQueueEntry())
         assertNotEquals(q0.queueId, q1.queueId)
         assertEquals(q0.mediaId, q1.mediaId)
 
@@ -413,16 +415,18 @@ class MusicCatalogIntegrationTest {
                 "hasMore=${page1.hasMore} nextOffset=${page1.nextOffset} vmHwmKb=${peakRssKb()}",
         )
 
-        if (page1.hasMore && page1.nextOffset != null) {
+        val nextOffset = page1.nextOffset
+        if (page1.hasMore && nextOffset != null) {
             val page2Resp =
                 catalogClient
-                    .getPlaylist(effectivePlaylistId, limit = 5, offset = page1.nextOffset!!)
+                    .getPlaylist(effectivePlaylistId, limit = 5, offset = nextOffset)
                     .get(30L, TimeUnit.SECONDS)
             assertTrue("getPlaylist page2 failed: ${page2Resp.error}", page2Resp.isSuccess)
+            val page2 = requireNotNull(page2Resp.data)
             Log.i(
                 BENCH_TAG,
                 "playlistPage2 backendMs=${page2Resp.elapsedMs} normMs=${page2Resp.normalizationMs} " +
-                    "pageLen=${page2Resp.data!!.tracks.size} hasMore=${page2Resp.data!!.hasMore} " +
+                    "pageLen=${page2.tracks.size} hasMore=${page2.hasMore} " +
                     "vmHwmKb=${peakRssKb()}",
             )
         }

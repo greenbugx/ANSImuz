@@ -683,7 +683,7 @@ class PlaybackQueueAndServiceTest {
             awaitPlayback(controller, description = "non-expired HTTP_AUTH_ERROR after 1 refresh") {
                 it.state == PlaybackState.ERROR &&
                     it.lastError?.kind == PlaybackErrorKind.HTTP_AUTH_ERROR &&
-                    it.lastError?.httpStatusCode == 403
+                    it.lastError.httpStatusCode == 403
             }
             Thread.sleep(200L)
             assertEquals(beforeNonExp + 1, PlaybackServiceDiagnostics.expiredRetryCount.get())
@@ -695,7 +695,7 @@ class PlaybackQueueAndServiceTest {
             awaitPlayback(controller, description = "always-expired terminal HTTP_AUTH_ERROR") {
                 it.state == PlaybackState.ERROR &&
                     it.lastError?.kind == PlaybackErrorKind.HTTP_AUTH_ERROR &&
-                    it.lastError?.httpStatusCode == 403
+                    it.lastError.httpStatusCode == 403
             }
             Thread.sleep(200L)
             assertEquals(beforeAlways + 1, PlaybackServiceDiagnostics.expiredRetryCount.get())
