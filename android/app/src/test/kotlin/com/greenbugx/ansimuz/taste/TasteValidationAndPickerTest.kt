@@ -287,6 +287,8 @@ class TasteValidationAndPickerTest {
             assertEquals(25, root.getInt("fr"))
             assertEquals(0, root.getInt("ip"))
             assertEquals(255, root.getInt("op"))
+            assertTrue(root.getInt("w") >= 500)
+            assertTrue(root.getInt("h") >= 500)
             val assets = root.getJSONArray("assets")
             val layers = root.getJSONArray("layers")
             assertEquals(255, assets.length())
