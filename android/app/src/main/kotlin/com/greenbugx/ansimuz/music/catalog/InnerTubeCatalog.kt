@@ -11,6 +11,7 @@ import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.models.YouTubeClient
 import com.metrolist.innertubex.pages.AlbumItem
 import com.metrolist.innertubex.pages.ArtistItem
+import com.metrolist.innertubex.pages.ArtistPage
 import com.metrolist.innertubex.pages.BrowseLink
 import com.metrolist.innertubex.pages.BrowsePage
 import com.metrolist.innertubex.pages.PlaylistItem
@@ -596,18 +597,20 @@ class InnerTubeCatalog(
                 val artistArtwork = page.artist.thumbnail.toHttps()
                 cacheArtistProfile(page.artist.title, page.artist.id, artistArtwork)
                 val topTracks =
-                    page.sections
-                        .filter { INCLUDE_MUSIC_VIDEOS || !isMusicVideoSectionTitle(it.title.orEmpty()) }
-                        .flatMap { it.items }
-                        .filterIsInstance<SongItem>()
-                        .filter { INCLUDE_MUSIC_VIDEOS || !it.isMusicVideo() }
-                        .take(10)
-                        .mapIndexed {
-                            index,
-                            song,
-                            ->
-                            song.toTrackJson(index = index, albumTitle = null, albumId = null)
-                        }
+                    expandArtistTopTracks(
+                        artistId = artistId,
+                        page = page,
+                        includeMusicVideos = INCLUDE_MUSIC_VIDEOS,
+                        browseMore = { more -> attemptOrNull { client().browsePage(more.id, more.params) } },
+                        searchSongs = { query ->
+                            attemptOrNull { client().searchPage(query, SearchFilter.SONGS) }
+                                ?.items
+                                .orEmpty()
+                                .filterIsInstance<SongItem>()
+                        },
+                    ).mapIndexed { index, song ->
+                        song.toTrackJson(index = index, albumTitle = null, albumId = null)
+                    }
                 val releaseTypes = synchronized(browseReleaseTypesCache) { browseReleaseTypesCache.toMap() }
                 val albumSections = page.sections.filter { it.isAlbumSection(ALBUMS) }
                 val dedicatedEpSections = page.sections.filter { it.isAlbumSection(EPS) }
@@ -1007,6 +1010,7 @@ class InnerTubeCatalog(
                 InnerTubeSearchSupport.buildVerifiedArtistResultsJson(
                     artists = candidates,
                     query = clean,
+                    limit = bounded,
                     onCacheArtist = ::cacheArtistProfile,
                 )
             val artists =
@@ -1061,44 +1065,46 @@ class InnerTubeCatalog(
     }
 
     private suspend fun searchArtistsRaw(cleanQuery: String): List<VerifiedArtistCandidate> =
-        InnerTubeSearchSupport.parseArtistSearchPage(
-            searchRawJson(
-                cacheKey = "ytm:artist-search:${TrackMatcher.normalized(cleanQuery)}",
-                cleanQuery = cleanQuery,
-                params = SearchFilter.ARTISTS.params,
-                label = "Artist search",
-            ),
-        )
+        coroutineScope {
+            val norm = TrackMatcher.normalized(cleanQuery)
+            val primaryDeferred =
+                async {
+                    InnerTubeSearchSupport.parseArtistSearchPage(
+                        fetchEndpointJson("ytm:artist-search:$norm", "Artist search") {
+                            client().search(YouTubeClient.WEB_REMIX, cleanQuery, SearchFilter.ARTISTS.params)
+                        },
+                    )
+                }
+            val suggestionDeferred =
+                async {
+                    attemptOrNull {
+                        val root =
+                            fetchEndpointJson("ytm:artist-sugg:$norm", "Artist suggestions") {
+                                client().getSearchSuggestions(YouTubeClient.WEB_REMIX, cleanQuery)
+                            }
+                        InnerTubeSearchSupport.parseArtistSearchPage(root, fromSuggestionEntity = true)
+                    }.orEmpty()
+                }
+            InnerTubeSearchSupport.mergeArtistCandidates(primaryDeferred.await(), suggestionDeferred.await())
+        }
 
     private suspend fun searchAlbumsRaw(cleanQuery: String): RawAlbumSearchResult {
         val parsed =
             InnerTubeReleaseTypeParser.parseAlbumSearchPage(
-                searchRawJson(
-                    cacheKey = "ytm:album-search:${TrackMatcher.normalized(cleanQuery)}",
-                    cleanQuery = cleanQuery,
-                    params = SearchFilter.ALBUMS.params,
-                    label = "Album search",
-                ),
+                fetchEndpointJson("ytm:album-search:${TrackMatcher.normalized(cleanQuery)}", "Album search") {
+                    client().search(YouTubeClient.WEB_REMIX, cleanQuery, SearchFilter.ALBUMS.params)
+                },
             )
-        return RawAlbumSearchResult(
-            items = parsed.items,
-            releaseTypes = parsed.releaseTypes,
-        )
+        return RawAlbumSearchResult(items = parsed.items, releaseTypes = parsed.releaseTypes)
     }
 
-    private suspend fun searchRawJson(
+    private suspend fun fetchEndpointJson(
         cacheKey: String,
-        cleanQuery: String,
-        params: String,
         label: String,
+        call: suspend () -> io.ktor.client.statement.HttpResponse,
     ) = http.singleFlight(cacheKey) {
         tracked {
-            val response =
-                client().search(
-                    client = YouTubeClient.WEB_REMIX,
-                    query = cleanQuery,
-                    params = params,
-                )
+            val response = call()
             if (response.status.value !in HTTP_OK_START..HTTP_OK_END) {
                 throw CatalogUnavailableException("$label returned HTTP ${response.status.value}.")
             }
@@ -1427,9 +1433,100 @@ class InnerTubeCatalog(
 private const val CATALOG_PROVIDER = "ytmusic"
 private const val SECTION_EPS = "eps"
 private const val SECTION_SINGLES = "singles"
+private const val ARTIST_TOP_TRACKS_LIMIT = 20
+private const val ARTIST_TOP_TRACKS_EXPAND_THRESHOLD = 16
+private const val ARTIST_TOP_TRACKS_SEARCH_FALLBACK_THRESHOLD = 12
 private val MUSIC_VIDEO_TYPES = setOf("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC")
 
 private fun SongItem.isMusicVideo(): Boolean = musicVideoType?.trim() in MUSIC_VIDEO_TYPES
+
+private suspend fun expandArtistTopTracks(
+    artistId: String,
+    page: ArtistPage,
+    includeMusicVideos: Boolean,
+    browseMore: suspend (BrowseLink) -> BrowsePage?,
+    searchSongs: suspend (String) -> List<SongItem>,
+): List<SongItem> {
+    val candidateSections =
+        page.sections.filter { includeMusicVideos || !isMusicVideoSectionTitle(it.title.orEmpty()) }
+    val collected = ArrayList<SongItem>(ARTIST_TOP_TRACKS_LIMIT)
+    val seenIds = HashSet<String>(ARTIST_TOP_TRACKS_LIMIT)
+    appendPlayableArtistSongs(
+        items = candidateSections.flatMap { it.items },
+        collected = collected,
+        seenIds = seenIds,
+        includeMusicVideos = includeMusicVideos,
+    )
+    val songsMore =
+        candidateSections
+            .firstOrNull { section ->
+                section.more != null &&
+                    section.items.any { it is SongItem } &&
+                    "song" in section.title.orEmpty().lowercase()
+            }?.more
+            ?: candidateSections
+                .firstOrNull { section ->
+                    section.more != null && section.items.any { it is SongItem }
+                }?.more
+    if (collected.size < ARTIST_TOP_TRACKS_EXPAND_THRESHOLD && songsMore != null) {
+        val expanded = browseMore(songsMore)
+        if (expanded != null) {
+            appendPlayableArtistSongs(
+                items = expanded.sections.flatMap { it.items },
+                collected = collected,
+                seenIds = seenIds,
+                includeMusicVideos = includeMusicVideos,
+            )
+        }
+    }
+    val artistName = page.artist.title.trim()
+    val normalizedArtistName = TrackMatcher.normalized(artistName)
+    if (collected.size < ARTIST_TOP_TRACKS_SEARCH_FALLBACK_THRESHOLD && artistName.isNotEmpty()) {
+        val matched =
+            searchSongs(artistName).filter { song ->
+                songMatchesArtist(song, artistId, normalizedArtistName)
+            }
+        appendPlayableArtistSongs(
+            items = matched,
+            collected = collected,
+            seenIds = seenIds,
+            includeMusicVideos = includeMusicVideos,
+        )
+    }
+    return collected
+}
+
+private fun appendPlayableArtistSongs(
+    items: List<YTItem>,
+    collected: MutableList<SongItem>,
+    seenIds: MutableSet<String>,
+    includeMusicVideos: Boolean,
+) {
+    val remaining = ARTIST_TOP_TRACKS_LIMIT - collected.size
+    if (remaining <= 0) return
+    items
+        .asSequence()
+        .filterIsInstance<SongItem>()
+        .filter { song ->
+            val cleanId = song.id.trim()
+            cleanId.isNotEmpty() &&
+                (includeMusicVideos || !song.isMusicVideo()) &&
+                seenIds.add(cleanId)
+        }.take(remaining)
+        .forEach(collected::add)
+}
+
+private fun songMatchesArtist(
+    song: SongItem,
+    artistId: String,
+    normalizedArtistName: String,
+): Boolean {
+    if (song.artists.isEmpty()) return false
+    return song.artists.any { ref ->
+        ref.id == artistId ||
+            (normalizedArtistName.isNotEmpty() && TrackMatcher.normalized(ref.name) == normalizedArtistName)
+    }
+}
 
 private fun isMusicVideoSectionTitle(title: String): Boolean {
     val lower = title.trim().lowercase()

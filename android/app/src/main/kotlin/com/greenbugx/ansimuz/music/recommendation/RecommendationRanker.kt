@@ -22,12 +22,13 @@ internal object RecommendationRanker {
         candidates: List<RecommendedTrackCandidate>,
         request: QueueRecommendationRequest,
         signals: QueueRecommendationUserSignals,
+        maxBatchSize: Int = QueueRecommendationRequest.MAX_BATCH_SIZE,
     ): List<RecommendedTrackCandidate> {
         if (candidates.isEmpty()) return emptyList()
         val targetCount =
             request.batchSize.coerceIn(
                 QueueRecommendationRequest.MIN_BATCH_SIZE,
-                QueueRecommendationRequest.MAX_BATCH_SIZE,
+                maxBatchSize.coerceAtLeast(QueueRecommendationRequest.MIN_BATCH_SIZE),
             )
 
         val excludedIds =

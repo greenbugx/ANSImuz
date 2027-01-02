@@ -16,6 +16,8 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -636,7 +638,152 @@ class InnerTubeReleaseTypeParserTest {
         val lataLegacy =
             InnerTubeSearchSupport.buildVerifiedArtistResultsJson(parsed, "Lata Mangeshkar") { _, _, _ -> }
         assertEquals(listOf("UC_lata_legacy"), lataLegacy.map { it.getString("artistId") })
+
+        // Partial query also preserves >= 100K legacy official artist without dropping partial matches.
+        val lataPartial =
+            InnerTubeSearchSupport.buildVerifiedArtistResultsJson(parsed, "Lata") { _, _, _ -> }
+        assertEquals(listOf("UC_lata_legacy"), lataPartial.map { it.getString("artistId") })
     }
+
+    @Test
+    fun searchArtistsMergesSuggestionsForPartialQueriesWithoutFakeAccounts() =
+        runBlocking {
+            val mockEngine =
+                MockEngine { request ->
+                    val path = request.url.encodedPath
+                    val responseBody =
+                        when {
+                            path.endsWith("/youtubei/v1/music/get_search_suggestions") ->
+                                """
+                                {
+                                  "contents": [{
+                                    "searchSuggestionsSectionRenderer": {
+                                      "contents": [
+                                        ${
+                                    artistRowJson(
+                                        browseId = "UCL0-89BZ7NWvJfmwDunDJ-A",
+                                        name = "Seedhe Maut",
+                                        pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                                        subtitle = "11.8M monthly audience",
+                                    )
+                                }
+                                      ]
+                                    }
+                                  }]
+                                }
+                                """.trimIndent()
+                            path.endsWith("/youtubei/v1/search") ->
+                                artistShelfWrapperJson(
+                                    listOf(
+                                        artistRowJson(
+                                            browseId = "UC_bad_seed",
+                                            name = "Bad Seed",
+                                            pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                                            subtitle = "Artist • 63 subscribers",
+                                        ),
+                                        artistRowJson(
+                                            browseId = "UC_seedhe_melghat",
+                                            name = "Seedhe Melghat Se",
+                                            pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                                            subtitle = "Artist • 15 subscribers",
+                                        ),
+                                    ).joinToString(","),
+                                )
+                            else -> "{}"
+                        }
+                    respond(
+                        content = responseBody,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val catalog = InnerTubeCatalog(BackendHttp(clientOverride = HttpClient(mockEngine)))
+            val seedResult = JSONObject(catalog.searchArtistsJson("Seed", 8)).getJSONArray("artists")
+            assertEquals(1, seedResult.length())
+            assertEquals("UCL0-89BZ7NWvJfmwDunDJ-A", seedResult.getJSONObject(0).getString("id"))
+            assertEquals("Seedhe Maut", seedResult.getJSONObject(0).getString("displayName"))
+        }
+
+    @Test
+    fun buildVerifiedArtistResultsSupportsTypoStylizedPartialAndLegacySubtitles() {
+        val mixedCandidates =
+            listOf(
+                VerifiedArtistCandidate(
+                    id = "UC_arijit_oac",
+                    name = "Arijit Singh",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 726M monthly audience",
+                ),
+                VerifiedArtistCandidate(
+                    id = "UC_arijit_dup",
+                    name = "Arijit Singh",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 53K subscribers",
+                ),
+                VerifiedArtistCandidate(
+                    id = "UC_arjit_fan",
+                    name = "Arjit Singh Ka Fan",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 24 subscribers",
+                ),
+                VerifiedArtistCandidate(
+                    id = "UC_krsna_oac",
+                    name = "KR\$NA",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "Artist • 244M monthly audience",
+                ),
+                VerifiedArtistCandidate(
+                    id = "UC_lata_blank_search",
+                    name = "Lata Bare",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "",
+                    fromSuggestionEntity = false,
+                ),
+                VerifiedArtistCandidate(
+                    id = "UC_lata_blank_sugg",
+                    name = "Lata Mangeshkar",
+                    pageType = "MUSIC_PAGE_TYPE_ARTIST",
+                    subtitle = "",
+                    fromSuggestionEntity = true,
+                ),
+            )
+        val arjitIds =
+            InnerTubeSearchSupport
+                .buildVerifiedArtistResultsJson(mixedCandidates, "Arjit") { _, _, _ -> }
+                .map { it.getString("artistId") }
+        assertEquals(listOf("UC_arijit_oac"), arjitIds)
+
+        val krsnaIds =
+            InnerTubeSearchSupport
+                .buildVerifiedArtistResultsJson(mixedCandidates, "Krsna") { _, _, _ -> }
+                .map { it.getString("artistId") }
+        assertEquals(listOf("UC_krsna_oac"), krsnaIds)
+
+        val lataBlankIds =
+            InnerTubeSearchSupport
+                .buildVerifiedArtistResultsJson(mixedCandidates, "Lat") { _, _, _ -> }
+                .map { it.getString("artistId") }
+        assertEquals(listOf("UC_lata_blank_sugg"), lataBlankIds)
+    }
+
+    private fun artistShelfWrapperJson(rowsJson: String): String =
+        """
+        {
+          "contents": {
+            "tabbedSearchResultsRenderer": {
+              "tabs": [{
+                "tabRenderer": {
+                  "content": {
+                    "sectionListRenderer": {
+                      "contents": [{ "musicShelfRenderer": { "contents": [$rowsJson] } }]
+                    }
+                  }
+                }
+              }]
+            }
+          }
+        }
+        """.trimIndent()
 
     private fun mixedArtistSearchJson(): String {
         val rows =
@@ -840,6 +987,160 @@ class InnerTubeReleaseTypeParserTest {
             sourceUrl = "https://www.youtube.com/watch?v=$id",
             playability = TrackPlayability.PLAYABLE,
         )
+
+    @Test
+    fun artistJsonExpandsTopTracksViaSongsMoreEndpointUpToTwentyTracks() =
+        runBlocking {
+            val inlineItems =
+                (1..5).joinToString(",") { i ->
+                    responsiveSongItemJson("v_inline_$i", "Inline $i", "Artist Test")
+                }
+            val expandedItems =
+                (1..22).joinToString(",") { i ->
+                    val id = if (i <= 3) "v_inline_$i" else "v_more_$i"
+                    val videoType = if (i == 6) "MUSIC_VIDEO_TYPE_OMV" else "MUSIC_VIDEO_TYPE_ATV"
+                    responsiveSongItemJson(id, "Track $i", "Artist Test", videoType = videoType)
+                }
+            val artistRoot = artistSongsTestPayload(inlineItems, songsBrowseId = "VL_artist_songs")
+            val playlistRoot = playlistSongsTestPayload(expandedItems)
+
+            val mockEngine =
+                MockEngine { request ->
+                    val bodyText =
+                        when (val content = request.body) {
+                            is TextContent -> content.text
+                            is OutgoingContent.ByteArrayContent -> content.bytes().decodeToString()
+                            else -> ""
+                        }
+                    val responseBody =
+                        if ("VL_artist_songs" in bodyText) {
+                            playlistRoot
+                        } else {
+                            artistRoot
+                        }
+                    respond(
+                        content = responseBody,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val catalog = InnerTubeCatalog(BackendHttp(clientOverride = HttpClient(mockEngine)))
+            val parsed = JSONObject(catalog.artistJson("UC_expand_artist")).getJSONObject("artist")
+            val topTracks = parsed.getJSONArray("topTracks")
+            assertEquals(20, topTracks.length())
+            val ids = (0 until topTracks.length()).map { topTracks.getJSONObject(it).getString("providerId") }
+            assertEquals("v_inline_1", ids.first())
+            assertFalse("v_more_6" in ids)
+            assertEquals(ids.size, ids.toSet().size)
+        }
+
+    private fun responsiveSongItemJson(
+        videoId: String,
+        title: String,
+        artistName: String,
+        videoType: String = "MUSIC_VIDEO_TYPE_ATV",
+    ): String =
+        """
+        {
+          "musicResponsiveListItemRenderer": {
+            "playlistItemData": { "videoId": "$videoId" },
+            "overlay": {
+              "musicItemThumbnailOverlayRenderer": {
+                "content": {
+                  "musicPlayButtonRenderer": {
+                    "playNavigationEndpoint": {
+                      "watchEndpoint": {
+                        "videoId": "$videoId",
+                        "watchEndpointMusicSupportedConfigs": {
+                          "watchEndpointMusicConfig": { "musicVideoType": "$videoType" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "flexColumns": [
+              {
+                "musicResponsiveListItemFlexColumnRenderer": {
+                  "text": { "runs": [ { "text": "$title" } ] }
+                }
+              },
+              {
+                "musicResponsiveListItemFlexColumnRenderer": {
+                  "text": { "runs": [ { "text": "$artistName" } ] }
+                }
+              }
+            ]
+          }
+        }
+        """.trimIndent()
+
+    private fun artistSongsTestPayload(
+        inlineItemsJson: String,
+        songsBrowseId: String,
+    ): String =
+        """
+        {
+          "header": {
+            "musicImmersiveHeaderRenderer": {
+              "title": { "runs": [ { "text": "Artist Test" } ] }
+            }
+          },
+          "contents": {
+            "singleColumnBrowseResultsRenderer": {
+              "tabs": [
+                {
+                  "tabRenderer": {
+                    "content": {
+                      "sectionListRenderer": {
+                        "contents": [
+                          {
+                            "musicShelfRenderer": {
+                              "title": { "runs": [ { "text": "Songs" } ] },
+                              "contents": [$inlineItemsJson],
+                              "bottomEndpoint": {
+                                "browseEndpoint": { "browseId": "$songsBrowseId" }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+        """.trimIndent()
+
+    private fun playlistSongsTestPayload(itemsJson: String): String =
+        """
+        {
+          "contents": {
+            "singleColumnBrowseResultsRenderer": {
+              "tabs": [
+                {
+                  "tabRenderer": {
+                    "content": {
+                      "sectionListRenderer": {
+                        "contents": [
+                          {
+                            "musicPlaylistShelfRenderer": {
+                              "contents": [$itemsJson]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+        """.trimIndent()
 
     private fun songJson(
         id: String,

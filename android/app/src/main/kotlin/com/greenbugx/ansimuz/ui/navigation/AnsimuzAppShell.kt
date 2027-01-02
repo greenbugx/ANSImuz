@@ -72,7 +72,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.greenbugx.ansimuz.playback.PlaybackContextType
+import com.greenbugx.ansimuz.playback.PlaybackSnapshot
 import com.greenbugx.ansimuz.playback.PlaybackState
+import com.greenbugx.ansimuz.playback.QueueSnapshot
 import com.greenbugx.ansimuz.ui.components.AnsimuzArtwork
 import com.greenbugx.ansimuz.ui.components.ArtistPickerDialog
 import com.greenbugx.ansimuz.ui.components.ArtworkSizeTier
@@ -106,6 +108,9 @@ import kotlin.math.roundToInt
 private const val NAVBAR_IDLE_HIDE_DELAY_MS = 2_600L
 private const val SWIPE_REVEAL_MIN_FACTOR = 1.4f
 private const val PLAYER_FLING_VELOCITY_THRESHOLD = 650f
+private const val MINI_DOCK_HIDE_TRANSLATION_Y_PX = 28f
+private const val PLAYER_OPEN_THRESHOLD = 0.02f
+private const val PLAYER_CLOSED_THRESHOLD = 0.002f
 
 private class BoundsRef(
     var rect: Rect? = null,
@@ -877,6 +882,7 @@ fun AnsimuzAppShell(
                     viewModel = viewModel,
                     destination = destination,
                     scrollRevealSignal = { scrollRevealSignal.longValue },
+                    fullPlayerTargetOpen = fullPlayerTargetOpen,
                     playerProgress = playerProgress,
                     reducedMotion = reducedMotion,
                     miniBoundsRef = miniBoundsRef,
@@ -1017,6 +1023,7 @@ private fun BottomDockHost(
     viewModel: AnsimuzAppViewModel,
     destination: AnsimuzDestination,
     scrollRevealSignal: () -> Long,
+    fullPlayerTargetOpen: Boolean,
     playerProgress: Animatable<Float, *>,
     reducedMotion: Boolean,
     miniBoundsRef: BoundsRef,
@@ -1029,8 +1036,15 @@ private fun BottomDockHost(
     val playback = viewModel.playbackSnapshot
     val queue = viewModel.queueSnapshot
     val hasActiveTrack = queue.currentEntry != null || playback.activeStream != null || queue.isResolving
+    val isPlaybackActive = isBottomDockPlaybackActive(playback = playback, queue = queue)
+    val isPlayerActive by remember {
+        derivedStateOf { fullPlayerTargetOpen || playerProgress.value > PLAYER_OPEN_THRESHOLD }
+    }
+    val isPlayerSettledClosed by remember {
+        derivedStateOf { !fullPlayerTargetOpen && playerProgress.value <= PLAYER_CLOSED_THRESHOLD }
+    }
 
-    var navbarRevealedByScroll by remember { mutableStateOf(false) }
+    var navbarRevealedByScroll by remember { mutableStateOf(!isPlaybackActive) }
     val signal = scrollRevealSignal()
     var lastHandledSignal by remember { mutableLongStateOf(0L) }
     LaunchedEffect(signal) {
@@ -1040,17 +1054,15 @@ private fun BottomDockHost(
         }
     }
 
-    LaunchedEffect(signal, navbarRevealedByScroll, playback.isPlaying) {
-        if (playback.isPlaying && navbarRevealedByScroll) {
+    LaunchedEffect(signal, navbarRevealedByScroll, isPlaybackActive, isPlayerSettledClosed) {
+        if (isPlaybackActive && isPlayerSettledClosed && navbarRevealedByScroll) {
             delay(NAVBAR_IDLE_HIDE_DELAY_MS)
             navbarRevealedByScroll = false
         }
     }
 
-    LaunchedEffect(playback.isPlaying) {
-        if (playback.isPlaying) {
-            navbarRevealedByScroll = false
-        }
+    LaunchedEffect(isPlaybackActive, isPlayerActive) {
+        navbarRevealedByScroll = !isPlaybackActive
     }
 
     val artworkAlphaProvider: () -> Float =
@@ -1060,7 +1072,7 @@ private fun BottomDockHost(
                 val morphing =
                     !reducedMotion &&
                         miniBoundsRef.rect != null &&
-                        p > 0.002f &&
+                        p > PLAYER_CLOSED_THRESHOLD &&
                         p < 0.998f
                 if (morphing) 0f else 1f
             }
@@ -1071,7 +1083,7 @@ private fun BottomDockHost(
             Modifier.graphicsLayer {
                 val p = playerProgress.value.coerceIn(0f, 1f)
                 alpha = (1f - p * 2.2f).coerceIn(0f, 1f)
-                translationY = p * 28f
+                translationY = p * MINI_DOCK_HIDE_TRANSLATION_Y_PX
             },
         currentDestination = destination,
         hasActiveTrack = hasActiveTrack,
@@ -1090,11 +1102,31 @@ private fun BottomDockHost(
         artworkAlphaProvider = artworkAlphaProvider,
         positionProvider = positionProvider,
         onArtworkBoundsChanged = { rect ->
-            if (playerProgress.value < 0.02f && rect.width > 0f && rect.height > 0f) {
-                miniBoundsRef.rect = rect
-            }
+            computeNormalizedMiniArtworkRect(
+                reportedBounds = rect,
+                playerProgress = playerProgress.value,
+            )?.let { miniBoundsRef.rect = it }
         },
     )
+}
+
+internal fun isBottomDockPlaybackActive(
+    playback: PlaybackSnapshot,
+    queue: QueueSnapshot,
+): Boolean {
+    val bufferingActive =
+        playback.playWhenReady && (queue.isResolving || playback.state == PlaybackState.BUFFERING)
+    return playback.isPlaying || bufferingActive
+}
+
+internal fun computeNormalizedMiniArtworkRect(
+    reportedBounds: Rect,
+    playerProgress: Float,
+    dockHideTranslationYPx: Float = MINI_DOCK_HIDE_TRANSLATION_Y_PX,
+): Rect? {
+    if (reportedBounds.width <= 0f || reportedBounds.height <= 0f) return null
+    val offsetY = playerProgress.coerceIn(0f, 1f) * dockHideTranslationYPx
+    return if (offsetY == 0f) reportedBounds else reportedBounds.translate(0f, -offsetY)
 }
 
 @Composable

@@ -961,7 +961,7 @@ class HomeFeedRepository internal constructor(
         val channelId = artistChannelId(seed) ?: return ArtistFetchOutcome(seed, emptyList(), null)
         val raw =
             tasteRemoteJson(
-                cacheKey = "taste:artist:$channelId",
+                cacheKey = "taste:artist:v2:$channelId",
                 ttlMs = TASTE_ARTIST_CACHE_TTL_MS,
                 forceRefresh = forceRefresh,
                 budget = budget,
@@ -1136,6 +1136,7 @@ class HomeFeedRepository internal constructor(
                     seedVideoId = "",
                     seedTitle = null,
                     seedArtist = seed.displayName,
+                    maxItems = MORE_FROM_ARTIST_MAX_ITEMS,
                 )
             if (ranked.isNotEmpty()) {
                 out.add(
@@ -1240,6 +1241,7 @@ class HomeFeedRepository internal constructor(
         seedVideoId: String,
         seedTitle: String?,
         seedArtist: String?,
+        maxItems: Int = TASTE_SECTION_MAX_ITEMS,
     ): List<JSONObject> {
         if (items.isEmpty()) return emptyList()
         val byId = LinkedHashMap<String, JSONObject>()
@@ -1289,9 +1291,15 @@ class HomeFeedRepository internal constructor(
                 seedArtist = seedArtist,
                 contextType = contextType,
                 contextId = contextId,
-                batchSize = TASTE_SECTION_MAX_ITEMS,
+                batchSize = maxItems,
             )
-        return RecommendationRanker.selectBatch(candidates, request, signals).mapNotNull { byId[it.videoId] }
+        return RecommendationRanker
+            .selectBatch(
+                candidates = candidates,
+                request = request,
+                signals = signals,
+                maxBatchSize = maxItems,
+            ).mapNotNull { byId[it.videoId] }
     }
 
     private fun artistTrackToSongCard(obj: JSONObject): JSONObject? {
@@ -3323,6 +3331,7 @@ class HomeFeedRepository internal constructor(
         internal const val MAX_TASTE_ARTIST_CALLS = 2
         private const val TASTE_REQUEST_CONCURRENCY = 3
         private const val TASTE_SECTION_MAX_ITEMS = 10
+        private const val MORE_FROM_ARTIST_MAX_ITEMS = 18
         private const val CATEGORY_BROWSE_LIMIT = 20
         private const val MIN_TASTE_SECTIONS_BEFORE_BACKFILL = 2
         private const val TASTE_TOP_ARTISTS_LIMIT = 8

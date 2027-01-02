@@ -25,6 +25,7 @@ internal data class VerifiedArtistCandidate(
     val pageType: String,
     val subtitle: String? = null,
     val thumbnailUrl: String? = null,
+    val fromSuggestionEntity: Boolean = false,
 )
 
 /**
@@ -40,7 +41,16 @@ internal object InnerTubeSearchSupport {
     private const val MAX_ARTIST_RESULTS = 5
     private const val MAX_ALBUM_RESULTS = 12
     private const val MIN_PARTIAL_NAME_LENGTH = 2
+    private const val MIN_COMPACT_SUBSTRING_LENGTH = 3
+    private const val MIN_FUZZY_TOKEN_LENGTH = 4
+    private const val MIN_TWO_EDIT_TOKEN_LENGTH = 7
     private const val MIN_LEGACY_VERIFIED_SUBSCRIBERS = 100_000L
+
+    private const val MATCH_TIER_EXACT = 0
+    private const val MATCH_TIER_PREFIX = 1
+    private const val MATCH_TIER_CONTAINS = 2
+    private const val MATCH_TIER_FUZZY = 3
+    private const val MONTHLY_LISTENER_TIE_BONUS = 1_000_000_000_000L
 
     private const val SCORE_FULL_TITLE_ARTIST = 6
     private const val SCORE_EXACT_MATCH = 4
@@ -59,6 +69,10 @@ internal object InnerTubeSearchSupport {
     private val MONTHLY_REGEX = Regex("""\bmonthly\s+(?:audience|listeners)\b""", RegexOption.IGNORE_CASE)
     private val SUBSCRIBER_COUNT_REGEX =
         Regex("""(\d+(?:[.,]\d+)?)\s*(k|m|b|lakh|lakhs|crore|crores)?\s+subscribers?\b""", RegexOption.IGNORE_CASE)
+    private val AUDIENCE_COUNT_REGEX =
+        Regex("""(\d+(?:[.,]\d+)?)\s*(k|m|b|lakh|lakhs|crore|crores)?\b""", RegexOption.IGNORE_CASE)
+    private val INLINE_BANG_REGEX = Regex("(?<=[A-Za-z])!(?=[A-Za-z])")
+    private val INLINE_AT_REGEX = Regex("(?<=[A-Za-z])@(?=[A-Za-z])")
     private val WHITESPACE_REGEX = Regex("\\s+")
 
     private val GIMMICK_MARKERS =
@@ -85,16 +99,50 @@ internal object InnerTubeSearchSupport {
             "nightcore",
         )
 
-    fun parseArtistSearchPage(root: JsonObject): List<VerifiedArtistCandidate> {
+    fun parseArtistSearchPage(
+        root: JsonObject,
+        fromSuggestionEntity: Boolean = false,
+    ): List<VerifiedArtistCandidate> {
         val out = mutableListOf<VerifiedArtistCandidate>()
         val seenIds = HashSet<String>()
-        visitArtistSearch(root, out, seenIds)
+        visitArtistSearch(root, out, seenIds, fromSuggestionEntity)
         return out
+    }
+
+    fun mergeArtistCandidates(
+        primary: List<VerifiedArtistCandidate>,
+        suggestions: List<VerifiedArtistCandidate>,
+    ): List<VerifiedArtistCandidate> {
+        val merged = LinkedHashMap<String, VerifiedArtistCandidate>(primary.size + suggestions.size)
+        for (candidate in suggestions + primary) {
+            val cleanId = candidate.id.trim()
+            if (cleanId.isEmpty()) continue
+            val existing = merged[cleanId]
+            merged[cleanId] =
+                if (existing == null) {
+                    candidate.copy(id = cleanId)
+                } else {
+                    val useNextSubtitle =
+                        subtitlePriorityRank(candidate.subtitle) > subtitlePriorityRank(existing.subtitle)
+                    existing.copy(
+                        pageType =
+                            existing.pageType.takeIf {
+                                it == PAGE_TYPE_ARTIST || it == PAGE_TYPE_LIBRARY_ARTIST
+                            } ?: candidate.pageType,
+                        subtitle = if (useNextSubtitle) candidate.subtitle else existing.subtitle,
+                        thumbnailUrl =
+                            existing.thumbnailUrl?.takeIf { it.isNotBlank() } ?: candidate.thumbnailUrl,
+                        fromSuggestionEntity = existing.fromSuggestionEntity || candidate.fromSuggestionEntity,
+                    )
+                }
+        }
+        return merged.values.toList()
     }
 
     fun buildArtistResultsJson(
         artists: List<ArtistItem>,
         query: String,
+        limit: Int = MAX_ARTIST_RESULTS,
         onCacheArtist: (name: String, id: String, artworkUrl: String?) -> Unit,
     ): List<JSONObject> {
         val candidates =
@@ -107,12 +155,18 @@ internal object InnerTubeSearchSupport {
                     thumbnailUrl = item.thumbnail,
                 )
             }
-        return buildVerifiedArtistResultsJson(candidates, query, onCacheArtist)
+        return buildVerifiedArtistResultsJson(
+            artists = candidates,
+            query = query,
+            limit = limit,
+            onCacheArtist = onCacheArtist,
+        )
     }
 
     fun buildVerifiedArtistResultsJson(
         artists: List<VerifiedArtistCandidate>,
         query: String,
+        limit: Int = MAX_ARTIST_RESULTS,
         onCacheArtist: (name: String, id: String, artworkUrl: String?) -> Unit,
     ): List<JSONObject> {
         val verified =
@@ -122,17 +176,13 @@ internal object InnerTubeSearchSupport {
                 .filter { matchesArtistQuery(it.name, query) }
         if (verified.isEmpty()) return emptyList()
 
-        val qNorm = SearchResultRanker.normalizeBase(query)
-        val exact = verified.filter { SearchResultRanker.normalizeBase(it.name) == qNorm }
-        val pool = if (exact.isNotEmpty()) exact else verified
         val prioritized =
-            pool.sortedWith(
-                compareByDescending<VerifiedArtistCandidate> {
-                    it.subtitle?.let { sub -> MONTHLY_REGEX.containsMatchIn(sub) } == true
-                },
+            verified.sortedWith(
+                compareBy<VerifiedArtistCandidate> { artistMatchTier(it.name, query) }
+                    .thenByDescending { artistPopularityRank(it.subtitle) },
             )
 
-        return prioritized.take(MAX_ARTIST_RESULTS).map { artist ->
+        return prioritized.take(limit.coerceAtLeast(1)).map { artist ->
             val artwork = artist.thumbnailUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
             onCacheArtist(artist.name.trim(), artist.id.trim(), artwork)
             JSONObject().apply {
@@ -328,7 +378,7 @@ internal object InnerTubeSearchSupport {
         if (name.equals(VARIOUS_ARTISTS, ignoreCase = true)) return false
         val validPageType = candidate.pageType == PAGE_TYPE_ARTIST || candidate.pageType == PAGE_TYPE_LIBRARY_ARTIST
         if (!validPageType || hasUnrequestedGimmickMarker(name, query)) return false
-        return hasVerifiedAudienceOrSubscribers(candidate, query)
+        return hasVerifiedAudienceOrSubscribers(candidate)
     }
 
     internal fun formatArtistDescription(rawSubtitle: String?): String? {
@@ -361,56 +411,94 @@ internal object InnerTubeSearchSupport {
         }
     }
 
-    private fun hasVerifiedAudienceOrSubscribers(
-        candidate: VerifiedArtistCandidate,
-        query: String,
-    ): Boolean {
+    private fun hasVerifiedAudienceOrSubscribers(candidate: VerifiedArtistCandidate): Boolean {
         val subtitle = candidate.subtitle?.trim().orEmpty()
         if (MONTHLY_REGEX.containsMatchIn(subtitle)) return true
-        val subscriberCount = parseSubscriberCount(subtitle) ?: return false
-        val exactNameMatch = SearchResultRanker.normalizeBase(candidate.name) == SearchResultRanker.normalizeBase(query)
-        return subscriberCount >= MIN_LEGACY_VERIFIED_SUBSCRIBERS && exactNameMatch
+        val subscriberCount = parseSubscriberCount(subtitle)
+        if (subscriberCount != null) {
+            return subscriberCount >= MIN_LEGACY_VERIFIED_SUBSCRIBERS
+        }
+        return candidate.fromSuggestionEntity && subtitle.isEmpty()
     }
 
     internal fun parseSubscriberCount(subtitle: String): Long? {
         val match = SUBSCRIBER_COUNT_REGEX.find(subtitle.replace('\u00A0', ' ')) ?: return null
-        val rawNumber = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
-        val unit = match.groupValues[2].lowercase(Locale.ROOT)
-        val multiplier =
-            when (unit) {
-                "k" -> MULTIPLIER_K
-                "lakh", "lakhs" -> MULTIPLIER_LAKH
-                "m" -> MULTIPLIER_M
-                "crore", "crores" -> MULTIPLIER_CRORE
-                "b" -> MULTIPLIER_B
-                else -> 1.0
-            }
-        return (rawNumber * multiplier).toLong()
+        return parseScaledAudienceCount(match.groupValues[1], match.groupValues[2])
+    }
+
+    private fun artistPopularityRank(rawSubtitle: String?): Long {
+        val subtitle = rawSubtitle?.replace('\u00A0', ' ')?.trim().orEmpty()
+        if (subtitle.isEmpty()) return 0L
+        val match = AUDIENCE_COUNT_REGEX.find(subtitle)
+        val numeric = match?.let { parseScaledAudienceCount(it.groupValues[1], it.groupValues[2]) } ?: 0L
+        return if (MONTHLY_REGEX.containsMatchIn(subtitle)) {
+            MONTHLY_LISTENER_TIE_BONUS + numeric
+        } else {
+            numeric
+        }
+    }
+
+    private fun subtitlePriorityRank(subtitle: String?): Int {
+        val clean = subtitle?.trim().orEmpty()
+        return when {
+            MONTHLY_REGEX.containsMatchIn(clean) -> SCORE_FULL_TITLE_ARTIST
+            parseSubscriberCount(clean) != null -> SCORE_EXACT_MATCH
+            clean.isNotEmpty() -> 1
+            else -> 0
+        }
+    }
+
+    private fun artistMatchTier(
+        candidateTitle: String,
+        query: String,
+    ): Int {
+        val normCandidate = normalizeArtistQueryText(candidateTitle)
+        val normQuery = normalizeArtistQueryText(query)
+        val qTokens = SearchResultRanker.tokenize(normQuery)
+        val cTokens = SearchResultRanker.tokenize(normCandidate)
+        val directTokensMatch =
+            qTokens.isNotEmpty() &&
+                qTokens.all { qTok ->
+                    cTokens.any { cTok -> cTok == qTok || cTok.startsWith(qTok) }
+                }
+        return when {
+            normCandidate == normQuery -> MATCH_TIER_EXACT
+            normCandidate.startsWith(normQuery) -> MATCH_TIER_PREFIX
+            normQuery in normCandidate ||
+                compactQueryContained(normCandidate, normQuery) ||
+                directTokensMatch -> MATCH_TIER_CONTAINS
+            else -> MATCH_TIER_FUZZY
+        }
     }
 
     private fun matchesArtistQuery(
         candidateTitle: String,
         query: String,
     ): Boolean {
-        val normCandidate = SearchResultRanker.normalizeBase(candidateTitle)
-        val normQuery = SearchResultRanker.normalizeBase(query)
+        val normCandidate = normalizeArtistQueryText(candidateTitle)
+        val normQuery = normalizeArtistQueryText(query)
         if (normCandidate.isEmpty() || normQuery.isEmpty()) return false
-        if (normCandidate == normQuery || normQuery in normCandidate) return true
-        if (normCandidate.length >= MIN_PARTIAL_NAME_LENGTH &&
-            SearchResultRanker.containsWholePhrase(normQuery, normCandidate)
-        ) {
-            return true
-        }
+        val directMatch =
+            normCandidate == normQuery ||
+                normQuery in normCandidate ||
+                compactQueryContained(normCandidate, normQuery) ||
+                (
+                    normCandidate.length >= MIN_PARTIAL_NAME_LENGTH &&
+                        SearchResultRanker.containsWholePhrase(normQuery, normCandidate)
+                )
+        if (directMatch) return true
         val qTokens = SearchResultRanker.tokenize(normQuery)
         val cTokens = SearchResultRanker.tokenize(normCandidate)
-        return qTokens.isNotEmpty() &&
-            (qTokens.all { it in cTokens } || (cTokens.isNotEmpty() && cTokens.all { it in qTokens }))
+        if (qTokens.isEmpty() || cTokens.isEmpty()) return false
+        return qTokens.all { qTok -> cTokens.any { cTok -> artistTokenMatches(qTok, cTok) } } ||
+            cTokens.all { cTok -> qTokens.any { qTok -> artistTokenMatches(qTok, cTok) } }
     }
 
     private fun visitArtistSearch(
         element: JsonElement,
         out: MutableList<VerifiedArtistCandidate>,
         seenIds: MutableSet<String>,
+        fromSuggestionEntity: Boolean = false,
     ) {
         when (element) {
             is JsonObject -> {
@@ -420,6 +508,7 @@ internal object InnerTubeSearchSupport {
                         titleRuns = (renderer["title"] as? JsonObject)?.get("runs") as? JsonArray,
                         subtitleRuns = (renderer["subtitle"] as? JsonObject)?.get("runs") as? JsonArray,
                         thumbnailContainer = renderer["thumbnail"] as? JsonObject,
+                        fromSuggestionEntity = fromSuggestionEntity,
                     )?.let { if (seenIds.add(it.id)) out.add(it) }
                 }
                 (element["musicResponsiveListItemRenderer"] as? JsonObject)?.let { renderer ->
@@ -429,13 +518,14 @@ internal object InnerTubeSearchSupport {
                         titleRuns = flexColumnRuns(flex?.getOrNull(0)),
                         subtitleRuns = flexColumnRuns(flex?.getOrNull(1)),
                         thumbnailContainer = renderer["thumbnail"] as? JsonObject,
+                        fromSuggestionEntity = fromSuggestionEntity,
                     )?.let { if (seenIds.add(it.id)) out.add(it) }
                 }
                 for (value in element.values) {
-                    visitArtistSearch(value, out, seenIds)
+                    visitArtistSearch(value, out, seenIds, fromSuggestionEntity)
                 }
             }
-            is JsonArray -> element.forEach { visitArtistSearch(it, out, seenIds) }
+            is JsonArray -> element.forEach { visitArtistSearch(it, out, seenIds, fromSuggestionEntity) }
             else -> Unit
         }
     }
@@ -445,6 +535,7 @@ internal object InnerTubeSearchSupport {
         titleRuns: JsonArray?,
         subtitleRuns: JsonArray?,
         thumbnailContainer: JsonObject?,
+        fromSuggestionEntity: Boolean = false,
     ): VerifiedArtistCandidate? {
         val browse = endpointObj?.get("browseEndpoint") as? JsonObject ?: return null
         val browseId = (browse["browseId"] as? JsonPrimitive)?.contentOrNull?.trim() ?: return null
@@ -468,6 +559,7 @@ internal object InnerTubeSearchSupport {
             pageType = pageType,
             subtitle = subtitle,
             thumbnailUrl = thumbUrl,
+            fromSuggestionEntity = fromSuggestionEntity,
         )
     }
 
@@ -497,4 +589,86 @@ internal object InnerTubeSearchSupport {
             }
         }
     }
+}
+
+private const val TOP_MULTIPLIER_K = 1_000.0
+private const val TOP_MULTIPLIER_LAKH = 100_000.0
+private const val TOP_MULTIPLIER_M = 1_000_000.0
+private const val TOP_MULTIPLIER_CRORE = 10_000_000.0
+private const val TOP_MULTIPLIER_B = 1_000_000_000.0
+private const val TOP_MIN_COMPACT_LENGTH = 3
+private const val TOP_MIN_FUZZY_LENGTH = 4
+private const val TOP_MIN_TWO_EDIT_LENGTH = 7
+private val TOP_INLINE_BANG = Regex("(?<=[A-Za-z])!(?=[A-Za-z])")
+private val TOP_INLINE_AT = Regex("(?<=[A-Za-z])@(?=[A-Za-z])")
+
+private fun parseScaledAudienceCount(
+    rawNumberText: String,
+    unitText: String,
+): Long? {
+    val rawNumber = rawNumberText.replace(",", "").toDoubleOrNull() ?: return null
+    val multiplier =
+        when (unitText.lowercase(Locale.ROOT)) {
+            "k" -> TOP_MULTIPLIER_K
+            "lakh", "lakhs" -> TOP_MULTIPLIER_LAKH
+            "m" -> TOP_MULTIPLIER_M
+            "crore", "crores" -> TOP_MULTIPLIER_CRORE
+            "b" -> TOP_MULTIPLIER_B
+            else -> 1.0
+        }
+    return (rawNumber * multiplier).toLong()
+}
+
+private fun normalizeArtistQueryText(raw: String): String {
+    val replaced =
+        raw
+            .replace('$', 's')
+            .replace(TOP_INLINE_BANG, "i")
+            .replace(TOP_INLINE_AT, "a")
+    return SearchResultRanker.normalizeBase(replaced)
+}
+
+private fun compactQueryContained(
+    normCandidate: String,
+    normQuery: String,
+): Boolean {
+    val compactQuery = normQuery.replace(" ", "")
+    return compactQuery.length >= TOP_MIN_COMPACT_LENGTH && compactQuery in normCandidate.replace(" ", "")
+}
+
+private fun artistTokenMatches(
+    qTok: String,
+    cTok: String,
+): Boolean {
+    if (cTok == qTok || cTok.startsWith(qTok)) return true
+    if (qTok.length < TOP_MIN_FUZZY_LENGTH || cTok.length < TOP_MIN_FUZZY_LENGTH) return false
+    if (qTok[0] != cTok[0]) return false
+    val maxDist = if (minOf(qTok.length, cTok.length) >= TOP_MIN_TWO_EDIT_LENGTH) 2 else 1
+    return damerauLevenshteinWithin(qTok, cTok, maxDist)
+}
+
+private fun damerauLevenshteinWithin(
+    a: String,
+    b: String,
+    maxDist: Int,
+): Boolean {
+    if (kotlin.math.abs(a.length - b.length) > maxDist) return false
+    val prevPrev = IntArray(b.length + 1)
+    var prev = IntArray(b.length + 1) { it }
+    var curr = IntArray(b.length + 1)
+    for (i in 1..a.length) {
+        curr[0] = i
+        for (j in 1..b.length) {
+            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+            var best = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            if (i > 1 && j > 1) {
+                val isSwap = a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]
+                if (isSwap) best = minOf(best, prevPrev[j - 2] + 1)
+            }
+            curr[j] = best
+        }
+        prev.copyInto(prevPrev)
+        curr.copyInto(prev)
+    }
+    return prev[b.length] <= maxDist
 }

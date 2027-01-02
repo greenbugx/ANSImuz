@@ -157,16 +157,21 @@ import com.greenbugx.ansimuz.ui.theme.LocalAnsimuzTypography
 import com.greenbugx.ansimuz.ui.theme.performSubtleTick
 import com.greenbugx.ansimuz.ui.theme.pressScale
 import com.greenbugx.ansimuz.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val PlayerDefaultAccent = Color(0xFFFF6B2B)
 
 private const val PAGE_QUEUE = 0
 private const val PAGE_CONTROLS = 1
+private const val HEADER_DRAG_DISMISS = 0
+private const val HEADER_DRAG_LYRICS = 1
+private const val HEADER_DRAG_QUEUE = 2
 
 /**
  * Full-screen Now Playing view with:
@@ -233,8 +238,7 @@ fun FullPlayerScreen(
     var compactMenuOpen by remember { mutableStateOf(false) }
     var showSongAbout by remember { mutableStateOf(false) }
     var accentColor by remember(artworkUrl) { mutableStateOf(PlayerDefaultAccent) }
-    var playerRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var controlsTitleBounds by remember { mutableStateOf<Rect?>(null) }
+    var controlsTitleSlotOffsetY by remember { mutableFloatStateOf(Float.NaN) }
 
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = PAGE_CONTROLS, pageCount = { 2 })
@@ -435,10 +439,7 @@ fun FullPlayerScreen(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .background(colorScheme.background)
-                    .onPlaced { coords ->
-                        playerRootCoords = coords
-                    },
+                    .background(colorScheme.background),
         ) {
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -508,71 +509,95 @@ fun FullPlayerScreen(
                                     .pointerInput(onDismiss, onDragDelta, onDragEnd, dragRangePx) {
                                         val velocityTracker = VelocityTracker()
                                         var totalDrag = 0f
+                                        var dragMode = HEADER_DRAG_DISMISS
+                                        var dragProgress = 0f
                                         detectVerticalDragGestures(
                                             onDragStart = {
                                                 totalDrag = 0f
                                                 velocityTracker.resetTracking()
+                                                when {
+                                                    lyricsProgress.value > 0.01f -> {
+                                                        dragMode = HEADER_DRAG_LYRICS
+                                                        dragProgress = lyricsProgress.value
+                                                    }
+                                                    queueProgress.value > 0.01f -> {
+                                                        dragMode = HEADER_DRAG_QUEUE
+                                                        dragProgress = queueProgress.value
+                                                    }
+                                                    else -> {
+                                                        dragMode = HEADER_DRAG_DISMISS
+                                                        dragProgress = 0f
+                                                    }
+                                                }
                                             },
                                             onDragEnd = {
                                                 val velY = velocityTracker.calculateVelocity().y
-                                                if (lyricsProgress.value > 0.05f) {
-                                                    val target =
-                                                        if (velY > 450f ||
-                                                            lyricsProgress.value < 0.72f
-                                                        ) {
-                                                            0f
-                                                        } else {
-                                                            1f
+                                                when (dragMode) {
+                                                    HEADER_DRAG_LYRICS -> {
+                                                        val target =
+                                                            if (velY > 450f ||
+                                                                lyricsProgress.value < 0.72f
+                                                            ) {
+                                                                0f
+                                                            } else {
+                                                                1f
+                                                            }
+                                                        animateLyricsTo(target)
+                                                    }
+                                                    HEADER_DRAG_QUEUE -> {
+                                                        val target =
+                                                            if (velY > 450f ||
+                                                                queueProgress.value < 0.72f
+                                                            ) {
+                                                                0f
+                                                            } else {
+                                                                1f
+                                                            }
+                                                        animateQueueTo(target)
+                                                    }
+                                                    else -> {
+                                                        if (onDragEnd != null) {
+                                                            onDragEnd(velY)
+                                                        } else if (totalDrag > 100f || velY > 600f) {
+                                                            onDismiss()
                                                         }
-                                                    animateLyricsTo(target)
-                                                } else if (queueProgress.value > 0.05f) {
-                                                    val target =
-                                                        if (velY > 450f ||
-                                                            queueProgress.value < 0.72f
-                                                        ) {
-                                                            0f
-                                                        } else {
-                                                            1f
-                                                        }
-                                                    animateQueueTo(target)
-                                                } else if (onDragEnd != null) {
-                                                    onDragEnd(velY)
-                                                } else if (totalDrag > 100f || velY > 600f) {
-                                                    onDismiss()
+                                                    }
                                                 }
                                             },
                                             onDragCancel = {
-                                                if (lyricsProgress.value > 0.05f) {
-                                                    animateLyricsTo(if (lyricsProgress.value > 0.5f) 1f else 0f)
-                                                } else if (queueProgress.value > 0.05f) {
-                                                    animateQueueTo(if (queueProgress.value > 0.5f) 1f else 0f)
-                                                } else {
-                                                    onDragEnd?.invoke(0f)
+                                                when (dragMode) {
+                                                    HEADER_DRAG_LYRICS ->
+                                                        animateLyricsTo(if (lyricsProgress.value > 0.5f) 1f else 0f)
+                                                    HEADER_DRAG_QUEUE ->
+                                                        animateQueueTo(if (queueProgress.value > 0.5f) 1f else 0f)
+                                                    else -> onDragEnd?.invoke(0f)
                                                 }
                                             },
                                             onVerticalDrag = { change, dragAmount ->
                                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                                                 totalDrag += dragAmount
-                                                if (lyricsProgress.value > 0.01f) {
-                                                    change.consume()
-                                                    val next =
-                                                        (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(
-                                                            0f,
-                                                            1f,
-                                                        )
-                                                    lyricsDragJob.value?.cancel()
-                                                    lyricsDragJob.value = scope.launch { lyricsProgress.snapTo(next) }
-                                                } else if (queueProgress.value > 0.01f) {
-                                                    change.consume()
-                                                    val next =
-                                                        (queueProgress.value - dragAmount / dragRangePx).coerceIn(
-                                                            0f,
-                                                            1f,
-                                                        )
-                                                    queueDragJob.value?.cancel()
-                                                    queueDragJob.value = scope.launch { queueProgress.snapTo(next) }
-                                                } else {
-                                                    onDragDelta?.invoke(dragAmount)
+                                                when (dragMode) {
+                                                    HEADER_DRAG_LYRICS -> {
+                                                        change.consume()
+                                                        dragProgress =
+                                                            (dragProgress - dragAmount / dragRangePx).coerceIn(0f, 1f)
+                                                        lyricsDragJob.value?.cancel()
+                                                        lyricsDragJob.value =
+                                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                                lyricsProgress.snapTo(dragProgress)
+                                                            }
+                                                    }
+                                                    HEADER_DRAG_QUEUE -> {
+                                                        change.consume()
+                                                        dragProgress =
+                                                            (dragProgress - dragAmount / dragRangePx).coerceIn(0f, 1f)
+                                                        queueDragJob.value?.cancel()
+                                                        queueDragJob.value =
+                                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                                queueProgress.snapTo(dragProgress)
+                                                            }
+                                                    }
+                                                    else -> onDragDelta?.invoke(dragAmount)
                                                 }
                                             },
                                         )
@@ -645,29 +670,14 @@ fun FullPlayerScreen(
                             } else {
                                 ControlsCard(
                                     headerExpandProgressProvider = expandPProvider,
-                                    queuePageWeightProvider = queuePageWeightProvider,
                                     playback = playback,
                                     queue = queue,
                                     durationMs = durationMs,
                                     accentColor = accentColor,
                                     isBuffering = isBuffering,
                                     positionProvider = effectivePosProvider,
-                                    onTitleSlotBoundsChanged = { slotCoords ->
-                                        if (expandPProvider() < 0.02f &&
-                                            queuePageWeightProvider() < 0.02f &&
-                                            slotCoords.isAttached
-                                        ) {
-                                            val root = playerRootCoords
-                                            val rect =
-                                                if (root != null && root.isAttached) {
-                                                    root.localBoundingBoxOf(slotCoords, clipBounds = false)
-                                                } else {
-                                                    slotCoords.boundsInRoot()
-                                                }
-                                            if (rect.width > 0f && rect.height > 0f && controlsTitleBounds != rect) {
-                                                controlsTitleBounds = rect
-                                            }
-                                        }
+                                    onTitleSlotLocalOffsetChanged = { offsetYInCard ->
+                                        controlsTitleSlotOffsetY = offsetYInCard
                                     },
                                     onOpenInlineQueue = {
                                         haptics.performSubtleTick()
@@ -720,8 +730,10 @@ fun FullPlayerScreen(
                                     .padding(horizontal = 6.dp)
                                     .pointerInput(dragRangePx) {
                                         val velocityTracker = VelocityTracker()
+                                        var dragLyricsProgress = 0f
                                         detectVerticalDragGestures(
                                             onDragStart = {
+                                                dragLyricsProgress = lyricsProgress.value
                                                 lyricsDragStartQueueRef[0] = queueProgress.value
                                                 velocityTracker.resetTracking()
                                             },
@@ -743,23 +755,27 @@ fun FullPlayerScreen(
                                             onVerticalDrag = { change, dragAmount ->
                                                 change.consume()
                                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                                val next =
-                                                    (lyricsProgress.value - dragAmount / dragRangePx).coerceIn(
+                                                dragLyricsProgress =
+                                                    (dragLyricsProgress - dragAmount / dragRangePx).coerceIn(
                                                         0f,
                                                         1f,
                                                     )
+                                                val next = dragLyricsProgress
                                                 val startQueue = lyricsDragStartQueueRef[0]
                                                 lyricsDragJob.value?.cancel()
                                                 if (startQueue > 0f) {
                                                     val nextQueue = (startQueue * (1f - next)).coerceIn(0f, 1f)
                                                     queueDragJob.value?.cancel()
                                                     lyricsDragJob.value =
-                                                        scope.launch {
+                                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                                             lyricsProgress.snapTo(next)
                                                             queueProgress.snapTo(nextQueue)
                                                         }
                                                 } else {
-                                                    lyricsDragJob.value = scope.launch { lyricsProgress.snapTo(next) }
+                                                    lyricsDragJob.value =
+                                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                            lyricsProgress.snapTo(next)
+                                                        }
                                                 }
                                             },
                                         )
@@ -955,17 +971,16 @@ fun FullPlayerScreen(
                         Modifier
                             .layout { measurable, constraints ->
                                 val ep = expandPProvider()
-                                val eased = ep * ep * (3f - 2f * ep)
                                 val curW =
-                                    (fullWidthPx + (targetArtSizePx - fullWidthPx) * eased)
+                                    (fullWidthPx + (targetArtSizePx - fullWidthPx) * ep)
                                         .roundToInt()
                                         .coerceAtLeast(1)
                                 val curH =
-                                    (heroCollapsedPxFloat + (targetArtSizePx - heroCollapsedPxFloat) * eased)
+                                    (heroCollapsedPxFloat + (targetArtSizePx - heroCollapsedPxFloat) * ep)
                                         .roundToInt()
                                         .coerceAtLeast(1)
-                                val curX = (targetArtXPx * eased).roundToInt()
-                                val curY = (targetArtYPx * eased).roundToInt()
+                                val curX = (targetArtXPx * ep).roundToInt()
+                                val curY = (targetArtYPx * ep).roundToInt()
                                 val placeable = measurable.measure(Constraints.fixed(curW, curH))
                                 layout(constraints.maxWidth, constraints.maxHeight) {
                                     placeable.placeRelative(curX, curY)
@@ -990,9 +1005,8 @@ fun FullPlayerScreen(
                                         ep <= 0.001f -> heroCollapsedArtShape
                                         ep >= 0.999f -> heroCompactArtShape
                                         else -> {
-                                            val eased = ep * ep * (3f - 2f * ep)
-                                            val topCorner = lerp(0.dp, 10.dp, eased)
-                                            val bottomCorner = lerp(40.dp, 10.dp, eased)
+                                            val topCorner = lerp(0.dp, 10.dp, ep)
+                                            val bottomCorner = lerp(40.dp, 10.dp, ep)
                                             RoundedCornerShape(
                                                 topStart = topCorner,
                                                 topEnd = topCorner,
@@ -1135,7 +1149,8 @@ fun FullPlayerScreen(
                 val compactTitleY = with(density) { (statusTop + 11.dp).toPx() }
                 val fixedTitleWidthDp = (fullWidthDp - 160.dp).coerceAtLeast(120.dp)
                 val titleWidthPx = with(density) { fixedTitleWidthDp.toPx() }
-                val defaultTitleY = with(density) { (heroHeightCollapsed + gapDp + 22.dp).toPx() }
+                val controlsCardBaseTopPx = with(density) { (heroHeightCollapsed + gapDp).toPx() }
+                val fallbackSlotOffsetYPx = with(density) { 20.dp.toPx() }
 
                 Column(
                     modifier =
@@ -1144,21 +1159,20 @@ fun FullPlayerScreen(
                             .height(54.dp)
                             .graphicsLayer {
                                 val ep = expandPProvider()
-                                val eased = ep * ep * (3f - 2f * ep)
                                 val qw = queuePageWeightProvider()
-                                val titleSlotRect = controlsTitleBounds
-                                val startTitleX =
-                                    if (titleSlotRect != null) {
-                                        titleSlotRect.left + (titleSlotRect.width - titleWidthPx) * 0.5f
+                                val startTitleX = (fullWidthPx - titleWidthPx) * 0.5f
+                                val slotOffsetY =
+                                    if (controlsTitleSlotOffsetY.isNaN()) {
+                                        fallbackSlotOffsetYPx
                                     } else {
-                                        (fullWidthPx - titleWidthPx) * 0.5f
+                                        controlsTitleSlotOffsetY
                                     }
-                                val startTitleY = titleSlotRect?.top ?: defaultTitleY
-                                val pagerSlideX = (qw * fullWidthPx) * (1f - eased)
-                                val sc = 1f - 0.14f * eased
+                                val startTitleY = controlsCardBaseTopPx + slotOffsetY
+                                val pagerSlideX = (qw * fullWidthPx) * (1f - ep)
+                                val sc = 1f - 0.14f * ep
                                 transformOrigin = TransformOrigin(0f, 0f)
-                                translationX = (startTitleX + (compactTitleX - startTitleX) * eased) + pagerSlideX
-                                translationY = startTitleY + (compactTitleY - startTitleY) * eased
+                                translationX = (startTitleX + (compactTitleX - startTitleX) * ep) + pagerSlideX
+                                translationY = startTitleY + (compactTitleY - startTitleY) * ep
                                 scaleX = sc
                                 scaleY = sc
                                 alpha = if (ep > 0.01f) 1f else (1f - qw * 1.4f).coerceIn(0f, 1f)
@@ -1175,9 +1189,8 @@ fun FullPlayerScreen(
                         modifier =
                             Modifier.graphicsLayer {
                                 val ep = expandPProvider()
-                                val eased = ep * ep * (3f - 2f * ep)
                                 val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
-                                translationX = centerOffset * (1f - eased)
+                                translationX = centerOffset * (1f - ep)
                             },
                     )
                     if (artist.isNotBlank()) {
@@ -1196,9 +1209,8 @@ fun FullPlayerScreen(
                                 Modifier
                                     .graphicsLayer {
                                         val ep = expandPProvider()
-                                        val eased = ep * ep * (3f - 2f * ep)
                                         val centerOffset = ((titleWidthPx - size.width) * 0.5f).coerceAtLeast(0f)
-                                        translationX = centerOffset * (1f - eased)
+                                        translationX = centerOffset * (1f - ep)
                                     }.clip(RoundedCornerShape(6.dp))
                                     .then(
                                         if (canOpenArtist) {
@@ -1272,14 +1284,13 @@ private fun GlassCircleButton(
 @Composable
 private fun ControlsCard(
     headerExpandProgressProvider: () -> Float,
-    queuePageWeightProvider: () -> Float,
     playback: PlaybackSnapshot,
     queue: QueueSnapshot,
     durationMs: Long,
     accentColor: Color,
     isBuffering: Boolean,
     positionProvider: () -> Long,
-    onTitleSlotBoundsChanged: (LayoutCoordinates) -> Unit,
+    onTitleSlotLocalOffsetChanged: (Float) -> Unit,
     onOpenInlineQueue: () -> Unit,
     isLiked: Boolean,
     onLikeClick: () -> Unit,
@@ -1294,7 +1305,22 @@ private fun ControlsCard(
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
     val reducedMotion = rememberReducedMotion()
-    var lastReportedSlotRect by remember { mutableStateOf<Rect?>(null) }
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var slotCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var lastReportedLocalTop by remember { mutableFloatStateOf(Float.NaN) }
+
+    fun reportSlotOffsetIfReady() {
+        val card = cardCoords ?: return
+        val slot = slotCoords ?: return
+        if (!card.isAttached || !slot.isAttached) return
+        val localTop = card.localBoundingBoxOf(slot, clipBounds = false).top
+        val changed = lastReportedLocalTop.isNaN() || abs(localTop - lastReportedLocalTop) > 0.5f
+        if (localTop >= 0f && changed) {
+            lastReportedLocalTop = localTop
+            onTitleSlotLocalOffsetChanged(localTop)
+        }
+    }
+
     val shuffleTint by animateColorAsState(
         targetValue = if (queue.shuffleEnabled) colorScheme.onSurface else colorScheme.onSurfaceVariant,
         animationSpec = if (reducedMotion) tween(0) else AnsimuzMotion.colorTween(),
@@ -1326,7 +1352,11 @@ private fun ControlsCard(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 6.dp)
+                .onPlaced { coords ->
+                    cardCoords = coords
+                    reportSlotOffsetIfReady()
+                },
     ) {
         Column(
             modifier =
@@ -1359,16 +1389,8 @@ private fun ControlsCard(
                             .weight(1f)
                             .height(54.dp)
                             .onPlaced { coords ->
-                                if (coords.isAttached &&
-                                    headerExpandProgressProvider() < 0.02f &&
-                                    queuePageWeightProvider() < 0.02f
-                                ) {
-                                    val r = coords.boundsInRoot()
-                                    if (r != lastReportedSlotRect) {
-                                        lastReportedSlotRect = r
-                                        onTitleSlotBoundsChanged(coords)
-                                    }
-                                }
+                                slotCoords = coords
+                                reportSlotOffsetIfReady()
                             },
                     contentAlignment = Alignment.Center,
                 ) {

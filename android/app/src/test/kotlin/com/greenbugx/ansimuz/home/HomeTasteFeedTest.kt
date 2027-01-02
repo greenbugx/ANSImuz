@@ -496,4 +496,61 @@ class HomeTasteFeedTest {
             val moodSections = JSONObject(moodJson).getJSONArray("sections")
             assertEquals("Songs Mixes", moodSections.getJSONObject(0).getString("title"))
         }
+
+    @Test
+    fun tasteFeedMoreFromArtistPopulatesFullTracksWithoutTenItemCap() =
+        runBlocking {
+            val store = FakeStore()
+            val now = 400_000L
+            store.artists.add(
+                TasteArtistEntity(
+                    id = "UCartFull00001",
+                    displayName = "Alka Yagnik",
+                    addedAtEpochMs = now,
+                    source = "onboarding",
+                    channelId = "UCartFull00001",
+                    artworkUrl = null,
+                ),
+            )
+            val topTracksJson =
+                (1..20).joinToString(",") { i ->
+                    val padded = i.toString().padStart(4, '0')
+                    """{"providerId":"vidFull_$padded","title":"Song $i",""" +
+                        """"artists":[{"name":"Alka Yagnik","id":"UCartFull00001"}],"durationMs":210000}"""
+                }
+            val catalog =
+                FakeCatalog().apply {
+                    artistHandler = { artistId ->
+                        """
+                        {
+                          "ok": true,
+                          "artist": {
+                            "artistId": "$artistId",
+                            "name": "Alka Yagnik",
+                            "topTracks": [$topTracksJson],
+                            "albums": [],
+                            "eps": []
+                          }
+                        }
+                        """.trimIndent()
+                    }
+                    homeHandler = { """{"ok":true,"sections":[]}""" }
+                }
+            val repository =
+                HomeFeedRepository(
+                    store = store,
+                    monochrome = CountingMonochrome(),
+                    catalog = catalog,
+                    clock = { now },
+                    random = Random(3),
+                )
+
+            val feed = repository.load().get(5, TimeUnit.SECONDS)
+            val sections = JSONObject(requireNotNull(feed.personalSectionsJson)).getJSONArray("sections")
+            val moreFrom =
+                (0 until sections.length())
+                    .map { sections.getJSONObject(it) }
+                    .first { it.getString("title") == "More from Alka Yagnik" }
+            assertEquals(18, moreFrom.getJSONArray("items").length())
+        }
 }
